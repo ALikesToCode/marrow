@@ -15,16 +15,16 @@ is specific to either application.
 - **Criterion**: A single acceptance criterion attached to a job's spec. A job has one or more criteria.
 - **Claim**: An assertion by an agent that a specific criterion is satisfied, with attached evidence. A claim's state is one of: `submitted` (received, checks not yet complete), `rejected_by_check` (at least one check failed), `awaiting_review` (all checks passed, no verdict yet), `accepted` (reviewer accepted), `returned` (reviewer returned with a reason), `retired` (the criterion's wording changed after the claim was submitted).
 - **Evidence**: Material submitted by an agent to support a claim that a criterion is met.
-- **Check**: A mechanical, automated test applied to evidence. Checks are registered in the `AppDefinition` and run by the Server on claim submission. No client can submit a check result.
+- **Check**: A mechanical, automated test applied to evidence. Checks are registered in the `AppDefinition` and run by the Server on claim submission. No client can submit a check result. Every registered evidence kind must have at least one check.
 - **Verdict**: A human reviewer's decision to accept or return a claim. A return verdict requires a reason of 1–1000 characters. An accept verdict may carry an optional reason of up to 1000 characters.
 - **Review Gate**: The point at which a human reviewer inspects claims in `awaiting_review` state and records verdicts.
 - **Event Log**: The append-only sequence of domain events that represents the complete history of a job. Current job and claim state is derived by replaying the log from first event to last.
-- **AppDefinition**: The typed object an app supplies to the skeleton at initialisation, containing the spec shape, agent runner, evidence kinds with checks, gate policy, labels, and seed data.
+- **AppDefinition**: The typed object an app supplies to the skeleton at initialisation, containing the spec shape, agent runner, agent identity, evidence kinds with checks, gate policy, labels, and seed data.
 - **AgentRunner**: The interface defined in `@marrow/core` that an app-supplied agent implements to perform work and produce claims.
 - **StorageAdapter**: The abstract interface in `@marrow/core` that all persistence operations go through. Concrete adapters are supplied outside core.
 - **Gate Policy**: An object in `AppDefinition` specifying which roles may record a verdict and whether self-review is permitted (`allowSelfReview`, default `false`).
 - **Self-reviewed verdict**: A verdict recorded by the same identity that submitted the evidence. Permitted only when `allowSelfReview` is `true` in the Gate Policy. The verdict event carries a `selfReviewed: true` flag, and every UI surface that displays the verdict also displays a "self-reviewed" label.
-- **Identity Provider**: A function supplied to the Server at start-up that returns the acting identity and role for each request. This is not a security boundary; it is used for gate-policy enforcement and audit. The demo supplies a simple "acting as" switcher.
+- **Identity Provider**: A function supplied to the Server at start-up that returns the acting identity and role for each request. This is not a security boundary; it is used for gate-policy enforcement and audit. The demo supplies `makeHeaderIdentityProvider`, which reads identity and role from request headers.
 - **Core**: The `@marrow/core` package. Every import specifier in its source files is a relative path inside the package; it imports nothing from outside itself.
 - **Server**: The `@marrow/server` package. Imports Core; never imports an app.
 - **UI**: The `@marrow/ui` package. Imports Core; never imports an app.
@@ -109,7 +109,7 @@ is specific to either application.
 
 #### Acceptance Criteria
 
-1. THE StorageAdapter interface SHALL provide no operation that updates or deletes an individual event already written to the log; the only write operation for normal use is append.
+1. THE StorageAdapter interface SHALL provide no operation that updates or deletes an individual event already written to the log; the only write operation for normal use is the atomic batch append.
 2. THE Core SHALL derive all current job and claim state exclusively by replaying events from the Event_Log in the order they were appended, from first to last.
 3. THE Event_Log SHALL record separate events for each of the following occurrences: `spec-created`, `criterion-changed`, `agent-run-started`, `agent-run-completed`, `claim-submitted`, `check-result-recorded`, `verdict-recorded`; states such as `retired` and `done` are derived values computed during replay and are not stored as separate events.
 
@@ -139,10 +139,11 @@ is specific to either application.
 1. THE Core SHALL export a typed `AppDefinition` interface that an app populates and passes to the skeleton at initialisation time, before any job is created or processed.
 2. THE `AppDefinition` interface SHALL include a spec shape comprising one or more named field descriptors, where each descriptor declares the field's name and its value type (string, number, boolean, or date), so the skeleton can validate a submitted task spec without knowing domain details.
 3. THE `AppDefinition` interface SHALL include an `agentRunner` field typed to the Core-defined `AgentRunner` interface; the `AgentRunner` interface SHALL declare a single function that accepts a read-only job snapshot and returns either a list of claims or a typed error result, with no import from any module outside Core.
-4. THE `AppDefinition` interface SHALL include an `evidenceKinds` map from evidence kind name to one or more `Check` functions; WHEN a claim is submitted, THE Server SHALL invoke every `Check` function registered for that claim's evidence kind, without the client supplying or influencing the check results; each `Check` function SHALL accept the claim's evidence value and the job snapshot, and SHALL return either a passing result or a failing result that carries a non-empty reason string; checks MAY be asynchronous.
+4. THE `AppDefinition` interface SHALL include an `evidenceKinds` map from evidence kind name to one or more `Check` functions; WHEN a claim is submitted, THE Server SHALL run all registered checks before appending any events, then append the `claim-submitted` event and all `check-result-recorded` events as a single atomic batch; each `Check` function SHALL accept the claim's evidence value and the job snapshot and return either a passing result or a failing result that carries a non-empty reason string; checks MAY be asynchronous; IF an evidence kind has no registered check functions, THE Server SHALL reject the `AppDefinition` at start-up with an error identifying the empty evidence kind.
 5. THE `AppDefinition` interface SHALL include a `gatePolicy` object with an `allowedRoles` field listing one or more role identifiers that may record a verdict, and a boolean `allowSelfReview` field that defaults to `false`; IF `allowSelfReview` is `false`, THEN THE Core SHALL reject a verdict recorded by the same identity that submitted the evidence under review, per Requirement 2.
 6. THE `AppDefinition` interface SHALL include a `labels` object supplying, at minimum, a string value for each label key that Core documents as required; IF the `labels` object omits a required key, THEN THE Core SHALL report a typed error at initialisation time and SHALL NOT proceed to accept jobs.
 7. THE `AppDefinition` interface SHALL include a `seedDefinition` field typed to the Core-defined `SeedDefinition` type, per Requirement 17.
+8. THE `AppDefinition` interface SHALL include an `agentIdentity` string that the Server uses as the submitter identity when the built-in agent run flow submits claims on behalf of the app's `AgentRunner`.
 
 ---
 
@@ -181,13 +182,13 @@ is specific to either application.
 
 #### Acceptance Criteria
 
-1. THE Core SHALL export a `StorageAdapter` interface with exactly four operations: (a) append a single event for a given job ID; (b) read the ordered list of all events for a given job ID; (c) list the IDs and creation timestamps of all jobs; (d) clear all data for all jobs, available only for demo reset as described in Requirement 17; each operation SHALL return a discriminated-union result type with a success variant carrying the return value and a failure variant carrying an error description string.
+1. THE Core SHALL export a `StorageAdapter` interface with exactly four operations: (a) atomically append a batch of one or more events for a given job ID, using an expected sequence number to detect concurrent writes; (b) read the ordered list of all events for a given job ID; (c) list the IDs and creation timestamps of all jobs; (d) clear all data for all jobs, available only for demo reset as described in Requirement 17; each operation SHALL return a discriminated-union result type with a success variant carrying the return value and a failure variant carrying an error description string.
 2. THE Core SHALL NOT import SQLite, Cloudflare D1, or any other concrete storage library.
 3. WHERE the in-memory adapter is used, THE StorageAdapter SHALL keep all job event lists in a plain JavaScript object held in the same process memory, with no writes to disk or external services.
 4. WHERE the SQLite adapter is used, THE StorageAdapter SHALL persist each appended event as a row containing the job ID, a sequence number, the event kind, and the serialised event payload to a local SQLite database file.
-5. WHERE the Cloudflare D1 adapter is used, THE StorageAdapter SHALL persist event rows with the same columns as the SQLite adapter to a D1 database.
+5. WHERE the Cloudflare D1 adapter is used, THE StorageAdapter SHALL persist event rows with the same columns as the SQLite adapter to a D1 database using an atomic batch operation so that all events in a batch are written or none are.
 6. IF a `StorageAdapter` method call fails for any reason, THEN THE StorageAdapter SHALL return the failure variant of the result type to the caller, with an error description string, without throwing an exception.
-7. THE `clear` operation SHALL be the single exception to append-only behaviour; it exists solely to support demo reset, SHALL delete all stored events for all jobs, and THE Server SHALL log a `reset-performed` record after a successful clear so that the action is auditable.
+7. THE `clear` operation SHALL be the single exception to append-only behaviour; it exists solely to support demo reset, SHALL delete all stored events for all jobs, and THE Server SHALL record the reset timestamp in a separate `meta` table after a successful clear so that the action is auditable independently of the event log.
 
 ---
 
@@ -200,15 +201,15 @@ is specific to either application.
 1. THE Server SHALL export a Hono application as a named export from `@marrow/server` that runs without modification on Node 22 and on Cloudflare Workers, verified by executing the same handler module in both runtimes and receiving identical responses.
 2. WHEN a request arrives to create a job, THE Server SHALL validate the request body against the `AppDefinition`'s spec shape and, if valid, persist the job and respond with the new job's identifier and a `draft` status.
 3. IF a request to create a job contains a body that does not conform to the `AppDefinition`'s spec shape, THEN THE Server SHALL respond with HTTP 400 and an error message indicating which field failed validation and what the expected format is.
-4. WHEN a request arrives to start an agent run for a job, THE Server SHALL invoke the `AgentRunner` with the job's read-only snapshot and respond with the job identifier and a `running` status.
-5. IF a request to start an agent run references a job that is not in `draft` status, THEN THE Server SHALL respond with HTTP 409 and an error message stating the current job status and that an agent run cannot be started from that status.
-6. WHEN a request arrives to submit a claim with evidence for a criterion, THE Server SHALL append the `claim-submitted` event, then invoke every `Check` function registered for that evidence kind in `AppDefinition`, append a `check-result-recorded` event for each check, and respond with the claim identifier and the updated claim state; no client may supply or override check results.
+4. WHEN a request arrives at `POST /jobs/:jobId/runs`, THE Server SHALL check that the job status is neither `done` nor `running`; if either condition holds, THE Server SHALL respond with HTTP 409 and an error message stating the current status and that a run cannot be started from that status.
+5. WHEN a valid run request is received, THE Server SHALL: append the `agent-run-started` event; call `appDef.agentRunner.run` with a read-only job snapshot; for each `ClaimInput` returned, submit the claim through the same claim-submission path under `appDef.agentIdentity`; then append the `agent-run-completed` event; IF the runner throws or returns an error, THE Server SHALL still append `agent-run-completed` with the error text recorded in the event, and respond with the error details and HTTP 500.
+6. WHEN a request arrives to submit a claim with evidence for a criterion, THE Server SHALL run all registered checks for that evidence kind before writing anything, then append the `claim-submitted` event and all `check-result-recorded` events as a single atomic batch, and respond with the claim identifier and updated claim state; no client may supply or override check results.
 7. WHEN a request arrives to submit a verdict for a claim, THE Server SHALL accept a reviewer identity string of 1–256 characters, a decision of exactly `"accept"` or `"return"`, and for `"return"` a mandatory reason of 1–1000 characters or for `"accept"` an optional reason of up to 1000 characters; THE Server SHALL append the `verdict-recorded` event and respond with the updated job state.
 8. IF a request to submit a verdict references a claim whose evidence was submitted by the same identity as the reviewer and `GatePolicy.allowSelfReview` is `false`, THEN THE Server SHALL respond with HTTP 403 and an error message stating that self-review is not permitted.
 9. IF a request references a job, claim, or criterion identifier that does not exist, THEN THE Server SHALL respond with HTTP 404 and an error message indicating which identifier was not found.
 10. IF a request violates any Rule_of_Proof (such as submitting evidence for a retired criterion or recording a verdict on an already-decided claim), THEN THE Server SHALL respond with HTTP 409 and an error message describing which rule was violated and what the caller should do instead.
 11. WHEN a request arrives to query the current state of a job, THE Server SHALL respond with the full state derived by replaying the job's Event_Log, including the status of each criterion, the state of each claim, and all check results and verdicts.
-12. THE Server SHALL accept a `StorageAdapter` instance, an `AppDefinition`, and an identity provider function as arguments to its factory function and SHALL NOT read storage configuration, app config, or identity information from the environment or module scope.
+12. THE Server factory function SHALL accept a `StorageAdapter` instance, an `AppDefinition`, an identity provider function, and an optional `{ demo: boolean }` options object; THE Server SHALL register the `POST /reset` route only when `demo` is `true`; otherwise that route SHALL not exist.
 
 ---
 
@@ -280,10 +281,11 @@ is specific to either application.
 #### Acceptance Criteria
 
 1. THE Core SHALL export a `SeedDefinition` type that an app uses to declare a list of at most 20 sample jobs, each with a spec, criteria, and optionally pre-created claims with pre-written evidence.
-2. WHEN a reset request is received, THE Server SHALL invoke the `StorageAdapter`'s `clear` operation, then replay the seed events to restore the original sample state, and respond with a success status once restoration is complete; IF the reset fails, THEN THE Server SHALL respond with an error message indicating the failure reason and leave the previous state intact.
+2. WHEN a reset request is received, THE Server SHALL invoke the `StorageAdapter`'s `clear` operation to delete all job events, replay the seed events to restore the original sample state, record the reset timestamp in the `meta` table, and respond with a success status once restoration is complete; IF the reset fails at any step, THE Server SHALL respond with an error message indicating the failure reason.
 3. THE Server SHALL validate at start-up that the `SeedDefinition` contains at least one sample job with a claim whose evidence causes at least one registered check to return a failing result; IF this condition is not met, THE Server SHALL fail to start and report an error message describing the missing scenario.
 4. IF the `AppDefinition` passed at start-up contains a `SeedDefinition` that is missing required fields, THEN THE Server SHALL fail to start and report an error message identifying the missing fields.
 5. THE Server SHALL use only the `SeedDefinition` supplied in the `AppDefinition` passed at start-up as the source of sample data, with no sample data for any specific app present in the skeleton packages.
+6. THE `POST /reset` route SHALL exist only when the Server is created with the `demo: true` option; a request to that path on a server created without `demo: true` SHALL receive HTTP 404.
 
 ---
 
@@ -311,7 +313,7 @@ is specific to either application.
 1. THE Server factory function SHALL accept an identity provider function alongside the `StorageAdapter` and `AppDefinition`; the identity provider function SHALL accept an HTTP request object and return an `{ identity: string; role: string }` value.
 2. THE Server SHALL call the identity provider on every request and use the returned identity and role to enforce the `GatePolicy` (allowed roles check and self-review check) and to record the acting identity on every claim and verdict event.
 3. THE Server SHALL treat the identity provider as a trust boundary for policy enforcement only, not as a security boundary; the requirements document does not specify authentication, authorisation, or session management.
-4. THE Core SHALL export a `makeStaticIdentityProvider` helper that returns an identity provider always returning a fixed identity and role; this SHALL be the default provider used in demo and test setups.
+4. THE Server SHALL export a `makeHeaderIdentityProvider` function that returns an identity provider reading the acting identity from the `X-Acting-Identity` request header and the role from the `X-Acting-Role` header; this is the demo identity provider and is explicitly not a security boundary. THE Core SHALL also export a `makeStaticIdentityProvider` helper that returns an identity provider always returning a fixed identity and role, for use in tests.
 5. WHERE the demo switcher UI is used, THE UI SHALL display the current acting identity and provide a control to change it to any value from the `AppDefinition`'s `gatePolicy.allowedRoles` list; selecting a different identity SHALL cause subsequent requests to use that identity without requiring a page reload.
 
 ---

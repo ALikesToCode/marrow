@@ -33,3 +33,7 @@ Kiro produced, what was changed afterwards and why.
   could reach the review queue before its checks ran; the conflict-guard SQL was not valid SQLite; the
   run route never said who calls the agent runner; importing `node:sqlite` from the server's main
   entry would break the Workers build; and the reset route was always on.
+- Session 4, design revision. Kiro applied all eight points: claims carry `expectedChecks` and reach
+  review only when each has passed; checks run first and the claim plus results are appended as one
+  atomic batch; conflicts come from the `(job_id, seq)` primary key; the run route calls the runner
+  and can be repeated; SQLite and D1 adapters are subpath exports; reset exists only in demo mode.

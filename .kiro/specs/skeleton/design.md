@@ -2,7 +2,7 @@
 
 ## Overview
 
-The Marrow skeleton is three packages — `@marrow/core`, `@marrow/server`, and `@marrow/ui` — that together provide a complete proof-of-done infrastructure for AI agent jobs. An application supplies an `AppDefinition` (spec shape, agent runner, checks, gate policy, labels, seed data) and the skeleton handles the rest: event-sourced state, check execution, HTTP API, and review screens.
+The Marrow skeleton is three packages — `@marrow/core`, `@marrow/server`, and `@marrow/ui` — that together provide a complete proof-of-done infrastructure for AI agent jobs. An application supplies an `AppDefinition` (spec shape, agent runner, agent identity, checks, gate policy, labels, seed data) and the skeleton handles the rest: event-sourced state, check execution, HTTP API, and review screens.
 
 Core is a pure, dependency-free library. The server is a Hono application that runs on Node 22 and Cloudflare Workers. The UI is a set of React components that any app mounts and extends.
 
@@ -41,28 +41,30 @@ skeleton/
 
   server/                      @marrow/server
     src/
-      factory.ts               createApp(storage, appDef, identityProvider) → Hono
+      factory.ts               createApp(storage, appDef, identityProvider, opts?) → Hono
       routes/
-        jobs.ts                POST /jobs, GET /jobs/:id
+        jobs.ts                POST /jobs, GET /jobs, GET /jobs/:id
         runs.ts                POST /jobs/:id/runs
         claims.ts              POST /jobs/:id/claims
         verdicts.ts            POST /jobs/:id/claims/:cid/verdict
-        reset.ts               POST /reset
+        criteria.ts            POST /jobs/:id/criteria/:cid
+        reset.ts               POST /reset  (registered only when demo:true)
       check-runner.ts          runChecks(checks, evidence, snapshot) → CheckResult[]
       seed-loader.ts           loadSeed(appDef, storage) — called at start-up
       validate-seed.ts         validateSeedAtStartup(appDef) — runs checks against seed evidence
       adapters/
         memory.ts              MemoryAdapter implements StorageAdapter
-        sqlite.ts              SqliteAdapter implements StorageAdapter
+        sqlite.ts              SqliteAdapter implements StorageAdapter  (node:sqlite)
         d1.ts                  D1Adapter implements StorageAdapter
       ids.ts                   newId(), nowIso() — produce IDs and timestamps for the server
+      identity.ts              makeHeaderIdentityProvider (demo), re-exports makeStaticIdentityProvider
     test/
       routes.test.ts
       check-runner.test.ts
       adapters/
         memory.test.ts
         sqlite.test.ts
-    package.json
+    package.json               subpath exports: ".", "./sqlite", "./d1"
     tsconfig.json
     README.md
 
@@ -77,6 +79,8 @@ skeleton/
         StatusBadge.tsx         Renders job or claim status as text + optional icon
         ActingAsBar.tsx         "Acting as" identity switcher
         EvidenceSlot.tsx        Renders app-supplied evidence kind; falls back to JSON display
+        LoadingSpinner.tsx      Reusable loading state indicator
+        ErrorBanner.tsx         Reusable error state with retry action
       hooks/
         useJobs.ts              Fetches and polls job list
         useJob.ts               Fetches and polls single job
@@ -94,6 +98,20 @@ skeleton/
     tsconfig.json
     README.md
 ```
+
+**Package entry points.** `@marrow/server/package.json` uses the `"exports"` field with three subpaths so that `node:sqlite` is never bundled into a Cloudflare Worker:
+
+```jsonc
+{
+  "exports": {
+    ".":         "./src/factory.ts",          // createApp + MemoryAdapter only
+    "./sqlite":  "./src/adapters/sqlite.ts",  // SqliteAdapter (node:sqlite)
+    "./d1":      "./src/adapters/d1.ts"       // D1Adapter (D1Database type)
+  }
+}
+```
+
+A Worker imports only `@marrow/server` and `@marrow/server/d1`. A Node server imports `@marrow/server` and `@marrow/server/sqlite`. Neither runtime sees the other's storage module.
 
 Anything that only one application needs stays in that application's `src/app.ts` and `sample/` directory. The skeleton exports no document-parsing logic, no CLI, no MCP server, and no domain-specific check implementations.
 
@@ -114,14 +132,19 @@ Each event kind has a handler that returns a new `JobState` value:
 | `spec-created` | Initialises a `JobState` from scratch; rejects if `state` already has an id |
 | `criterion-changed` | Updates the criterion's wording; re-derives `status` of all its claims |
 | `agent-run-started` | Sets `runStartedAt`; updates job status to `running` |
-| `agent-run-completed` | Sets `runCompletedAt`; updates job status |
-| `claim-submitted` | Appends a new `Claim` with `status: 'submitted'`; updates job status to `in_review` |
+| `agent-run-completed` | Sets `runCompletedAt`; records optional error text; updates job status |
+| `claim-submitted` | Appends a new `Claim` with `status: 'submitted'`; records `expectedChecks`; updates job status to `in_review` |
 | `check-result-recorded` | Appends a `CheckResult` to the matching claim; re-derives claim status |
 | `verdict-recorded` | Sets the claim's verdict; re-derives claim status and job status |
 
 Derived status rules applied after every event:
 
-- **Claim status**: `submitted` → `rejected_by_check` if any check failed; → `awaiting_review` if all checks passed and no verdict; → `accepted` / `returned` from verdict decision; → `retired` if criterion wording changed after submission.
+- **Claim status** (evaluated in this order):
+  - `retired` if the criterion's current wording differs from the wording stored on the `claim-submitted` event.
+  - `accepted` / `returned` if a `verdict-recorded` event exists for this claim.
+  - `awaiting_review` if `checkResults.length === expectedChecks.length && checkResults.every(r => r.passed)`.
+  - `rejected_by_check` if any check result has `passed: false`.
+  - `submitted` otherwise (checks still pending or not yet recorded).
 - **Job status**: `done` if every criterion has ≥ 1 claim in `accepted` state; `in_review` if any claim exists and not done; `running` while `runStartedAt` set and `runCompletedAt` not set; `draft` otherwise.
 
 `applyEvent` returns `err({ code: 'UNKNOWN_EVENT_KIND', ... })` if the event kind is unrecognised, leaving the state unchanged.
@@ -141,11 +164,11 @@ Defined in `skeleton/core/src/commands.ts`. Each command:
 2. Validates the action against the state and the `AppDefinition`.
 3. Returns `Result<JobEvent[], AppError>` — the events to append, or an error.
 
-The server calls the command, checks the result, then calls `storage.append` for each returned event.
+The server calls the command, checks the result, then calls `storage.appendBatch` with the full set of events at once.
 
-**Core never calls `storage.append`.** This keeps core pure and allows the server to handle concurrency (see §3).
+**Core never calls `storage.appendBatch`.** This keeps core pure and allows the server to handle concurrency.
 
-```
+```typescript
 createJob(
   appDef: AppDefinition,
   spec: JobSpec,
@@ -159,9 +182,11 @@ startRun(
   id: Id,
   now: IsoTimestamp,
 ): Result<[AgentRunStartedEvent], AppError>
+// Guard: state.status must not be 'done' and must not be 'running'
 
 completeRun(
   state: JobState,
+  errorText: string | null,
   id: Id,
   now: IsoTimestamp,
 ): Result<[AgentRunCompletedEvent], AppError>
@@ -171,6 +196,7 @@ submitClaim(
   appDef: AppDefinition,
   input: ClaimInput,
   submitterIdentity: string,
+  expectedChecks: string[],      // check function names from AppDefinition
   ids: { claimId: Id; eventId: Id },
   now: IsoTimestamp,
 ): Result<[ClaimSubmittedEvent], AppError>
@@ -208,34 +234,45 @@ Validation checks inside `recordVerdict`:
 2. Reviewer identity is non-empty → else `IDENTITY_MISSING`.
 3. Reviewer role is in `gatePolicy.allowedRoles` → else `ROLE_NOT_PERMITTED`.
 4. `allowSelfReview === false` and identities match → `SELF_REVIEW_FORBIDDEN`.
-5. If `decision === 'return'`: reason must be 1–1000 chars → else `VERDICT_REASON_INVALID`.
-6. If `decision === 'accept'`: reason, if present, must be ≤ 1000 chars → else `VERDICT_REASON_INVALID`.
+5. `decision === 'return'`: reason must be 1–1000 chars → else `VERDICT_REASON_INVALID`.
+6. `decision === 'accept'`: reason, if present, must be ≤ 1000 chars → else `VERDICT_REASON_INVALID`.
+
+Validation checks inside `startRun`:
+1. Job status is `done` → `JOB_DONE`.
+2. Job status is `running` → `RUN_IN_PROGRESS`.
 
 ### 3. Concurrency
 
-Two HTTP requests operating on the same job may both read the log, derive state, and attempt to append an event. Without a guard, one write overwrites the other's assumptions.
+Two HTTP requests operating on the same job may both read the log, derive state, and attempt to append events. Without a guard, one write overwrites the other's assumptions.
 
-**Mechanism: expected sequence number on `append`.**
+**Mechanism: expected sequence number on `appendBatch`.**
 
-Every event row has a `seq` column (0-based integer, monotonically increasing per job). The `StorageAdapter.append` method accepts `expectedSeq: number` — the number of events the caller read before deciding to append. The adapter performs an atomic check:
+Every event row has a `seq` column (0-based integer, monotonically increasing per job). `StorageAdapter.appendBatch` accepts `expectedSeq: number` — the number of events the caller read before deciding to append — and assigns `seq = expectedSeq + i` for each event in the batch (`i` being the 0-based index within the batch). The `PRIMARY KEY (job_id, seq)` constraint makes duplicate seq values a uniqueness violation, which the adapter treats as `CONFLICT`.
 
-```sql
--- SQLite / D1
-INSERT INTO events (job_id, seq, kind, payload, occurred_at)
-VALUES (?, (SELECT COUNT(*) FROM events WHERE job_id = ?), ?, ?, ?)
-WHERE (SELECT COUNT(*) FROM events WHERE job_id = ?) = ?
--- If the WHERE condition fails, zero rows are inserted → CONFLICT returned.
+```typescript
+// Pseudocode for SQLite adapter
+for (let i = 0; i < events.length; i++) {
+  try {
+    db.prepare(
+      'INSERT INTO events (job_id, seq, kind, payload, occurred_at) VALUES (?,?,?,?,?)'
+    ).run(jobId, expectedSeq + i, events[i].kind, JSON.stringify(events[i]), events[i].occurredAt);
+  } catch (e) {
+    if (isUniqueViolation(e)) return err({ code: 'CONFLICT', message: '...' });
+    return err({ code: 'STORAGE_ERROR', message: String(e) });
+  }
+}
+return ok(undefined);
 ```
 
-For the **in-memory adapter**, a simple `if (log.length !== expectedSeq) return err(CONFLICT)` check inside a synchronous block is sufficient because Node's event loop serialises microtasks.
+For the **D1 adapter**, `db.batch([...statements])` is used so the entire batch is atomic and a uniqueness violation on any statement returns `CONFLICT` for the whole operation.
 
-**Server retry policy:** The server retries the entire read-derive-command-append cycle up to **3 times** on `CONFLICT`. After 3 failures it responds with HTTP 409 and error code `CONFLICT`. This covers the common case (two tabs clicking "start run" at the same time) without requiring distributed locks.
+For the **in-memory adapter**, a synchronous `if (log.length !== expectedSeq) return err(CONFLICT)` check is sufficient because Node's event loop serialises microtasks.
 
-The check-results append loop (§4, steps 5–6) uses the latest `seq` after each successful append so that multiple check results accumulate correctly.
+**Server retry policy:** On `CONFLICT`, the server retries the entire read-derive-command-appendBatch cycle up to **3 times**. After 3 failures it responds with HTTP 409 (`CONFLICT`). This covers the common case (two tabs clicking "start run" at the same time) without requiring distributed locks.
 
 ### 4. Check Execution
 
-Checks run in `skeleton/server/src/check-runner.ts`, invoked by the claim-submission handler.
+Checks run in `skeleton/server/src/check-runner.ts`, invoked by the claim-submission handler **before** any events are appended.
 
 ```typescript
 export async function runChecks(
@@ -262,19 +299,58 @@ export async function runChecks(
 }
 ```
 
-The claim-submission route handler in `routes/claims.ts` does the following:
+**Claim-submission flow in `routes/claims.ts`:**
+
 1. Read the job's events and replay to get current state.
-2. Call `submitClaim(...)` command → get `[ClaimSubmittedEvent]` or error.
-3. Append `ClaimSubmittedEvent` via `storage.append(..., expectedSeq)`.
-4. Look up `appDef.evidenceKinds[evidence.evidenceKind]` → get check list (error `UNKNOWN_EVIDENCE_KIND` if missing).
-5. Call `runChecks(checks, evidence, state)` to get `CheckResult[]`.
-6. For each `CheckResult`, call `recordCheckResult(...)` command and append the event.
-7. Re-replay the full log to derive the updated state.
-8. Return the claim id and the updated claim state to the caller.
+2. Look up `appDef.evidenceKinds[evidence.evidenceKind]` → `checks` (error `UNKNOWN_EVIDENCE_KIND` if missing; never empty because zero-check kinds are rejected at start-up).
+3. Collect `expectedChecks = checks.map(fn => fn.name || '(anonymous)')`.
+4. Call `submitClaim(state, appDef, input, submitterIdentity, expectedChecks, ids, now)` → `[ClaimSubmittedEvent]` or error.
+5. Call `runChecks(checks, evidence, state)` → `CheckResult[]` (all checks run before writing).
+6. For each `CheckResult`, call `recordCheckResult(...)` → `[CheckResultRecordedEvent]`.
+7. Call `storage.appendBatch(jobId, [claimSubmittedEvent, ...checkResultEvents], currentSeq)` atomically.
+8. Re-replay the full log to derive the updated state.
+9. Return the claim id and updated claim state to the caller.
 
-Checks run sequentially to keep the per-job sequence numbers predictable. If a check is slow, the total latency is their sum; this is acceptable for the demo target.
+A crash between steps 4 and 7 leaves nothing in storage because nothing has been written yet. A crash after step 7 leaves a complete, consistent batch. The claim-status derivation requires all `expectedChecks` to have passing results before transitioning to `awaiting_review`, so a partial write of an incomplete check set (which cannot happen with batch append) would be safe anyway — the claim would remain `submitted`.
 
-### 5. HTTP Routes
+**Zero-check validation.** `validateAppDefinition` (called at start-up before accepting any jobs) iterates `appDef.evidenceKinds` and returns `err({ code: 'LABEL_MISSING', ... })` for the first entry whose check array is empty. The server fails to start.
+
+Checks run sequentially to keep the per-job sequence numbers predictable.
+
+### 5. Agent Run Flow
+
+`POST /jobs/:jobId/runs` is the built-in run endpoint. External agents submit claims directly via `POST /jobs/:jobId/claims` under their own identity.
+
+**Built-in run flow in `routes/runs.ts`:**
+
+1. Read and replay the job's events.
+2. Call `startRun(state, eventId, now)` → `[AgentRunStartedEvent]` or error (`JOB_DONE` / `RUN_IN_PROGRESS`).
+3. `appendBatch(jobId, [agentRunStartedEvent], currentSeq)`.
+4. Call `appDef.agentRunner.run(snapshot)` with a read-only snapshot.
+   - On success: for each `ClaimInput` in the returned list, run the full claim-submission flow (§4) under the identity `appDef.agentIdentity`.
+   - On runner error or uncaught throw: record the error text; skip claim submission.
+5. Call `completeRun(latestState, errorText | null, eventId, now)` → `[AgentRunCompletedEvent]`.
+6. `appendBatch(jobId, [agentRunCompletedEvent], latestSeq)`.
+7. Respond with the final job state (HTTP 200) or, if the runner failed, HTTP 500 with the error text and the final job state (which now reflects the completed-with-error run).
+
+The `AgentRunCompletedEvent` gains an optional `error` field:
+
+```typescript
+export interface AgentRunCompletedEvent extends BaseEvent {
+  kind: 'agent-run-completed';
+  jobId: Id;
+  error?: string;  // set when the runner returned an error or threw
+}
+```
+
+The guard in `startRun` replaces the old `JOB_NOT_DRAFT` rule:
+- Job is `done` → `JOB_DONE` (HTTP 409).
+- Job is `running` → `RUN_IN_PROGRESS` (HTTP 409, new error code).
+- Otherwise (job is `draft` or `in_review` with no run in progress) → proceed.
+
+This allows re-running after a claim is returned without requiring the job to return to `draft`.
+
+### 6. HTTP Routes
 
 The server is a Hono application created by:
 
@@ -283,10 +359,11 @@ export function createApp(
   storage: StorageAdapter,
   appDef: AppDefinition,
   identityProvider: IdentityProvider,
+  opts?: { demo?: boolean },
 ): Hono
 ```
 
-All routes share a middleware that calls `identityProvider(c.req.raw)` and stores the result in `c.var.acting`.
+All routes share a middleware that calls `identityProvider(c.req.raw)` and stores the result in `c.var.acting`. The `/reset` route is registered only when `opts?.demo === true`.
 
 #### Route table
 
@@ -295,11 +372,11 @@ All routes share a middleware that calls `identityProvider(c.req.raw)` and store
 | `POST` | `/jobs` | Create job | `201` body: `{ jobId, status: 'draft' }` | 400 SPEC_SHAPE_INVALID |
 | `GET` | `/jobs` | List jobs | `200` body: `{ jobs: ListEntry[] }` | 500 STORAGE_ERROR |
 | `GET` | `/jobs/:jobId` | Get job state | `200` body: `JobState` | 404 JOB_NOT_FOUND |
-| `POST` | `/jobs/:jobId/runs` | Start agent run | `200` body: `{ jobId, status: 'running' }` | 404, 409 JOB_NOT_DRAFT |
-| `POST` | `/jobs/:jobId/claims` | Submit claim + run checks | `201` body: `{ claimId, claimStatus }` | 404, 409 (WORDING_MISMATCH, CRITERION_RETIRED, JOB_DONE, ZERO_CLAIMS, UNKNOWN_EVIDENCE_KIND, CONFLICT) |
+| `POST` | `/jobs/:jobId/runs` | Start agent run | `200` body: `JobState` | 404, 409 JOB_DONE, 409 RUN_IN_PROGRESS |
+| `POST` | `/jobs/:jobId/claims` | Submit claim + run checks | `201` body: `{ claimId, claimStatus }` | 404, 409 (WORDING_MISMATCH, CRITERION_RETIRED, JOB_DONE, CONFLICT), 400 (ZERO_CLAIMS, UNKNOWN_EVIDENCE_KIND) |
 | `POST` | `/jobs/:jobId/criteria/:criterionId` | Change criterion wording | `200` body: `{ criterionId }` | 404, 409 JOB_DONE |
-| `POST` | `/jobs/:jobId/claims/:claimId/verdict` | Record verdict | `200` body: `JobState` | 404, 403 (SELF_REVIEW_FORBIDDEN, ROLE_NOT_PERMITTED), 409 (CLAIM_NOT_AWAITING_REVIEW, CLAIM_ALREADY_DECIDED, JOB_DONE), 400 VERDICT_REASON_INVALID |
-| `POST` | `/reset` | Demo reset | `200` body: `{ ok: true }` | 500 STORAGE_ERROR |
+| `POST` | `/jobs/:jobId/claims/:claimId/verdict` | Record verdict | `200` body: `JobState` | 404, 403 (SELF_REVIEW_FORBIDDEN, ROLE_NOT_PERMITTED), 409 (CLAIM_NOT_AWAITING_REVIEW, CLAIM_ALREADY_DECIDED, JOB_DONE), 400 (VERDICT_REASON_INVALID, IDENTITY_MISSING) |
+| `POST` | `/reset` | Demo reset (demo:true only) | `200` body: `{ ok: true }` | 404 (when demo:false), 500 STORAGE_ERROR |
 
 #### Request / response shapes
 
@@ -314,8 +391,8 @@ All routes share a middleware that calls `identityProvider(c.req.raw)` and store
 **POST /jobs/:jobId/runs**
 ```jsonc
 // No request body
-// Response 200
-{ "jobId": "abc123", "status": "running" }
+// Response 200: full JobState
+// Response 500 (runner error): { "error": { "code": "AGENT_RUN_ERROR", "message": "..." }, "jobState": JobState }
 ```
 
 **POST /jobs/:jobId/claims**
@@ -352,36 +429,41 @@ All routes share a middleware that calls `identityProvider(c.req.raw)` and store
 
 All user-facing error messages follow the convention: state what happened, then say what to do next.
 
-### 6. Storage Adapters
+### 7. Storage Adapters
 
-#### 6.1 Table schema (shared by SQLite and D1)
+#### 7.1 Table schema (shared by SQLite and D1)
 
 ```sql
 CREATE TABLE IF NOT EXISTS events (
   job_id      TEXT    NOT NULL,
-  seq         INTEGER NOT NULL,          -- 0-based, per-job monotonic
+  seq         INTEGER NOT NULL,   -- 0-based, per-job monotonic
   kind        TEXT    NOT NULL,
-  payload     TEXT    NOT NULL,          -- JSON-serialised JobEvent
-  occurred_at TEXT    NOT NULL,          -- ISO 8601 UTC
-  PRIMARY KEY (job_id, seq)
+  payload     TEXT    NOT NULL,   -- JSON-serialised JobEvent
+  occurred_at TEXT    NOT NULL,   -- ISO 8601 UTC
+  PRIMARY KEY (job_id, seq)       -- also the conflict-detection key
 );
 
--- Index used by listJobs to find the first event (spec-created) per job.
-CREATE INDEX IF NOT EXISTS idx_events_job_seq ON events (job_id, seq);
+-- No additional index needed; PRIMARY KEY (job_id, seq) covers all queries.
+
+CREATE TABLE IF NOT EXISTS meta (
+  key         TEXT PRIMARY KEY,
+  value       TEXT NOT NULL
+);
+-- Used for: INSERT OR REPLACE INTO meta (key, value) VALUES ('last_reset_at', '<iso>');
 ```
 
-`listJobs` returns one row per distinct `job_id` where `seq = 0`, extracting `occurred_at` from the payload as `createdAt`.
+`listJobs` selects one row per distinct `job_id` where `seq = 0` (the `spec-created` event), extracting `occurred_at` as `createdAt`.
 
-#### 6.2 In-memory adapter (`adapters/memory.ts`)
+#### 7.2 In-memory adapter (`adapters/memory.ts`)
 
 ```typescript
 export class MemoryAdapter implements StorageAdapter {
   #store: Map<Id, JobEvent[]> = new Map();
 
-  async append(jobId: Id, event: JobEvent, expectedSeq: number) {
+  async appendBatch(jobId: Id, events: JobEvent[], expectedSeq: number) {
     const log = this.#store.get(jobId) ?? [];
     if (log.length !== expectedSeq) return err({ code: 'CONFLICT', message: '...' });
-    this.#store.set(jobId, [...log, event]);
+    this.#store.set(jobId, [...log, ...events]);
     return ok(undefined);
   }
 
@@ -407,11 +489,11 @@ export class MemoryAdapter implements StorageAdapter {
 }
 ```
 
-#### 6.3 SQLite adapter (`adapters/sqlite.ts`)
+#### 7.3 SQLite adapter (`adapters/sqlite.ts`)
 
 Uses **`node:sqlite`** (`DatabaseSync`) introduced as experimental in Node 22.5 and stabilised in Node 22.x. This is chosen over `better-sqlite3` because it requires no native build tooling, ships with Node, and fits the zero-extra-dependency goal for local dev. The adapter is guarded with a runtime version check; if the host Node is below 22.5, start-up fails with a clear message.
 
-The adapter wraps every `INSERT` in an `IF NOT EXISTS` guard using the sequence-number trick in §3. Reads use a simple `SELECT … ORDER BY seq ASC`.
+Conflict detection relies on the `PRIMARY KEY (job_id, seq)` uniqueness constraint. Each event in the batch is inserted with `seq = expectedSeq + i`. A uniqueness violation means another writer inserted the same seq first; the adapter catches the exception and returns `CONFLICT`.
 
 ```typescript
 import { DatabaseSync } from 'node:sqlite';
@@ -421,43 +503,138 @@ export class SqliteAdapter implements StorageAdapter {
 
   constructor(path: string) {
     this.#db = new DatabaseSync(path);
-    this.#db.exec(SCHEMA_SQL);
+    this.#db.exec(SCHEMA_SQL);  // creates events + meta tables
   }
-  // append / readEvents / listJobs / clear implementations follow the
-  // schema above; each returns Result<T, AppError>, never throws.
+
+  appendBatch(jobId: Id, events: JobEvent[], expectedSeq: number): Result<void, AppError> {
+    const insert = this.#db.prepare(
+      'INSERT INTO events (job_id, seq, kind, payload, occurred_at) VALUES (?,?,?,?,?)'
+    );
+    for (let i = 0; i < events.length; i++) {
+      try {
+        insert.run(jobId, expectedSeq + i, events[i].kind,
+                   JSON.stringify(events[i]), events[i].occurredAt);
+      } catch (e) {
+        if (isUniqueViolation(e)) return err({ code: 'CONFLICT', message: '...' });
+        return err({ code: 'STORAGE_ERROR', message: String(e) });
+      }
+    }
+    return ok(undefined);
+  }
+  // readEvents / listJobs / clear as before; all return Result<T, AppError>, never throw.
 }
 ```
 
-#### 6.4 Cloudflare D1 adapter (`adapters/d1.ts`)
+`DatabaseSync` is synchronous; wrapping its calls in an `async` method is fine because Vitest and Node's HTTP server both handle synchronous adapters correctly.
 
-Accepts a D1 `Database` object injected at construction (from the Worker's `env` binding). Uses `db.prepare(...).bind(...).run()` / `.all()`. Conflict detection uses the same `expectedSeq` row-count guard. The same `SCHEMA_SQL` constant is used for migrations, applied with `db.exec`.
+#### 7.4 Cloudflare D1 adapter (`adapters/d1.ts`)
+
+Accepts a `D1Database` object injected at construction (from the Worker's `env` binding). Uses `db.batch([...statements])` for `appendBatch`, which is atomic in D1: either all rows are inserted or none are. A uniqueness violation on any statement returns `CONFLICT` for the whole batch. Single-row reads use `db.prepare(...).bind(...).first()`.
 
 ```typescript
 export class D1Adapter implements StorageAdapter {
   constructor(private db: D1Database) {}
-  // Same four methods; all return Result<T, AppError>.
+
+  async appendBatch(jobId: Id, events: JobEvent[], expectedSeq: number) {
+    const stmts = events.map((e, i) =>
+      this.db.prepare(
+        'INSERT INTO events (job_id, seq, kind, payload, occurred_at) VALUES (?,?,?,?,?)'
+      ).bind(jobId, expectedSeq + i, e.kind, JSON.stringify(e), e.occurredAt)
+    );
+    try {
+      await this.db.batch(stmts);
+      return ok(undefined);
+    } catch (e) {
+      if (isUniqueViolation(e)) return err({ code: 'CONFLICT', message: '...' });
+      return err({ code: 'STORAGE_ERROR', message: String(e) });
+    }
+  }
+  // readEvents / listJobs / clear implementations follow.
 }
 ```
 
 The `D1Database` type is imported only in this file, inside `@marrow/server`, which is permitted (server may import platform types; core may not).
 
+#### 7.5 Reset and audit
+
+`POST /reset` (available only when `demo: true`) calls `storage.clear()`, then loads the seed events via `appendBatch`, then writes the reset timestamp to the `meta` table:
+
+```sql
+INSERT OR REPLACE INTO meta (key, value) VALUES ('last_reset_at', '<iso>');
+```
+
+This record survives independently of the `events` table, so the reset time is queryable even after a subsequent reset clears the events again. The first event appended after reset is the `spec-created` event of the first seed job, which also serves as an implicit anchor.
+
+### 8. Identity
+
+#### 8.1 IdentityProvider type
+
+Defined in `skeleton/core/src/identity.ts`:
+
+```typescript
+export type IdentityProvider = (request: Request) => ActingIdentity;
+
+export function makeStaticIdentityProvider(
+  identity: string,
+  role: string,
+): IdentityProvider {
+  return () => ({ identity, role });
+}
+```
+
+`makeStaticIdentityProvider` is for tests and scripted demos only. It is exported from `@marrow/core`.
+
+#### 8.2 makeHeaderIdentityProvider (demo)
+
+Defined in `skeleton/server/src/identity.ts` (not in core — it reads HTTP headers, which is a server concern):
+
+```typescript
+export function makeHeaderIdentityProvider(
+  defaultIdentity: string,
+  defaultRole: string,
+): IdentityProvider {
+  return (request: Request) => ({
+    identity: request.headers.get('X-Acting-Identity') ?? defaultIdentity,
+    role:     request.headers.get('X-Acting-Role')     ?? defaultRole,
+  });
+}
+```
+
+`makeHeaderIdentityProvider` is the demo identity provider. It is **not a security boundary**: any caller can pass arbitrary header values and the server will use them without verification. This is documented in the README and stated explicitly in the UI's "Acting as" panel. Apps that need real authentication replace this with their own `IdentityProvider`.
+
 ---
 
 ## Components and Interfaces
 
-### 7. UI Design
+### 9. UI Design
 
-#### 7.1 Data fetching and refresh
+#### 9.1 Data fetching, refresh, and screen states
 
-All screens use polling via `setInterval` (30-second interval for the job list, 5-second interval for the job detail and review queue while a job is in an active state). React's `useSyncExternalStore` is not needed; `useState` + `useEffect` with an `AbortController` for cleanup is sufficient and avoids adding a state-management dependency.
+Each hook (`useJobs`, `useJob`, `useReviewQueue`) exposes a state object with four fields:
+
+```typescript
+type FetchState<T> =
+  | { status: 'loading' }
+  | { status: 'ok'; data: T; lastUpdatedAt: Date }
+  | { status: 'empty' }     // ok response but zero items
+  | { status: 'error'; message: string; retry: () => void };
+```
+
+Polling intervals:
+- Job list (`useJobs`): every 30 seconds.
+- Job detail (`useJob`) and review queue (`useReviewQueue`): every 5 seconds while the job or queue has an active state (`running` or `in_review`); paused when `done`.
+
+After a verdict is submitted successfully, the `useJob` hook performs an immediate refetch (not waiting for the next poll tick). This ensures the job detail screen reflects the verdict within a few hundred milliseconds of submission.
 
 The `api-client.ts` module wraps `fetch` with a base URL and injects the `X-Acting-Identity` and `X-Acting-Role` headers read from the `useActingAs` hook's current state.
 
-#### 7.2 "Acting as" switcher
+**"Last updated" timestamp.** Every screen that shows live data displays a "Last updated: HH:MM:SS" line below the content area, derived from `state.lastUpdatedAt`. The timestamp updates on every successful poll or manual refetch.
 
-`ActingAsBar` renders a `<select>` listing all roles from `appDef.gatePolicy.allowedRoles` and a free-text `<input>` for the identity string. Changes are stored in `localStorage` and in React state via `useActingAs`. Every API call reads from `useActingAs` to populate the headers. This is explicitly not a security boundary (Req 19.3).
+#### 9.2 "Acting as" switcher
 
-#### 7.3 App-supplied evidence rendering
+`ActingAsBar` renders a `<select>` listing all roles from `appDef.gatePolicy.allowedRoles` and a free-text `<input>` for the identity string. Changes are stored in `localStorage` and in React state via `useActingAs`. Every API call reads from `useActingAs` to populate the `X-Acting-Identity` and `X-Acting-Role` headers. This is explicitly not a security boundary (Req 19.3); a note in the UI reads: "This switcher is for demo purposes only. It is not an authentication control."
+
+#### 9.3 App-supplied evidence rendering
 
 Apps can render evidence in a custom way by passing an `evidenceRenderers` prop to the shared screens:
 
@@ -470,28 +647,33 @@ evidenceRenderers?: Record<string, EvidenceRenderer>;
 
 `EvidenceSlot` checks whether a renderer is registered for the claim's `evidenceKind`; if yes, it calls it; if not, it falls back to a formatted JSON display. This keeps the skeleton screens general-purpose while allowing each app to render quotes, test output, or other domain types properly.
 
-#### 7.4 Labels
+#### 9.4 Labels
 
 Apps pass their `AppDefinition.labels` object to the UI via a React context (`LabelsContext`). The `useLabels()` hook returns the labels object. All user-facing strings in skeleton UI components that an app would want to customise come from `useLabels()` with a sensible default defined in core.
 
-#### 7.5 Components
+#### 9.5 Components
 
 **`JobList`**
 - Renders a `<table>` (accessible, sortable by status or title).
 - Each row shows job ID (truncated), title, status as a `<StatusBadge>`, and a link to the job detail.
+- States: loading (`<LoadingSpinner>`), empty ("No jobs yet."), error (`<ErrorBanner>` with retry), data.
+- Shows "Last updated: HH:MM:SS" below the table.
 - Polls every 30 s via `useJobs`.
 
 **`JobDetail`**
 - Header: job title, overall status badge, "acting as" bar.
 - For each criterion: wording, then one `<ClaimRow>` per claim.
 - `<ClaimRow>`: evidence (via `EvidenceSlot`), submitter + timestamp, check results list, verdict if present (with "self-reviewed" label when applicable), and a `<VerdictForm>` when the claim is `awaiting_review`.
-- Polls every 5 s via `useJob` while status is not `done`.
+- States: loading, error (with retry), data.
+- Shows "Last updated: HH:MM:SS" in the header.
+- Polls every 5 s via `useJob` while status is not `done`. Performs immediate refetch after a verdict is submitted.
 
 **`ReviewQueue`**
 - Renders only criteria with claims in `awaiting_review` state, grouped by job.
 - Each entry shows the job identifier, criterion text, and links directly to the matching `<ClaimRow>` anchor on the job detail screen.
-- Shows empty-queue message when nothing qualifies.
-- Polls every 5 s via `useReviewQueue`.
+- States: loading, empty ("Nothing to review."), error (with retry), data.
+- Shows "Last updated: HH:MM:SS" below the list.
+- Polls every 5 s via `useReviewQueue`. Performs immediate refetch after a verdict is submitted.
 
 **`VerdictForm`**
 - `<form>` with two `<button>` elements: Accept and Return.
@@ -504,7 +686,11 @@ Apps pass their `AppDefinition.labels` object to the UI via a React context (`La
 - Renders a `<span>` with a `role="status"` aria attribute, a text label, and an optional SVG icon.
 - Colour is supplementary only; the text label is always present.
 
-#### 7.6 Accessibility implementation
+**`LoadingSpinner`** — an animated spinner with `aria-label="Loading"` and `role="status"`.
+
+**`ErrorBanner`** — displays the error message and a "Try again" `<button>` that calls the `retry` function from `FetchState`.
+
+#### 9.6 Accessibility implementation
 
 - All interactive elements use native HTML controls (`<button>`, `<a>`, `<select>`, `<input>`, `<textarea>`), giving keyboard access and focus management for free.
 - Focus indicators: a CSS custom property `--focus-ring` is applied via `:focus-visible` on all interactive elements, with a default value that meets WCAG 2.4.11 (3:1 contrast, ≥ perimeter × 2 px area). Apps may override the custom property.
@@ -515,7 +701,7 @@ Apps pass their `AppDefinition.labels` object to the UI via a React context (`La
 
 ## Data Models
 
-### 8. Core Types
+### 10. Core Types
 
 All types live in `skeleton/core/src/types.ts` and are re-exported from `index.ts`. No type imports a module outside the package.
 
@@ -562,10 +748,11 @@ export type ErrorCode =
   | 'UNKNOWN_EVENT_KIND'
   | 'REPLAY_ERROR'
   | 'STORAGE_ERROR'
-  | 'JOB_NOT_DRAFT'
+  | 'RUN_IN_PROGRESS'         // replaced JOB_NOT_DRAFT
   | 'LABEL_MISSING'
   | 'SEED_INVALID'
-  | 'CONFLICT';
+  | 'CONFLICT'
+  | 'AGENT_RUN_ERROR';
 
 export interface AppError {
   code: ErrorCode;
@@ -584,11 +771,6 @@ export interface FieldDescriptor {
 
 // ── Evidence ──────────────────────────────────────────────────────────────
 
-/**
- * Evidence is an open record. Core treats it as unknown; checks supplied by
- * the app inspect its contents. The only constraint enforced by core is that
- * the evidenceKind string must exist in AppDefinition.evidenceKinds.
- */
 export interface Evidence {
   evidenceKind: string;
   payload: unknown;
@@ -599,7 +781,7 @@ export interface Evidence {
 export interface CheckResult {
   checkName: string;
   passed: boolean;
-  reason: string | null; // non-null when passed === false
+  reason: string | null;
 }
 
 // ── Verdict ───────────────────────────────────────────────────────────────
@@ -607,7 +789,7 @@ export interface CheckResult {
 export interface Verdict {
   decision: 'accept' | 'return';
   reviewerIdentity: string;
-  reason: string | null;    // required for 'return', optional for 'accept'
+  reason: string | null;
   selfReviewed: boolean;
   recordedAt: IsoTimestamp;
 }
@@ -627,9 +809,15 @@ export interface Claim {
   criterionId: Id;
   submitterIdentity: string;
   evidence: Evidence;
+  /**
+   * Names of the checks that must all pass before this claim can reach
+   * awaiting_review. Stored on the claim-submitted event and used by the
+   * replay model to determine when checks are complete.
+   */
+  expectedChecks: string[];
   checkResults: CheckResult[];
   verdict: Verdict | null;
-  status: ClaimStatus;      // derived during replay; not stored separately
+  status: ClaimStatus;
   submittedAt: IsoTimestamp;
 }
 
@@ -638,12 +826,7 @@ export interface Claim {
 export interface Criterion {
   id: Id;
   wording: string;
-  /**
-   * Claims in insertion order. A criterion may accumulate multiple claims
-   * (e.g. after a return or after a wording change retires earlier claims).
-   */
   claims: Claim[];
-  /** Derived: true when at least one claim is in 'accepted' state. */
   satisfied: boolean;
 }
 
@@ -660,17 +843,18 @@ export interface JobState {
   id: Id;
   spec: JobSpec;
   criteria: Criterion[];
-  status: JobStatus;        // derived during replay
+  status: JobStatus;
   createdAt: IsoTimestamp;
   runStartedAt: IsoTimestamp | null;
   runCompletedAt: IsoTimestamp | null;
+  lastRunError: string | null;    // from AgentRunCompletedEvent.error
 }
 
 // ── Gate Policy ───────────────────────────────────────────────────────────
 
 export interface GatePolicy {
-  allowedRoles: string[];   // at least one entry
-  allowSelfReview: boolean; // default false
+  allowedRoles: string[];
+  allowSelfReview: boolean;
 }
 
 // ── Agent runner ──────────────────────────────────────────────────────────
@@ -688,8 +872,8 @@ export interface AgentRunner {
 // ── Identity ──────────────────────────────────────────────────────────────
 
 export interface ActingIdentity {
-  identity: string; // non-empty
-  role: string;     // non-empty
+  identity: string;
+  role: string;
 }
 
 // ── Seed definition ───────────────────────────────────────────────────────
@@ -705,11 +889,11 @@ export interface SeedJob {
   id: Id;
   spec: JobSpec;
   criteria: Array<{ id: Id; wording: string }>;
-  claims?: SeedClaim[];     // optional pre-created claims
+  claims?: SeedClaim[];
 }
 
 export interface SeedDefinition {
-  jobs: SeedJob[];          // 1–20 entries
+  jobs: SeedJob[];
 }
 
 // ── App definition ────────────────────────────────────────────────────────
@@ -722,7 +906,8 @@ export type CheckFn = (
 export interface AppDefinition {
   specShape: FieldDescriptor[];
   agentRunner: AgentRunner;
-  evidenceKinds: Record<string, CheckFn[]>;
+  agentIdentity: string;          // identity used when the built-in run flow submits claims
+  evidenceKinds: Record<string, CheckFn[]>;  // each array must have ≥ 1 entry
   gatePolicy: GatePolicy;
   labels: Record<string, string>;
   seedDefinition: SeedDefinition;
@@ -734,33 +919,28 @@ export type ListEntry = { id: Id; createdAt: IsoTimestamp };
 
 export interface StorageAdapter {
   /**
-   * Append one event to a job's log.
-   * expectedSeq is the length of the log before this append. If the actual
-   * stored length differs, returns CONFLICT so the caller can retry.
+   * Atomically append one or more events to a job's log.
+   * expectedSeq is the current log length. Each event gets seq = expectedSeq + i.
+   * Returns CONFLICT if the actual log length differs (concurrent write detected).
    */
-  append(
+  appendBatch(
     jobId: Id,
-    event: JobEvent,
+    events: JobEvent[],
     expectedSeq: number,
   ): Promise<Result<void, AppError>>;
 
-  /** Read all events for a job in append order. */
   readEvents(jobId: Id): Promise<Result<JobEvent[], AppError>>;
-
-  /** List all jobs (id + creation timestamp). */
   listJobs(): Promise<Result<ListEntry[], AppError>>;
 
   /**
    * Delete all stored events for all jobs. Demo reset only.
-   * The server appends a reset-performed audit record after a successful clear.
+   * The server writes the reset timestamp to the meta table after this returns ok.
    */
   clear(): Promise<Result<void, AppError>>;
 }
 ```
 
-> **Why `expectedSeq` on `append`?** See §3 (Concurrency). Core never appends; it validates commands and returns events. The server reads the log, derives state, calls the relevant command function, then calls `storage.append(jobId, event, currentLogLength)`. If two requests raced, one will find the stored length no longer matches and receives `CONFLICT`.
-
-### 9. Event Union
+### 11. Event Union
 
 Defined in `skeleton/core/src/events.ts`.
 
@@ -795,6 +975,7 @@ export interface AgentRunStartedEvent extends BaseEvent {
 export interface AgentRunCompletedEvent extends BaseEvent {
   kind: 'agent-run-completed';
   jobId: Id;
+  error?: string;    // present when the runner failed or threw
 }
 
 export interface ClaimSubmittedEvent extends BaseEvent {
@@ -805,6 +986,7 @@ export interface ClaimSubmittedEvent extends BaseEvent {
   criterionWording: string;    // wording at time of submission; used for retirement check
   submitterIdentity: string;
   evidence: Evidence;
+  expectedChecks: string[];    // check function names; claim stays 'submitted' until all are recorded
 }
 
 export interface CheckResultRecordedEvent extends BaseEvent {
@@ -833,7 +1015,9 @@ export type JobEvent =
 export type EventKind = JobEvent['kind'];
 ```
 
-The `criterionWording` field on `ClaimSubmittedEvent` is what enables retirement: when `replayLog` processes a later `criterion-changed` event, it marks all claims whose stored wording no longer matches the criterion's current wording as `retired`.
+The `criterionWording` field on `ClaimSubmittedEvent` enables retirement: when `replayLog` processes a later `criterion-changed` event, it marks all claims whose stored wording no longer matches the criterion's current wording as `retired`.
+
+The `expectedChecks` field on `ClaimSubmittedEvent` closes the check-race: a claim stays `submitted` until every name in `expectedChecks` appears in `checkResults`. Because claim and check events are written as one atomic batch, partial check states only appear in test scenarios that deliberately truncate the log.
 
 ---
 
@@ -864,7 +1048,7 @@ For any job, any claim, and any attempt to record a verdict where the reviewer i
 
 For any job state where a claim is in `awaiting_review` state:
 
-> The claim's status was not `accepted` before a verdict event was processed, and `awaiting_review` was set only after a `check-result-recorded` event with `passed: true` for every check on that claim.
+> The claim's status was not `accepted` before a verdict event was processed, and `awaiting_review` was set only after every name in `expectedChecks` appears in `checkResults` with `passed: true`.
 
 **fast-check shape:** Generate a valid claim-submission + check sequence; replay and assert the claim never reaches `accepted` without a `verdict-recorded` event with `decision: 'accept'`.
 
@@ -929,6 +1113,15 @@ For any job created with zero criteria, any sequence of events:
 
 **fast-check shape:** `fc.array(validEventArb)` on a zero-criteria job; assert status never equals `'done'`.
 
+### Property 11: Claim awaiting_review only after all expected checks recorded [Req 3, Req 8]
+**Validates: Requirements 3, 8**
+
+For any `claim-submitted` event with `expectedChecks` of length N:
+
+> `replayLog(events)` never derives `awaiting_review` for that claim until exactly N `check-result-recorded` events for that claim have been appended and all have `passed: true`. A log that contains the `claim-submitted` event and fewer than N `check-result-recorded` events always derives the claim status as `submitted` or `rejected_by_check`.
+
+**fast-check shape:** `fc.integer({ min: 1, max: 5 })` for N; generate partial check sequences (0 to N−1 results); assert claim status is `submitted` for each prefix; then add the final passing result and assert `awaiting_review`.
+
 ---
 
 ## Error Handling
@@ -939,7 +1132,7 @@ For any job created with zero criteria, any sequence of events:
 |---|---|---|
 | `JOB_NOT_FOUND` | No job with the given ID in storage | 404 |
 | `JOB_DONE` | The job is already done; no further events are permitted | 409 |
-| `JOB_NOT_DRAFT` | An agent run was requested but the job is not in `draft` status | 409 |
+| `RUN_IN_PROGRESS` | A run was requested but the job already has a run in progress | 409 |
 | `CRITERION_NOT_FOUND` | No criterion with the given ID on this job | 404 |
 | `CLAIM_NOT_FOUND` | No claim with the given ID on this job | 404 |
 | `WORDING_MISMATCH` | The submitted claim references a criterion wording that does not match the current wording | 409 |
@@ -956,9 +1149,10 @@ For any job created with zero criteria, any sequence of events:
 | `UNKNOWN_EVENT_KIND` | A stored event has a `kind` not in the discriminated union; indicates data corruption | 500 |
 | `REPLAY_ERROR` | `replayLog` encountered an event it could not apply; indicates data corruption | 500 |
 | `STORAGE_ERROR` | The storage adapter returned a failure result | 500 |
-| `LABEL_MISSING` | A required label key is absent from `AppDefinition.labels` | 500 (start-up failure) |
+| `LABEL_MISSING` | A required label key is absent from `AppDefinition.labels`, or an evidence kind has no checks | 500 (start-up failure) |
 | `SEED_INVALID` | The `SeedDefinition` fails start-up validation | 500 (start-up failure) |
 | `CONFLICT` | Two concurrent writes raced; the server retried 3 times and failed | 409 |
+| `AGENT_RUN_ERROR` | The `AgentRunner` returned an error or threw; `agent-run-completed` was still appended | 500 |
 
 ---
 
@@ -966,17 +1160,17 @@ For any job created with zero criteria, any sequence of events:
 
 ### Unit tests (Vitest, `skeleton/core/test/`)
 
-- `replay.test.ts`: one test per event kind in `applyEvent`; boundary tests for unknown kind; `replayLog` with empty array, single event, error at index N.
-- `commands.test.ts`: each command function tested with valid input (expect `ok`) and each invalid-input branch (expect `err` with specific code).
-- `scripted-runner.test.ts`: present key → returns evidence; absent key → typed error; invalid evidence in script → check rejection (integration with a stub check).
-- `properties.test.ts`: P1–P10 as described in the Correctness Properties section above.
+- `replay.test.ts`: one test per event kind in `applyEvent`; boundary tests for unknown kind; `replayLog` with empty array, single event, error at index N; claim status derivation with partial `expectedChecks`.
+- `commands.test.ts`: each command function tested with valid input (expect `ok`) and each invalid-input branch (expect `err` with specific code); `startRun` guarded against `done` and `running`.
+- `scripted-runner.test.ts`: present key → returns evidence; absent key → typed error; invalid evidence in script → check rejection.
+- `properties.test.ts`: Properties 1–11.
 
 ### Integration tests (Vitest, `skeleton/server/test/`)
 
-- `routes.test.ts`: uses `MemoryAdapter` and a stub `AppDefinition`; tests each route for success and each documented error code; verifies that posting a check result directly is not possible (no such endpoint).
-- `check-runner.test.ts`: synchronous passing check, synchronous failing check, async passing check, async failing check, check that throws — asserts the resulting `CheckResult` in each case.
-- `adapters/memory.test.ts`: append, readEvents, listJobs, clear; conflict detection.
-- `adapters/sqlite.test.ts`: same cases against a temporary file; sequence-number conflict; start-up against missing Node version.
+- `routes.test.ts`: uses `MemoryAdapter` and a stub `AppDefinition`; tests each route for success and each documented error code; verifies no check-result endpoint exists; tests run flow with successful runner, error-returning runner, and throwing runner; tests `/reset` absent without `demo:true` and present with it.
+- `check-runner.test.ts`: synchronous pass, synchronous fail, async pass, async fail, throwing check.
+- `adapters/memory.test.ts`: `appendBatch`, `readEvents`, `listJobs`, `clear`; conflict detection with batch of 1 and batch of N.
+- `adapters/sqlite.test.ts`: same cases against a temporary file; uniqueness-violation conflict; start-up below Node 22.5.
 
 ### End-to-end tests (one per app, in the app's `test/` directory)
 
@@ -997,4 +1191,4 @@ The following are **not** implemented in the skeleton. Each belongs in an indivi
 - **Pagination.** `listJobs` returns all jobs. Pagination is not needed for the demo scale.
 - **Websockets or SSE.** Polling is sufficient for the 30-second and 5-second freshness requirements.
 - **Multi-tenancy.** All jobs in a deployment share one storage namespace.
-- **Audit log beyond the event log.** The event log itself is the audit trail; no separate log is needed.
+- **Audit log beyond the event log.** The event log itself is the audit trail; the `meta` table records only the reset timestamp.
