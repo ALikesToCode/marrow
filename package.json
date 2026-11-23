@@ -1,0 +1,15 @@
+{
+  "name": "marrow",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A proof-of-done skeleton for AI agent jobs: task spec, agent run, evidence checks and a human review gate.",
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "build": "pnpm -r build"
+  }
+}

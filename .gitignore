@@ -1,0 +1,12 @@
+node_modules/
+dist/
+coverage/
+.wrangler/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+.idea/
+.vscode/
+# Never ignore .kiro: the hackathon rules require it in the repository.
