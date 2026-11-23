@@ -25,3 +25,11 @@ Kiro produced, what was changed afterwards and why.
   visible label, kept one event list, removed the check-result endpoint so only the server records
   check results, and added requirements 19 (pluggable identity, not a security boundary) and 20 (an
   agent can submit claims but cannot review its own). No rate limit this time.
+- Session 3, same session resumed, design phase. Kiro wrote a 1,000-line `design.md`: package layout,
+  the replay model (`applyEvent`, `replayLog`, command functions that return events for the server to
+  append), expected-sequence-number appends, the route table, three storage adapters, the shared
+  screens and ten correctness properties for fast-check.
+- Review of the design found: a claim with no check results yet counted as "all checks passed", so it
+  could reach the review queue before its checks ran; the conflict-guard SQL was not valid SQLite; the
+  run route never said who calls the agent runner; importing `node:sqlite` from the server's main
+  entry would break the Workers build; and the reset route was always on.
