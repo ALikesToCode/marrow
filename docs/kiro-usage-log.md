@@ -20,3 +20,8 @@ Kiro produced, what was changed afterwards and why.
   10; an accept verdict needs no reason in requirement 6 but needs one in requirement 12; the job is a
   strict five-step line in requirement 1 although claims are accepted and returned per criterion; and
   the API lets a client post its own check results, which would let an agent forge a pass.
+- Session 2, same surface, resumed with `--resume`. Gave Kiro the ten review points. It rewrote
+  requirement 1 as derived job status plus per-claim state, made self-review a gate-policy flag with a
+  visible label, kept one event list, removed the check-result endpoint so only the server records
+  check results, and added requirements 19 (pluggable identity, not a security boundary) and 20 (an
+  agent can submit claims but cannot review its own). No rate limit this time.
