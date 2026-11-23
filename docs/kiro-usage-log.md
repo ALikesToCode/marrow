@@ -10,3 +10,13 @@ Kiro produced, what was changed afterwards and why.
   session, so that every spec starts from the same rules of proof and package boundaries.
 - Repository layout, licence and workspace config were created by hand. No application code exists
   yet; it will come from Kiro spec sessions.
+- Session 1, Kiro CLI 3.5.0, V3 engine, spec mode, headless (`kiro-cli chat --v3 --no-interactive
+  --mode spec`), tools limited to file read and write. Prompt: create the `skeleton` spec, requirements
+  only, EARS criteria, one requirement per rule of proof, mark the ones for property-based tests.
+  Kiro used its `requirement-detailer` sub-agents and wrote 18 requirements. It took over ten minutes
+  and hit one rate limit (`CREDIT_CONSUMPTION_RATE_EXCEEDED`, five-minute retry) on the free allowance.
+- Review of that draft found contradictions that would have become bugs: self-review is forbidden in
+  requirement 2 but configurable in requirement 8; the event list differs between requirements 6 and
+  10; an accept verdict needs no reason in requirement 6 but needs one in requirement 12; the job is a
+  strict five-step line in requirement 1 although claims are accepted and returned per criterion; and
+  the API lets a client post its own check results, which would let an agent forge a pass.
