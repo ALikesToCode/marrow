@@ -6,10 +6,15 @@
   "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@12.21.0",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "build": "pnpm -r build"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2"
   }
 }

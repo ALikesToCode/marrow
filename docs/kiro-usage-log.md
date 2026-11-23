@@ -40,3 +40,7 @@ Kiro produced, what was changed afterwards and why.
 - Session 5, tasks phase. Kiro wrote `tasks.md`: 32 top-level tasks (tooling, core 2 to 13, server 14
   to 21, ui 22 to 32) with requirement references, each correctness property as its own test task and
   a checkpoint after each package. Six rate-limit pauses in this session.
+- Session 6, implementation of tasks 1 to 13. Kiro set up the workspace tooling (per-package
+  `package.json` and `tsconfig.json`, Vitest, fast-check, TypeScript) and then stopped: the free
+  monthly allowance ran out (`MONTHLY_REQUEST_COUNT`). `pnpm test` and `pnpm typecheck` pass on the
+  empty packages. Task 1 is left unticked for Kiro to confirm when it resumes at task 2.

@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "src",
+    "outDir": "dist",
+    "declarationDir": "dist",
+    "jsx": "react-jsx"
+  },
+  "references": [
+    { "path": "../core" }
+  ],
+  "include": ["src", "test"]
+}

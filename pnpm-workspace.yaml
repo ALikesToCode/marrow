@@ -1,3 +1,6 @@
 packages:
   - "skeleton/*"
   - "apps/*"
+
+allowBuilds:
+  esbuild: true
