@@ -196,7 +196,7 @@ submitClaim(
   appDef: AppDefinition,
   input: ClaimInput,
   submitterIdentity: string,
-  expectedChecks: string[],      // check function names from AppDefinition
+  expectedChecks: string[],      // check names from AppDefinition (Check.name)
   ids: { claimId: Id; eventId: Id },
   now: IsoTimestamp,
 ): Result<[ClaimSubmittedEvent], AppError>
@@ -276,7 +276,7 @@ Checks run in `skeleton/server/src/check-runner.ts`, invoked by the claim-submis
 
 ```typescript
 export async function runChecks(
-  checks: CheckFn[],
+  checks: Check[],
   evidence: Evidence,
   snapshot: Readonly<JobState>,
 ): Promise<CheckResult[]> {
@@ -289,7 +289,7 @@ export async function runChecks(
       // A check that throws is treated as a failure. The thrown value is
       // stringified as the reason so the reviewer sees why the check crashed.
       results.push({
-        checkName: check.name || '(anonymous)',
+        checkName: check.name,
         passed: false,
         reason: thrown instanceof Error ? thrown.message : String(thrown),
       });
@@ -303,7 +303,7 @@ export async function runChecks(
 
 1. Read the job's events and replay to get current state.
 2. Look up `appDef.evidenceKinds[evidence.evidenceKind]` → `checks` (error `UNKNOWN_EVIDENCE_KIND` if missing; never empty because zero-check kinds are rejected at start-up).
-3. Collect `expectedChecks = checks.map(fn => fn.name || '(anonymous)')`.
+3. Collect `expectedChecks = checks.map(c => c.name)`.
 4. Call `submitClaim(state, appDef, input, submitterIdentity, expectedChecks, ids, now)` → `[ClaimSubmittedEvent]` or error.
 5. Call `runChecks(checks, evidence, state)` → `CheckResult[]` (all checks run before writing).
 6. For each `CheckResult`, call `recordCheckResult(...)` → `[CheckResultRecordedEvent]`.
@@ -313,7 +313,7 @@ export async function runChecks(
 
 A crash between steps 4 and 7 leaves nothing in storage because nothing has been written yet. A crash after step 7 leaves a complete, consistent batch. The claim-status derivation requires all `expectedChecks` to have passing results before transitioning to `awaiting_review`, so a partial write of an incomplete check set (which cannot happen with batch append) would be safe anyway — the claim would remain `submitted`.
 
-**Zero-check validation.** `validateAppDefinition` (called at start-up before accepting any jobs) iterates `appDef.evidenceKinds` and returns `err({ code: 'LABEL_MISSING', ... })` for the first entry whose check array is empty. The server fails to start.
+**Zero-check and duplicate-name validation.** `validateAppDefinition` (called at start-up before accepting any jobs) iterates `appDef.evidenceKinds` and returns an error for the first evidence kind whose `Check` array is empty, or whose `Check.name` values are not all unique within that kind. The server fails to start.
 
 Checks run sequentially to keep the per-job sequence numbers predictable.
 
@@ -903,11 +903,17 @@ export type CheckFn = (
   snapshot: Readonly<JobState>,
 ) => Promise<CheckResult> | CheckResult;
 
+/** A named check. Names must be unique within an evidence kind (validated at start-up). */
+export interface Check {
+  name: string;
+  run: CheckFn;
+}
+
 export interface AppDefinition {
   specShape: FieldDescriptor[];
   agentRunner: AgentRunner;
   agentIdentity: string;          // identity used when the built-in run flow submits claims
-  evidenceKinds: Record<string, CheckFn[]>;  // each array must have ≥ 1 entry
+  evidenceKinds: Record<string, Check[]>;  // each array must have ≥ 1 entry; names unique within kind
   gatePolicy: GatePolicy;
   labels: Record<string, string>;
   seedDefinition: SeedDefinition;
@@ -986,7 +992,7 @@ export interface ClaimSubmittedEvent extends BaseEvent {
   criterionWording: string;    // wording at time of submission; used for retirement check
   submitterIdentity: string;
   evidence: Evidence;
-  expectedChecks: string[];    // check function names; claim stays 'submitted' until all are recorded
+  expectedChecks: string[];    // Check.name values; claim stays 'submitted' until all are recorded
 }
 
 export interface CheckResultRecordedEvent extends BaseEvent {

@@ -37,3 +37,6 @@ Kiro produced, what was changed afterwards and why.
   review only when each has passed; checks run first and the claim plus results are appended as one
   atomic batch; conflicts come from the `(job_id, seq)` primary key; the run route calls the runner
   and can be repeated; SQLite and D1 adapters are subpath exports; reset exists only in demo mode.
+- Session 5, tasks phase. Kiro wrote `tasks.md`: 32 top-level tasks (tooling, core 2 to 13, server 14
+  to 21, ui 22 to 32) with requirement references, each correctness property as its own test task and
+  a checkpoint after each package. Six rate-limit pauses in this session.
