@@ -1,0 +1,20 @@
+{
+  "note": "What the scripted demo agent claims. 'expect' says what should happen: 'review' means every check passes and a person decides; 'rejected' means a check must turn it away; 'no-claim' means the agent makes no claim.",
+  "claims": [
+    { "criterionId": "m3-objectives", "kind": "quoted-passage", "quote": "Use a five-minute oral check to find which pupils can count on from a given number.", "expect": "review" },
+    { "criterionId": "m3-duration", "kind": "figure-sum", "section": "Session plan", "parts": [30, 45, 40, 45, 20], "statedTotal": 180, "quote": "The module runs for 180 minutes in one sitting.", "expect": "review" },
+    { "criterionId": "m3-assessment", "kind": "quoted-passage", "quote": "A teacher passes when the tracker is complete for all five pupils", "expect": "review" },
+    { "criterionId": "m3-languages", "kind": "quoted-passage", "quote": "All materials are provided in English and Hindi.", "expect": "review" },
+    { "criterionId": "m3-trial", "kind": "quoted-passage", "quote": "The module was trialled with 42 teachers from 6 schools in Aldermere district", "expect": "review" },
+
+    { "criterionId": "oct-ontime", "kind": "date-not-after", "quote": "Submitted 4 November 2026", "date": "2026-11-04", "limit": "2026-11-05", "expect": "review" },
+    { "criterionId": "oct-totals", "kind": "figure-sum", "section": "Training delivered", "parts": [148, 86, 121], "statedTotal": 365, "quote": "A total of 365 teachers were trained in October", "expect": "rejected", "why": "148 + 86 + 121 is 355, not 365." },
+    { "criterionId": "oct-target", "kind": "quoted-passage", "quote": "A total of 365 teachers were trained in October against a target of 400.", "expect": "review" },
+    { "criterionId": "oct-spend", "kind": "quoted-passage", "quote": "Expenditure in October was 92 per cent of the approved monthly budget.", "expect": "rejected", "why": "The report contains no such sentence and no expenditure section." },
+    { "criterionId": "oct-risks", "kind": "quoted-passage", "quote": "They are rescheduled for 18 and 19 November.", "expect": "review", "why": "The quote is real, but the second issue has no dated action, so the officer should return it." },
+
+    { "criterionId": "vis-count", "kind": "quoted-passage", "quote": "Field staff visited 12 schools in Corrowick between 12 and 23 October 2026.", "expect": "review" },
+    { "criterionId": "vis-method", "kind": "quoted-passage", "quote": "Schools were chosen by the district office, not at random", "expect": "review" },
+    { "criterionId": "vis-recs", "expect": "no-claim", "why": "A judgement no quote can prove. The officer attests to it or leaves the job open." }
+  ]
+}
