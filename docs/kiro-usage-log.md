@@ -64,3 +64,11 @@ Kiro produced, what was changed afterwards and why.
   number of check results equalled the number of expected checks, so two passing results for check
   "a" stood in for a check "b" that never ran, and `recordCheckResult` accepted any check name. A
   four-event log reproduced it. The generators only ever produced one result per expected check.
+- Session 8, the fix. Kiro treated the finding as a bugfix spec and wrote
+  `.kiro/specs/skeleton/bugfix.md` (defect, expected and unchanged behaviour), then changed the code:
+  claim status matches checks by name; `recordCheckResult` and `applyEvent` reject unexpected and
+  duplicate check names and results for decided or retired claims; `submitClaim` rejects empty or
+  duplicate expected checks; a new property generates duplicates and unexpected names. Tests went
+  from 65 to 81, all passing. The session ended at the account's monthly limit before Kiro added the
+  task entry to `tasks.md` or reported on point 7 (the same mistake elsewhere), so both are open.
+  Kiro had switched the spec's type to "bugfix" in `.config.kiro`; that one line was restored by hand.

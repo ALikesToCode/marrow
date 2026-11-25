@@ -55,13 +55,15 @@ export function deriveClaimStatus(
   if (claim.verdict !== null) {
     return claim.verdict.decision === 'accept' ? 'accepted' : 'returned';
   }
-  if (
-    claim.checkResults.length === claim.expectedChecks.length &&
-    claim.checkResults.every((r) => r.passed)
-  ) {
+  // A failing result anywhere → rejected
+  if (claim.checkResults.some((r) => !r.passed)) return 'rejected_by_check';
+  // Every expected check name must have a passing result (match by name, not by count)
+  const passedNames = new Set(
+    claim.checkResults.filter((r) => r.passed).map((r) => r.checkName),
+  );
+  if (claim.expectedChecks.every((name) => passedNames.has(name))) {
     return 'awaiting_review';
   }
-  if (claim.checkResults.some((r) => !r.passed)) return 'rejected_by_check';
   return 'submitted';
 }
 
@@ -216,11 +218,46 @@ function applyCheckResult(
   const next = cloneState(state);
   const found = findClaim(next, event.claimId);
   if (!found.ok) return found;
-  found.value.claim.checkResults.push({ ...event.checkResult });
-  found.value.claim.status = deriveClaimStatus(
-    found.value.claim,
-    found.value.criterion.wording,
-  );
+  const { claim, criterion } = found.value;
+
+  // A retired claim cannot receive further check results.
+  if (claim.criterionWording !== criterion.wording) {
+    return err({
+      code: 'CRITERION_RETIRED',
+      message: `claim ${claim.id} is retired; check results are not accepted for retired claims`,
+    });
+  }
+
+  // A claim that already has a verdict cannot receive further check results.
+  if (claim.verdict !== null) {
+    return err({
+      code: 'CLAIM_ALREADY_DECIDED',
+      message: `claim ${claim.id} already has a recorded verdict; no further check results may be recorded`,
+    });
+  }
+
+  // The check name must be one of the claim's expected checks.
+  if (!claim.expectedChecks.includes(event.checkResult.checkName)) {
+    return err({
+      code: 'CHECK_NOT_EXPECTED',
+      message: `check "${event.checkResult.checkName}" is not expected for claim ${claim.id}; expected: ${claim.expectedChecks.join(', ')}`,
+    });
+  }
+
+  // Each expected check may be recorded at most once.
+  if (
+    claim.checkResults.some(
+      (r) => r.checkName === event.checkResult.checkName,
+    )
+  ) {
+    return err({
+      code: 'CHECK_ALREADY_RECORDED',
+      message: `check "${event.checkResult.checkName}" already has a recorded result for claim ${claim.id}`,
+    });
+  }
+
+  claim.checkResults.push({ ...event.checkResult });
+  claim.status = deriveClaimStatus(claim, criterion.wording);
   return ok(finalize(next));
 }
 

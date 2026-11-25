@@ -142,8 +142,8 @@ Derived status rules applied after every event:
 - **Claim status** (evaluated in this order):
   - `retired` if the criterion's current wording differs from the wording stored on the `claim-submitted` event.
   - `accepted` / `returned` if a `verdict-recorded` event exists for this claim.
-  - `awaiting_review` if `checkResults.length === expectedChecks.length && checkResults.every(r => r.passed)`.
   - `rejected_by_check` if any check result has `passed: false`.
+  - `awaiting_review` if every name in `expectedChecks` has a recorded result with that exact `checkName` and `passed: true` (matched by name identity, never by count alone), and no recorded result has `passed: false`.
   - `submitted` otherwise (checks still pending or not yet recorded).
 - **Job status**: `done` if every criterion has ≥ 1 claim in `accepted` state; `in_review` if any claim exists and not done; `running` while `runStartedAt` set and `runCompletedAt` not set; `draft` otherwise.
 
@@ -208,7 +208,6 @@ recordCheckResult(
   id: Id,
   now: IsoTimestamp,
 ): Result<[CheckResultRecordedEvent], AppError>
-
 changeCriterion(
   state: JobState,
   criterionId: Id,
@@ -228,6 +227,22 @@ recordVerdict(
   now: IsoTimestamp,
 ): Result<[VerdictRecordedEvent], AppError>
 ```
+
+Validation checks inside `recordCheckResult`:
+1. Claim exists → else `CLAIM_NOT_FOUND`.
+2. Claim is not retired (stored wording matches current criterion wording) → else `CRITERION_RETIRED`.
+3. Claim has no verdict → else `CLAIM_ALREADY_DECIDED`.
+4. `checkResult.checkName` is in the claim's `expectedChecks` → else `CHECK_NOT_EXPECTED`.
+5. No result for that `checkName` is already recorded → else `CHECK_ALREADY_RECORDED`.
+
+`applyEvent` applies the same five guards when replaying a `check-result-recorded` event, so a log not produced by the commands is rejected with `REPLAY_ERROR`.
+
+Validation checks inside `submitClaim`:
+1. Job is not `done` → else `JOB_DONE`.
+2. Criterion exists → else `CRITERION_NOT_FOUND`.
+3. Claim wording matches the current criterion wording → else `WORDING_MISMATCH`.
+4. Evidence kind is registered in `appDef.evidenceKinds` → else `UNKNOWN_EVIDENCE_KIND`.
+5. `expectedChecks` is non-empty and contains no duplicate names → else `ZERO_CLAIMS` (empty) / `CHECK_ALREADY_RECORDED` (duplicates).
 
 Validation checks inside `recordVerdict`:
 1. Claim exists and is in `awaiting_review` state → else `CLAIM_NOT_AWAITING_REVIEW`.
@@ -1124,9 +1139,18 @@ For any job created with zero criteria, any sequence of events:
 
 For any `claim-submitted` event with `expectedChecks` of length N:
 
-> `replayLog(events)` never derives `awaiting_review` for that claim until exactly N `check-result-recorded` events for that claim have been appended and all have `passed: true`. A log that contains the `claim-submitted` event and fewer than N `check-result-recorded` events always derives the claim status as `submitted` or `rejected_by_check`.
+> `replayLog(events)` never derives `awaiting_review` for that claim until every name in `expectedChecks` has a corresponding `check-result-recorded` event with that exact `checkName` and `passed: true`, and no result has `passed: false`. Matching is by name, not by count. A log that contains the `claim-submitted` event and fewer than all expected names with passing results always derives the claim status as `submitted` or `rejected_by_check`.
 
 **fast-check shape:** `fc.integer({ min: 1, max: 5 })` for N; generate partial check sequences (0 to N−1 results); assert claim status is `submitted` for each prefix; then add the final passing result and assert `awaiting_review`.
+
+### Property 12: awaiting_review only when every expected name has a passing result, matched by name [Req 3]
+**Validates: Requirements 3**
+
+For any claim with `expectedChecks` and any sequence of `check-result-recorded` events whose names are drawn from expected names, unexpected names, and duplicates — including exactly the scenario that exposed the bug (expected `["a","b"]`, results `[a-pass, a-pass]`) — the claim status is `awaiting_review` if and only if every expected name has a passing result and no result failed.
+
+> This property is the direct formal witness for the count-vs-identity bug: the old `deriveClaimStatus` checked `checkResults.length === expectedChecks.length` and was satisfied by two results for name `"a"` with `expectedChecks = ["a","b"]`. The fixed derivation uses `expectedChecks.every((name) => passedNames.has(name))`.
+
+**fast-check shape:** `fc.array(fc.constantFrom('alpha', 'beta', 'gamma'), …)` for `expectedChecks` (small alphabet to force collisions); `fc.array(fc.record({ checkName, passed }), …)` including unexpected names `'delta'` and `'epsilon'`; build a `Claim` directly and call `deriveClaimStatus`; also replay raw `check-result-recorded` events (bypassing command guards) to exercise the replay path.
 
 ---
 
@@ -1143,6 +1167,8 @@ For any `claim-submitted` event with `expectedChecks` of length N:
 | `CLAIM_NOT_FOUND` | No claim with the given ID on this job | 404 |
 | `WORDING_MISMATCH` | The submitted claim references a criterion wording that does not match the current wording | 409 |
 | `CRITERION_RETIRED` | The claim targets a criterion whose wording changed; the claim is retired | 409 |
+| `CHECK_NOT_EXPECTED` | A `check-result-recorded` event or `recordCheckResult` call names a check that is not in the claim's `expectedChecks` | 409 |
+| `CHECK_ALREADY_RECORDED` | A result for that check name is already recorded on the claim, or `expectedChecks` contains duplicate names | 409 |
 | `CLAIM_NOT_AWAITING_REVIEW` | A verdict was submitted for a claim that is not in `awaiting_review` state | 409 |
 | `CLAIM_ALREADY_DECIDED` | A verdict was submitted for a claim that already has a verdict | 409 |
 | `SELF_REVIEW_FORBIDDEN` | The reviewer identity matches the evidence submitter and `allowSelfReview` is `false` | 403 |

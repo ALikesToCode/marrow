@@ -1228,3 +1228,114 @@ describe('Property 11 — awaiting_review only after all expected checks recorde
     );
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────
+// Property 12 — awaiting_review requires passing result for every expected
+//               name, matched by name (not by count)
+// Validates: Bugfix: deriveClaimStatus name-based matching
+// ─────────────────────────────────────────────────────────────────────────
+describe('Property 12 — awaiting_review iff every expected name has a passing result (name-matched)', () => {
+  it('for any mix of expected, duplicate, and unexpected check names, claim is awaiting_review iff every expected name has exactly one passing result and none failed', () => {
+    fc.assert(
+      fc.property(
+        // 1-4 expected check names (from a small alphabet to force duplicates/collisions)
+        fc.array(fc.constantFrom('alpha', 'beta', 'gamma'), { minLength: 1, maxLength: 4 })
+          .map((arr) => [...new Set(arr)] as string[])
+          .filter((arr) => arr.length >= 1),
+        // A sequence of check name submissions, drawn from expected names, unexpected names,
+        // and duplicates — to stress the guard.
+        fc.array(
+          fc.record({
+            checkName: fc.oneof(
+              fc.constantFrom('alpha', 'beta', 'gamma'),  // may be expected or not
+              fc.constantFrom('delta', 'epsilon'),         // always unexpected
+            ),
+            passed: fc.boolean(),
+          }),
+          { minLength: 0, maxLength: 8 },
+        ),
+        (expectedChecks, submissions) => {
+          const appDef = makeAppDef();
+
+          // Build a fresh job and claim with the given expectedChecks.
+          const cr = createJob(
+            appDef,
+            { title: 'P12', fields: { title: 'P12' } },
+            ['Criterion A'],
+            { jobId: 'job-p12', criterionIds: ['p12-c0'], eventId: 'evt-create-p12' },
+            NOW,
+          );
+          if (!cr.ok) return;
+          let state = replayLog(cr.value);
+          if (!state.ok) return;
+
+          const submitR = submitClaim(
+            state.value,
+            appDef,
+            {
+              criterionId: 'p12-c0',
+              criterionWording: 'Criterion A',
+              evidence: { evidenceKind: 'test-evidence', payload: {} },
+            },
+            'agent@test',
+            expectedChecks,
+            { claimId: 'p12-claim-1', eventId: 'evt-s-p12' },
+            NOW,
+          );
+          if (!submitR.ok) return;
+
+          let currentState = applyEvent(state.value, submitR.value[0]);
+          if (!currentState.ok) return;
+
+          // Apply submissions; skip those that the command rejects.
+          for (let i = 0; i < submissions.length; i++) {
+            const sub = submissions[i]!;
+            const r = recordCheckResult(
+              currentState.value,
+              'p12-claim-1',
+              { checkName: sub.checkName, passed: sub.passed, reason: sub.passed ? null : 'failed' },
+              `evt-cr-p12-${i}`,
+              NOW,
+            );
+            if (!r.ok) {
+              // Command correctly rejected unexpected / duplicate / post-verdict checks.
+              // The state is unchanged; keep going with remaining submissions.
+              continue;
+            }
+            const applied = applyEvent(currentState.value, r.value[0]);
+            if (!applied.ok) continue;
+            currentState = applied;
+          }
+
+          const claim = currentState.value.criteria[0]?.claims[0];
+          if (!claim) return;
+
+          // Determine what actually passed by name, using only expected names.
+          const passedByName = new Set<string>();
+          const anyFailed = { v: false };
+          for (const result of claim.checkResults) {
+            if (expectedChecks.includes(result.checkName)) {
+              if (result.passed) passedByName.add(result.checkName);
+              else anyFailed.v = true;
+            }
+          }
+          const allExpectedPassed =
+            !anyFailed.v &&
+            expectedChecks.every((name) => passedByName.has(name));
+
+          // The core invariant: awaiting_review iff every expected name has a
+          // passing result (and no failure recorded).
+          if (claim.status === 'awaiting_review') {
+            expect(allExpectedPassed).toBe(true);
+          }
+          if (allExpectedPassed && claim.status !== 'retired' && claim.verdict === null) {
+            expect(claim.status).toBe('awaiting_review');
+          }
+          // Regardless of status, the claim must never be 'accepted' without a verdict.
+          expect(claim.status).not.toBe('accepted');
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+});

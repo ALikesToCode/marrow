@@ -1,6 +1,7 @@
 import type {
   JobState,
   AppDefinition,
+  Claim,
   ClaimInput,
   ActingIdentity,
   CheckResult,
@@ -163,6 +164,24 @@ export function submitClaim(
     });
   }
 
+  if (expectedChecks.length === 0) {
+    return err({
+      code: 'ZERO_CLAIMS',
+      message: 'expectedChecks must not be empty; every claim must have at least one registered check',
+    });
+  }
+
+  const seen = new Set<string>();
+  for (const name of expectedChecks) {
+    if (seen.has(name)) {
+      return err({
+        code: 'CHECK_ALREADY_RECORDED',
+        message: `duplicate check name in expectedChecks: "${name}"`,
+      });
+    }
+    seen.add(name);
+  }
+
   const event: ClaimSubmittedEvent = {
     kind: 'claim-submitted',
     id: ids.eventId,
@@ -192,18 +211,59 @@ export function recordCheckResult(
   id: Id,
   now: IsoTimestamp,
 ): Result<[CheckResultRecordedEvent], AppError> {
-  let found = false;
+  // Locate the claim and its criterion.
+  let found:
+    | {
+        claim: Claim;
+        criterionWording: string;
+      }
+    | null = null;
   for (const criterion of state.criteria) {
-    if (criterion.claims.some((c) => c.id === claimId)) {
-      found = true;
+    const claim = criterion.claims.find((c) => c.id === claimId);
+    if (claim !== undefined) {
+      found = { claim, criterionWording: criterion.wording };
       break;
     }
   }
 
-  if (!found) {
+  if (found === null) {
     return err({
       code: 'CLAIM_NOT_FOUND',
       message: `claim not found: ${claimId}`,
+    });
+  }
+
+  // A retired claim cannot receive further check results.
+  if (found.claim.criterionWording !== found.criterionWording) {
+    return err({
+      code: 'CRITERION_RETIRED',
+      message: `claim ${claimId} is retired; check results are not accepted for retired claims`,
+    });
+  }
+
+  // A claim that already has a verdict cannot receive further check results.
+  if (found.claim.verdict !== null) {
+    return err({
+      code: 'CLAIM_ALREADY_DECIDED',
+      message: `claim ${claimId} already has a recorded verdict; no further check results may be recorded`,
+    });
+  }
+
+  // The check name must be one of the claim's expected checks.
+  if (!found.claim.expectedChecks.includes(checkResult.checkName)) {
+    return err({
+      code: 'CHECK_NOT_EXPECTED',
+      message: `check "${checkResult.checkName}" is not expected for claim ${claimId}; expected: ${found.claim.expectedChecks.join(', ')}`,
+    });
+  }
+
+  // Each expected check may be recorded at most once.
+  if (
+    found.claim.checkResults.some((r) => r.checkName === checkResult.checkName)
+  ) {
+    return err({
+      code: 'CHECK_ALREADY_RECORDED',
+      message: `check "${checkResult.checkName}" already has a recorded result for claim ${claimId}`,
     });
   }
 

@@ -68,10 +68,15 @@ is specific to either application.
 
 #### Acceptance Criteria
 
-1. WHEN all checks for a claim pass, THE Core SHALL transition the claim to the `awaiting_review` state.
+1. WHEN all checks for a claim pass, THE Core SHALL transition the claim to the `awaiting_review` state; "all checks passed" means every name in the claim's `expectedChecks` list has exactly one recorded result with a matching `checkName` and `passed: true`, and no recorded result has `passed: false`; matching is by name identity, never by count alone.
 2. WHEN all checks for a claim pass, THE Core SHALL NOT assign the claim an `accepted` state.
 3. IF a verdict of `accept` is submitted for a claim and the reviewer identity is absent or empty, THEN THE Core SHALL return a typed error result and SHALL NOT record the verdict.
 4. IF a verdict of `accept` is submitted for a claim that is not in the `awaiting_review` state, THEN THE Core SHALL return a typed error result and SHALL NOT transition the claim to `accepted`.
+5. WHEN a check result is recorded for a claim, THE Core SHALL match the result against the claim's `expectedChecks` by check name; IF the `checkName` is not present in `expectedChecks`, THEN THE Core SHALL return a typed error result with code `CHECK_NOT_EXPECTED` and SHALL NOT produce a `check-result-recorded` event.
+6. IF a check result is submitted for a check name that already has a recorded result on that claim, THEN THE Core SHALL return a typed error result with code `CHECK_ALREADY_RECORDED` and SHALL NOT produce a `check-result-recorded` event.
+7. IF a check result is submitted for a claim that already has a verdict or whose criterion wording has changed (retired), THEN THE Core SHALL return a typed error result and SHALL NOT produce a `check-result-recorded` event.
+8. WHEN a claim is submitted, THE Core SHALL require the `expectedChecks` list to be non-empty and to contain no duplicate names; IF either condition fails, THE Core SHALL return a typed error result and SHALL NOT produce a `claim-submitted` event.
+9. WHEN `applyEvent` replays a `check-result-recorded` event, THE Core SHALL apply the same name-matching, duplicate, retired, and verdict guards; IF any guard fails, `applyEvent` SHALL return a typed error result, causing `replayLog` to report a `REPLAY_ERROR` for that event.
 
 ---
 

@@ -460,3 +460,103 @@ describe('deriveClaimStatus', () => {
     expect(changedResult.value.criteria[0]?.claims[0]?.status).toBe('retired');
   });
 });
+
+// ── Bugfix regression: check "a" twice, "b" never must NOT reach awaiting_review ──
+
+describe('applyCheckResult – name-based identity guards (bugfix)', () => {
+  /** Build a spec-created → claim-submitted state with expectedChecks ['a','b']. */
+  function baseState(): JobState {
+    const spec = applyEvent(EMPTY_STATE, makeSpecCreated());
+    if (!spec.ok) throw new Error(spec.error.message);
+    const claim = applyEvent(
+      spec.value,
+      makeClaimSubmitted({ expectedChecks: ['a', 'b'] }),
+    );
+    if (!claim.ok) throw new Error(claim.error.message);
+    return claim.value;
+  }
+
+  it('bug scenario: check "a" recorded twice, "b" never → replayLog returns REPLAY_ERROR, not awaiting_review', () => {
+    const events: JobEvent[] = [
+      makeSpecCreated(),
+      makeClaimSubmitted({ expectedChecks: ['a', 'b'] }),
+      // "a" once — legitimate first record
+      makeCheckResult('a', true, { id: 'cr-a1' }),
+      // "a" a second time — should be rejected by replay
+      makeCheckResult('a', true, { id: 'cr-a2' }),
+    ];
+
+    const result = replayLog(events);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('REPLAY_ERROR');
+    // The wrapped inner error references the duplicate check name
+    expect(result.error.message).toContain('"a"');
+    expect(result.error.message.toLowerCase()).toContain('already');
+  });
+
+  it('unexpected check name → applyEvent returns CHECK_NOT_EXPECTED; replayLog rejects log', () => {
+    const state = baseState();
+    const event = makeCheckResult('unexpected-check', true, { id: 'cr-unexpected' });
+    const r = applyEvent(state, event);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.code).toBe('CHECK_NOT_EXPECTED');
+
+    // Via replayLog
+    const replay = replayLog([
+      makeSpecCreated(),
+      makeClaimSubmitted({ expectedChecks: ['a', 'b'] }),
+      makeCheckResult('unexpected-check', true, { id: 'cr-u' }),
+    ]);
+    expect(replay.ok).toBe(false);
+    if (replay.ok) return;
+    expect(replay.error.code).toBe('REPLAY_ERROR');
+  });
+
+  it('after verdict, additional check result → CLAIM_ALREADY_DECIDED', () => {
+    const events: JobEvent[] = [
+      makeSpecCreated(),
+      makeClaimSubmitted({ expectedChecks: ['check-1'] }),
+      makeCheckResult('check-1', true, { id: 'cr-1' }),
+      makeVerdictRecorded('accept'),
+    ];
+    const withVerdict = replayLog(events);
+    expect(withVerdict.ok).toBe(true);
+    if (!withVerdict.ok) return;
+
+    const extra = applyEvent(
+      withVerdict.value,
+      makeCheckResult('check-1', true, { id: 'cr-after-verdict' }),
+    );
+    expect(extra.ok).toBe(false);
+    if (extra.ok) return;
+    expect(extra.error.code).toBe('CLAIM_ALREADY_DECIDED');
+  });
+
+  it('correct log: check "a" and "b" both passing → awaiting_review', () => {
+    const events: JobEvent[] = [
+      makeSpecCreated(),
+      makeClaimSubmitted({ expectedChecks: ['a', 'b'] }),
+      makeCheckResult('a', true, { id: 'cr-a' }),
+      makeCheckResult('b', true, { id: 'cr-b' }),
+    ];
+    const result = replayLog(events);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.criteria[0]?.claims[0]?.status).toBe('awaiting_review');
+  });
+
+  it('check "a" passing, check "b" failing → rejected_by_check, not awaiting_review', () => {
+    const events: JobEvent[] = [
+      makeSpecCreated(),
+      makeClaimSubmitted({ expectedChecks: ['a', 'b'] }),
+      makeCheckResult('a', true, { id: 'cr-a' }),
+      makeCheckResult('b', false, { id: 'cr-b' }),
+    ];
+    const result = replayLog(events);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.criteria[0]?.claims[0]?.status).toBe('rejected_by_check');
+  });
+});

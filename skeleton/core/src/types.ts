@@ -30,7 +30,9 @@ export type ErrorCode =
   | 'LABEL_MISSING'
   | 'SEED_INVALID'
   | 'CONFLICT'
-  | 'AGENT_RUN_ERROR';
+  | 'AGENT_RUN_ERROR'
+  | 'CHECK_NOT_EXPECTED'
+  | 'CHECK_ALREADY_RECORDED';
 
 export interface AppError {
   code: ErrorCode;
