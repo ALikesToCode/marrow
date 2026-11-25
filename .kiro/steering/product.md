@@ -4,7 +4,9 @@ inclusion: always
 
 # Product
 
-Marrow is a skeleton for AI agent jobs that must be proven before they count as done. It is an entry
+Marrow is a guard that people put on AI agent work: a done contract the person writes, evidence the
+agent must supply, checks the agent cannot influence, and a gate only a person can open. It is a
+skeleton for agent jobs that must be proven before they count as done. It is an entry
 for Kiroween 2026 in the Skeleton Crew category, so the skeleton has to stay lean and two different
 applications have to be built on it.
 
@@ -13,6 +15,13 @@ applications have to be built on it.
 Agents report work as done without proof. A coding agent says the tests pass when it never ran them.
 A document agent says a report meets its checklist and quotes a passage the report does not contain.
 The person responsible finds out later, or never.
+
+## Position
+
+Marrow is about control and oversight of agents, not about letting agents do more alone. The person
+sets the contract, sees every claim and its evidence, and makes the final decision. In wording,
+screens and documentation, describe what the person can check and decide. Never describe Marrow as
+making agents autonomous or as removing the reviewer.
 
 ## What every Marrow app does
 

@@ -44,3 +44,9 @@ Kiro produced, what was changed afterwards and why.
   `package.json` and `tsconfig.json`, Vitest, fast-check, TypeScript) and then stopped: the free
   monthly allowance ran out (`MONTHLY_REQUEST_COUNT`). `pnpm test` and `pnpm typecheck` pass on the
   empty packages. Task 1 is left unticked for Kiro to confirm when it resumes at task 2.
+
+## 25 Nov 2026
+
+- No Kiro session: the account is still at its monthly limit (`MONTHLY_REQUEST_COUNT`) and the
+  hackathon credits have not been redeemed. Edited `product.md` by hand to state the position
+  (a guard on agent work, with the person setting the contract and holding the gate).
