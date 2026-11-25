@@ -50,3 +50,17 @@ Kiro produced, what was changed afterwards and why.
 - No Kiro session: the account is still at its monthly limit (`MONTHLY_REQUEST_COUNT`) and the
   hackathon credits have not been redeemed. Edited `product.md` by hand to state the position
   (a guard on agent work, with the person setting the contract and holding the gate).
+
+## 26 Nov 2026
+
+- The CLI was switched to the Kiro account that will receive the hackathon credits (GitHub sign-in).
+- Session 7, spec mode, tasks 1 to 13, all tools trusted inside the repository. Kiro implemented
+  `@marrow/core`: result helpers, types, the seven-event union, `applyEvent` and `replayLog`, seven
+  command functions, app-definition validation, the scripted runner and a static identity provider,
+  with 51 unit tests and 14 property tests for 11 properties. All 65 pass and the typecheck is clean.
+  Kiro reported that fast-check found no counterexamples. One deviation from the design: the identity
+  provider takes a minimal request shape instead of the Web `Request`, to keep core free of DOM types.
+- Review of the core found a hole the properties missed. A claim reached `awaiting_review` when the
+  number of check results equalled the number of expected checks, so two passing results for check
+  "a" stood in for a check "b" that never ran, and `recordCheckResult` accepted any check name. A
+  four-event log reproduced it. The generators only ever produced one result per expected check.

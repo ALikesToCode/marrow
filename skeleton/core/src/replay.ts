@@ -1,0 +1,291 @@
+import type {
+  AppError,
+  Claim,
+  ClaimStatus,
+  Criterion,
+  JobState,
+  JobStatus,
+} from './types';
+import type {
+  JobEvent,
+  SpecCreatedEvent,
+  CriterionChangedEvent,
+  AgentRunStartedEvent,
+  AgentRunCompletedEvent,
+  ClaimSubmittedEvent,
+  CheckResultRecordedEvent,
+  VerdictRecordedEvent,
+} from './events';
+import { ok, err } from './result';
+import type { Result } from './result';
+
+export const EMPTY_STATE: JobState = {
+  id: '',
+  spec: { title: '', fields: {} },
+  criteria: [],
+  status: 'draft',
+  createdAt: '',
+  runStartedAt: null,
+  runCompletedAt: null,
+  lastRunError: null,
+};
+
+function cloneState(state: Readonly<JobState>): JobState {
+  return {
+    ...state,
+    spec: { title: state.spec.title, fields: { ...state.spec.fields } },
+    criteria: state.criteria.map((criterion) => ({
+      ...criterion,
+      claims: criterion.claims.map((claim) => ({ ...claim })),
+    })),
+  };
+}
+
+function emptyState(): JobState {
+  return cloneState(EMPTY_STATE);
+}
+
+// ── Claim status derivation ───────────────────────────────────────────────
+
+export function deriveClaimStatus(
+  claim: Readonly<Claim>,
+  criterionWording: string,
+): ClaimStatus {
+  if (claim.criterionWording !== criterionWording) return 'retired';
+  if (claim.verdict !== null) {
+    return claim.verdict.decision === 'accept' ? 'accepted' : 'returned';
+  }
+  if (
+    claim.checkResults.length === claim.expectedChecks.length &&
+    claim.checkResults.every((r) => r.passed)
+  ) {
+    return 'awaiting_review';
+  }
+  if (claim.checkResults.some((r) => !r.passed)) return 'rejected_by_check';
+  return 'submitted';
+}
+
+function applyCriterionWordingToClaims(
+  criterion: Criterion,
+  newWording: string,
+): void {
+  for (const claim of criterion.claims) {
+    claim.status = deriveClaimStatus(claim, newWording);
+  }
+}
+
+// ── Job status derivation ─────────────────────────────────────────────────
+
+export function deriveJobStatus(state: Readonly<JobState>): JobStatus {
+  const allSatisfied = state.criteria.every((c) => c.satisfied);
+  if (state.criteria.length > 0 && allSatisfied) return 'done';
+  if (state.runStartedAt !== null && state.runCompletedAt === null) {
+    return 'running';
+  }
+  const anyClaim = state.criteria.some((c) => c.claims.length > 0);
+  if (anyClaim) return 'in_review';
+  return 'draft';
+}
+
+function finalize(state: JobState): JobState {
+  for (const criterion of state.criteria) {
+    criterion.satisfied = criterion.claims.some((c) => c.status === 'accepted');
+  }
+  state.status = deriveJobStatus(state);
+  return state;
+}
+
+function findCriterion(
+  state: JobState,
+  criterionId: string,
+): Result<Criterion, AppError> {
+  const criterion = state.criteria.find((c) => c.id === criterionId);
+  if (criterion === undefined) {
+    return err({
+      code: 'CRITERION_NOT_FOUND',
+      message: `criterion not found: ${criterionId}`,
+    });
+  }
+  return ok(criterion);
+}
+
+function findClaim(
+  state: JobState,
+  claimId: string,
+): Result<{ claim: Claim; criterion: Criterion }, AppError> {
+  for (const criterion of state.criteria) {
+    const claim = criterion.claims.find((c) => c.id === claimId);
+    if (claim !== undefined) return ok({ claim, criterion });
+  }
+  return err({
+    code: 'CLAIM_NOT_FOUND',
+    message: `claim not found: ${claimId}`,
+  });
+}
+
+// ── Event application ─────────────────────────────────────────────────────
+
+function applySpecCreated(
+  state: Readonly<JobState>,
+  event: SpecCreatedEvent,
+): Result<JobState, AppError> {
+  if (state.id !== '') {
+    return err({
+      code: 'CONFLICT',
+      message: 'spec-created applied to a job that already exists',
+    });
+  }
+  const next: JobState = {
+    id: event.jobId,
+    spec: { title: event.spec.title, fields: { ...event.spec.fields } },
+    criteria: event.criteria.map((c) => ({
+      id: c.id,
+      wording: c.wording,
+      claims: [],
+      satisfied: false,
+    })),
+    status: 'draft',
+    createdAt: event.occurredAt,
+    runStartedAt: null,
+    runCompletedAt: null,
+    lastRunError: null,
+  };
+  return ok(next);
+}
+
+function applyCriterionChanged(
+  state: Readonly<JobState>,
+  event: CriterionChangedEvent,
+): Result<JobState, AppError> {
+  const next = cloneState(state);
+  const found = findCriterion(next, event.criterionId);
+  if (!found.ok) return found;
+  found.value.wording = event.newWording;
+  applyCriterionWordingToClaims(found.value, event.newWording);
+  return ok(finalize(next));
+}
+
+function applyRunStarted(
+  state: Readonly<JobState>,
+  event: AgentRunStartedEvent,
+): Result<JobState, AppError> {
+  const next = cloneState(state);
+  next.runStartedAt = event.occurredAt;
+  next.runCompletedAt = null;
+  next.status = deriveJobStatus(next);
+  return ok(next);
+}
+
+function applyRunCompleted(
+  state: Readonly<JobState>,
+  event: AgentRunCompletedEvent,
+): Result<JobState, AppError> {
+  const next = cloneState(state);
+  next.runCompletedAt = event.occurredAt;
+  next.lastRunError = event.error ?? null;
+  return ok(finalize(next));
+}
+
+function applyClaimSubmitted(
+  state: Readonly<JobState>,
+  event: ClaimSubmittedEvent,
+): Result<JobState, AppError> {
+  const next = cloneState(state);
+  const found = findCriterion(next, event.criterionId);
+  if (!found.ok) return found;
+  const claim: Claim = {
+    id: event.claimId,
+    criterionId: event.criterionId,
+    criterionWording: event.criterionWording,
+    submitterIdentity: event.submitterIdentity,
+    evidence: event.evidence,
+    expectedChecks: [...event.expectedChecks],
+    checkResults: [],
+    verdict: null,
+    status: 'submitted',
+    submittedAt: event.occurredAt,
+  };
+  found.value.claims.push(claim);
+  return ok(finalize(next));
+}
+
+function applyCheckResult(
+  state: Readonly<JobState>,
+  event: CheckResultRecordedEvent,
+): Result<JobState, AppError> {
+  const next = cloneState(state);
+  const found = findClaim(next, event.claimId);
+  if (!found.ok) return found;
+  found.value.claim.checkResults.push({ ...event.checkResult });
+  found.value.claim.status = deriveClaimStatus(
+    found.value.claim,
+    found.value.criterion.wording,
+  );
+  return ok(finalize(next));
+}
+
+function applyVerdict(
+  state: Readonly<JobState>,
+  event: VerdictRecordedEvent,
+): Result<JobState, AppError> {
+  const next = cloneState(state);
+  const found = findClaim(next, event.claimId);
+  if (!found.ok) return found;
+  found.value.claim.verdict = { ...event.verdict };
+  found.value.claim.status = deriveClaimStatus(
+    found.value.claim,
+    found.value.criterion.wording,
+  );
+  return ok(finalize(next));
+}
+
+export function applyEvent(
+  state: Readonly<JobState>,
+  event: JobEvent,
+): Result<JobState, AppError> {
+  switch (event.kind) {
+    case 'spec-created':
+      return applySpecCreated(state, event);
+    case 'criterion-changed':
+      return applyCriterionChanged(state, event);
+    case 'agent-run-started':
+      return applyRunStarted(state, event);
+    case 'agent-run-completed':
+      return applyRunCompleted(state, event);
+    case 'claim-submitted':
+      return applyClaimSubmitted(state, event);
+    case 'check-result-recorded':
+      return applyCheckResult(state, event);
+    case 'verdict-recorded':
+      return applyVerdict(state, event);
+    default: {
+      const kind = (event as { kind: string }).kind;
+      return err({
+        code: 'UNKNOWN_EVENT_KIND',
+        message: `unknown event kind: ${kind}`,
+      });
+    }
+  }
+}
+
+export function replayLog(events: JobEvent[]): Result<JobState, AppError> {
+  let state: JobState = emptyState();
+  for (let i = 0; i < events.length; i++) {
+    const event: JobEvent | undefined = events[i];
+    if (event === undefined) {
+      return err({
+        code: 'REPLAY_ERROR',
+        message: `event at index ${i} is missing`,
+      });
+    }
+    const result = applyEvent(state, event);
+    if (!result.ok) {
+      return err({
+        code: 'REPLAY_ERROR',
+        message: `event at index ${i} (kind: ${event.kind}) was rejected: ${result.error.message}`,
+      });
+    }
+    state = result.value;
+  }
+  return ok(state);
+}

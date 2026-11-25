@@ -1,0 +1,624 @@
+import { describe, it, expect } from 'vitest';
+import {
+  createJob,
+  startRun,
+  completeRun,
+  submitClaim,
+  recordCheckResult,
+  changeCriterion,
+  recordVerdict,
+} from '../src/commands';
+import { replayLog, applyEvent, EMPTY_STATE } from '../src/replay';
+import type {
+  AppDefinition,
+  JobState,
+  ClaimInput,
+} from '../src/types';
+import type { JobEvent } from '../src/events';
+import { ok } from '../src/result';
+
+// ── App definition fixture ────────────────────────────────────────────────
+
+function makeAppDef(overrides?: Partial<AppDefinition>): AppDefinition {
+  return {
+    specShape: [{ name: 'title', type: 'string', required: true }],
+    agentRunner: { run: async () => ok([]) },
+    agentIdentity: 'agent@test',
+    evidenceKinds: {
+      'test-evidence': [
+        {
+          name: 'check-1',
+          run: () => ({ checkName: 'check-1', passed: true, reason: null }),
+        },
+      ],
+    },
+    gatePolicy: { allowedRoles: ['reviewer'], allowSelfReview: false },
+    labels: {
+      jobListTitle: 'Jobs',
+      jobDetailTitle: 'Job',
+      reviewQueueTitle: 'Queue',
+      claimSubmittedLabel: 'Submitted',
+      claimAcceptedLabel: 'Accepted',
+      claimReturnedLabel: 'Returned',
+      noPendingReviews: 'None',
+    },
+    seedDefinition: {
+      jobs: [
+        {
+          id: 'seed-1',
+          spec: { title: 'Seed', fields: { title: 'Seed' } },
+          criteria: [{ id: 'c1', wording: 'Criterion 1' }],
+        },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+// ── State builders ────────────────────────────────────────────────────────
+
+const NOW = '2024-01-01T00:00:00.000Z';
+const LATER = '2024-01-02T00:00:00.000Z';
+const EVEN_LATER = '2024-01-03T00:00:00.000Z';
+
+/** Build a simple draft job state via createJob + replayLog */
+function makeDraftState(): JobState {
+  const appDef = makeAppDef();
+  const result = createJob(
+    appDef,
+    { title: 'My Job', fields: { title: 'My Job' } },
+    ['Criterion 1'],
+    { jobId: 'job-1', criterionIds: ['c1'], eventId: 'evt-1' },
+    NOW,
+  );
+  if (!result.ok) throw new Error('createJob failed: ' + result.error.message);
+  const replayed = replayLog(result.value as JobEvent[]);
+  if (!replayed.ok) throw new Error('replayLog failed: ' + replayed.error.message);
+  return replayed.value;
+}
+
+/** Build a state that is 'done': every criterion has an accepted claim */
+function makeDoneState(): JobState {
+  const appDef = makeAppDef();
+  const draft = makeDraftState();
+
+  // start run
+  const startResult = startRun(draft, 'evt-run-start', LATER);
+  if (!startResult.ok) throw new Error();
+  const afterStart = applyEvent(draft, startResult.value[0]);
+  if (!afterStart.ok) throw new Error();
+
+  // submit claim
+  const claimInput: ClaimInput = {
+    criterionId: 'c1',
+    criterionWording: 'Criterion 1',
+    evidence: { evidenceKind: 'test-evidence', payload: { data: 'proof' } },
+  };
+  const submitResult = submitClaim(
+    afterStart.value,
+    appDef,
+    claimInput,
+    'agent@test',
+    ['check-1'],
+    { claimId: 'claim-1', eventId: 'evt-claim' },
+    LATER,
+  );
+  if (!submitResult.ok) throw new Error('submitClaim failed');
+  const afterClaim = applyEvent(afterStart.value, submitResult.value[0]);
+  if (!afterClaim.ok) throw new Error();
+
+  // record passing check
+  const checkResult = recordCheckResult(
+    afterClaim.value,
+    'claim-1',
+    { checkName: 'check-1', passed: true, reason: null },
+    'evt-check',
+    LATER,
+  );
+  if (!checkResult.ok) throw new Error();
+  const afterCheck = applyEvent(afterClaim.value, checkResult.value[0]);
+  if (!afterCheck.ok) throw new Error();
+
+  // record accept verdict
+  const verdictResult = recordVerdict(
+    afterCheck.value,
+    appDef,
+    'claim-1',
+    { identity: 'reviewer@test', role: 'reviewer' },
+    'accept',
+    null,
+    'evt-verdict',
+    EVEN_LATER,
+  );
+  if (!verdictResult.ok) throw new Error('recordVerdict failed: ' + verdictResult.error.message);
+  const afterVerdict = applyEvent(afterCheck.value, verdictResult.value[0]);
+  if (!afterVerdict.ok) throw new Error();
+
+  return afterVerdict.value;
+}
+
+/** Build a state that is 'running' */
+function makeRunningState(): JobState {
+  const draft = makeDraftState();
+  const startResult = startRun(draft, 'evt-run-start', LATER);
+  if (!startResult.ok) throw new Error();
+  const afterStart = applyEvent(draft, startResult.value[0]);
+  if (!afterStart.ok) throw new Error();
+  return afterStart.value;
+}
+
+/** Build a state that has a claim awaiting review */
+function makeAwaitingReviewState(): { state: JobState; claimId: string } {
+  const appDef = makeAppDef();
+  const draft = makeDraftState();
+
+  const startResult = startRun(draft, 'evt-run-start', LATER);
+  if (!startResult.ok) throw new Error();
+  const afterStart = applyEvent(draft, startResult.value[0]);
+  if (!afterStart.ok) throw new Error();
+
+  const claimInput: ClaimInput = {
+    criterionId: 'c1',
+    criterionWording: 'Criterion 1',
+    evidence: { evidenceKind: 'test-evidence', payload: { data: 'proof' } },
+  };
+  const submitResult = submitClaim(
+    afterStart.value,
+    appDef,
+    claimInput,
+    'agent@test',
+    ['check-1'],
+    { claimId: 'claim-1', eventId: 'evt-claim' },
+    LATER,
+  );
+  if (!submitResult.ok) throw new Error();
+  const afterClaim = applyEvent(afterStart.value, submitResult.value[0]);
+  if (!afterClaim.ok) throw new Error();
+
+  const checkResult = recordCheckResult(
+    afterClaim.value,
+    'claim-1',
+    { checkName: 'check-1', passed: true, reason: null },
+    'evt-check',
+    LATER,
+  );
+  if (!checkResult.ok) throw new Error();
+  const afterCheck = applyEvent(afterClaim.value, checkResult.value[0]);
+  if (!afterCheck.ok) throw new Error();
+
+  return { state: afterCheck.value, claimId: 'claim-1' };
+}
+
+// ── 11.3: createJob ───────────────────────────────────────────────────────
+
+describe('createJob', () => {
+  it('valid spec returns ok with SpecCreatedEvent', () => {
+    const appDef = makeAppDef();
+    const result = createJob(
+      appDef,
+      { title: 'Job', fields: { title: 'Job' } },
+      ['Criterion A'],
+      { jobId: 'j1', criterionIds: ['c1'], eventId: 'e1' },
+      NOW,
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value).toHaveLength(1);
+    expect(result.value[0].kind).toBe('spec-created');
+    expect(result.value[0].jobId).toBe('j1');
+    expect(result.value[0].criteria).toEqual([{ id: 'c1', wording: 'Criterion A' }]);
+  });
+
+  it('empty specShape returns SPEC_SHAPE_INVALID', () => {
+    const appDef = makeAppDef({ specShape: [] });
+    const result = createJob(
+      appDef,
+      { title: 'Job', fields: {} },
+      [],
+      { jobId: 'j1', criterionIds: [], eventId: 'e1' },
+      NOW,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('SPEC_SHAPE_INVALID');
+  });
+
+  it('missing required field returns SPEC_SHAPE_INVALID', () => {
+    const appDef = makeAppDef({
+      specShape: [
+        { name: 'title', type: 'string', required: true },
+        { name: 'budget', type: 'number', required: true },
+      ],
+    });
+    // budget is required but missing from fields
+    const result = createJob(
+      appDef,
+      { title: 'Job', fields: { title: 'Job' } },
+      ['Criterion A'],
+      { jobId: 'j1', criterionIds: ['c1'], eventId: 'e1' },
+      NOW,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('SPEC_SHAPE_INVALID');
+    expect(result.error.message).toContain('budget');
+  });
+});
+
+// ── 11.4: startRun and completeRun ────────────────────────────────────────
+
+describe('startRun', () => {
+  it('draft job → ok with AgentRunStartedEvent', () => {
+    const state = makeDraftState();
+    const result = startRun(state, 'evt-run', NOW);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value[0].kind).toBe('agent-run-started');
+  });
+
+  it('done job → JOB_DONE', () => {
+    const state = makeDoneState();
+    expect(state.status).toBe('done');
+    const result = startRun(state, 'evt-run', LATER);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('JOB_DONE');
+  });
+
+  it('running job → RUN_IN_PROGRESS', () => {
+    const state = makeRunningState();
+    expect(state.status).toBe('running');
+    const result = startRun(state, 'evt-run-2', LATER);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('RUN_IN_PROGRESS');
+  });
+});
+
+describe('completeRun', () => {
+  it('no error → ok with event that has no error field', () => {
+    const state = makeRunningState();
+    const result = completeRun(state, null, 'evt-done', LATER);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value[0].kind).toBe('agent-run-completed');
+    expect(result.value[0].error).toBeUndefined();
+  });
+
+  it('with error text → ok with event that has error field', () => {
+    const state = makeRunningState();
+    const result = completeRun(state, 'Build failed', 'evt-done', LATER);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value[0].error).toBe('Build failed');
+  });
+});
+
+// ── 11.5: submitClaim ─────────────────────────────────────────────────────
+
+describe('submitClaim', () => {
+  const appDef = makeAppDef();
+
+  it('valid claim → ok with ClaimSubmittedEvent', () => {
+    const state = makeDraftState();
+    const input: ClaimInput = {
+      criterionId: 'c1',
+      criterionWording: 'Criterion 1',
+      evidence: { evidenceKind: 'test-evidence', payload: {} },
+    };
+    const result = submitClaim(
+      state,
+      appDef,
+      input,
+      'agent@test',
+      ['check-1'],
+      { claimId: 'claim-1', eventId: 'evt-claim' },
+      NOW,
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value[0].kind).toBe('claim-submitted');
+    expect(result.value[0].claimId).toBe('claim-1');
+  });
+
+  it('criterion not found → CRITERION_NOT_FOUND', () => {
+    const state = makeDraftState();
+    const input: ClaimInput = {
+      criterionId: 'does-not-exist',
+      criterionWording: 'Whatever',
+      evidence: { evidenceKind: 'test-evidence', payload: {} },
+    };
+    const result = submitClaim(
+      state,
+      appDef,
+      input,
+      'agent@test',
+      ['check-1'],
+      { claimId: 'claim-1', eventId: 'evt-claim' },
+      NOW,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('CRITERION_NOT_FOUND');
+  });
+
+  it('wording mismatch → WORDING_MISMATCH', () => {
+    const state = makeDraftState();
+    const input: ClaimInput = {
+      criterionId: 'c1',
+      criterionWording: 'Wrong wording',
+      evidence: { evidenceKind: 'test-evidence', payload: {} },
+    };
+    const result = submitClaim(
+      state,
+      appDef,
+      input,
+      'agent@test',
+      ['check-1'],
+      { claimId: 'claim-1', eventId: 'evt-claim' },
+      NOW,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('WORDING_MISMATCH');
+  });
+
+  it('done job → JOB_DONE', () => {
+    const state = makeDoneState();
+    const input: ClaimInput = {
+      criterionId: 'c1',
+      criterionWording: 'Criterion 1',
+      evidence: { evidenceKind: 'test-evidence', payload: {} },
+    };
+    const result = submitClaim(
+      state,
+      appDef,
+      input,
+      'agent@test',
+      ['check-1'],
+      { claimId: 'claim-2', eventId: 'evt-claim-2' },
+      EVEN_LATER,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('JOB_DONE');
+  });
+});
+
+// ── 11.6: recordVerdict ───────────────────────────────────────────────────
+
+describe('recordVerdict', () => {
+  const appDef = makeAppDef();
+
+  it('claim not found → CLAIM_NOT_FOUND', () => {
+    const state = makeDraftState();
+    const result = recordVerdict(
+      state,
+      appDef,
+      'does-not-exist',
+      { identity: 'reviewer@test', role: 'reviewer' },
+      'accept',
+      null,
+      'evt-v',
+      EVEN_LATER,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('CLAIM_NOT_FOUND');
+  });
+
+  it('claim not in awaiting_review → CLAIM_NOT_AWAITING_REVIEW', () => {
+    // submit a claim but don't run any checks → status is 'submitted'
+    const appDef2 = makeAppDef();
+    const draft = makeDraftState();
+    const startResult = startRun(draft, 'evt-run-start', LATER);
+    if (!startResult.ok) throw new Error();
+    const afterStart = applyEvent(draft, startResult.value[0]);
+    if (!afterStart.ok) throw new Error();
+
+    const submitResult = submitClaim(
+      afterStart.value,
+      appDef2,
+      {
+        criterionId: 'c1',
+        criterionWording: 'Criterion 1',
+        evidence: { evidenceKind: 'test-evidence', payload: {} },
+      },
+      'agent@test',
+      ['check-1'],
+      { claimId: 'claim-x', eventId: 'evt-cx' },
+      LATER,
+    );
+    if (!submitResult.ok) throw new Error();
+    const afterClaim = applyEvent(afterStart.value, submitResult.value[0]);
+    if (!afterClaim.ok) throw new Error();
+
+    // claim is 'submitted', not 'awaiting_review'
+    const result = recordVerdict(
+      afterClaim.value,
+      appDef2,
+      'claim-x',
+      { identity: 'reviewer@test', role: 'reviewer' },
+      'accept',
+      null,
+      'evt-v',
+      EVEN_LATER,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('CLAIM_NOT_AWAITING_REVIEW');
+  });
+
+  it('empty identity → IDENTITY_MISSING', () => {
+    const { state } = makeAwaitingReviewState();
+    const result = recordVerdict(
+      state,
+      appDef,
+      'claim-1',
+      { identity: '  ', role: 'reviewer' },
+      'accept',
+      null,
+      'evt-v',
+      EVEN_LATER,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('IDENTITY_MISSING');
+  });
+
+  it('role not in allowedRoles → ROLE_NOT_PERMITTED', () => {
+    const { state } = makeAwaitingReviewState();
+    const result = recordVerdict(
+      state,
+      appDef,
+      'claim-1',
+      { identity: 'somebody@test', role: 'intern' },
+      'accept',
+      null,
+      'evt-v',
+      EVEN_LATER,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('ROLE_NOT_PERMITTED');
+  });
+
+  it('self-review when not allowed → SELF_REVIEW_FORBIDDEN', () => {
+    const { state } = makeAwaitingReviewState();
+    // agent@test submitted the claim; reviewing as agent@test should be forbidden
+    const result = recordVerdict(
+      state,
+      appDef,
+      'claim-1',
+      { identity: 'agent@test', role: 'reviewer' },
+      'accept',
+      null,
+      'evt-v',
+      EVEN_LATER,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('SELF_REVIEW_FORBIDDEN');
+  });
+
+  it('return verdict with no reason → VERDICT_REASON_INVALID', () => {
+    const { state } = makeAwaitingReviewState();
+    const result = recordVerdict(
+      state,
+      appDef,
+      'claim-1',
+      { identity: 'reviewer@test', role: 'reviewer' },
+      'return',
+      null,
+      'evt-v',
+      EVEN_LATER,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('VERDICT_REASON_INVALID');
+  });
+
+  it('accept verdict → ok with VerdictRecordedEvent', () => {
+    const { state } = makeAwaitingReviewState();
+    const result = recordVerdict(
+      state,
+      appDef,
+      'claim-1',
+      { identity: 'reviewer@test', role: 'reviewer' },
+      'accept',
+      null,
+      'evt-v',
+      EVEN_LATER,
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value[0].kind).toBe('verdict-recorded');
+    expect(result.value[0].verdict.decision).toBe('accept');
+  });
+});
+
+// ── 11.7: changeCriterion and recordCheckResult ───────────────────────────
+
+describe('changeCriterion', () => {
+  it('done job → JOB_DONE', () => {
+    const state = makeDoneState();
+    const result = changeCriterion(state, 'c1', 'New wording', 'evt-chg', EVEN_LATER);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('JOB_DONE');
+  });
+
+  it('criterion not found → CRITERION_NOT_FOUND', () => {
+    const state = makeDraftState();
+    const result = changeCriterion(state, 'no-such-criterion', 'New wording', 'evt-chg', LATER);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('CRITERION_NOT_FOUND');
+  });
+
+  it('valid change → ok with CriterionChangedEvent', () => {
+    const state = makeDraftState();
+    const result = changeCriterion(state, 'c1', 'Better wording', 'evt-chg', LATER);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value[0].kind).toBe('criterion-changed');
+    expect(result.value[0].newWording).toBe('Better wording');
+    expect(result.value[0].previousWording).toBe('Criterion 1');
+    expect(result.value[0].criterionId).toBe('c1');
+  });
+});
+
+describe('recordCheckResult', () => {
+  it('claim not found → CLAIM_NOT_FOUND', () => {
+    const state = makeDraftState();
+    const result = recordCheckResult(
+      state,
+      'no-such-claim',
+      { checkName: 'check-1', passed: true, reason: null },
+      'evt-chk',
+      LATER,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('CLAIM_NOT_FOUND');
+  });
+
+  it('valid claim → ok with CheckResultRecordedEvent', () => {
+    const appDef = makeAppDef();
+    const draft = makeDraftState();
+    const startResult = startRun(draft, 'evt-run-start', LATER);
+    if (!startResult.ok) throw new Error();
+    const afterStart = applyEvent(draft, startResult.value[0]);
+    if (!afterStart.ok) throw new Error();
+
+    const submitResult = submitClaim(
+      afterStart.value,
+      appDef,
+      {
+        criterionId: 'c1',
+        criterionWording: 'Criterion 1',
+        evidence: { evidenceKind: 'test-evidence', payload: {} },
+      },
+      'agent@test',
+      ['check-1'],
+      { claimId: 'claim-chk', eventId: 'evt-claim-chk' },
+      LATER,
+    );
+    if (!submitResult.ok) throw new Error();
+    const afterClaim = applyEvent(afterStart.value, submitResult.value[0]);
+    if (!afterClaim.ok) throw new Error();
+
+    const result = recordCheckResult(
+      afterClaim.value,
+      'claim-chk',
+      { checkName: 'check-1', passed: false, reason: 'does not appear in document' },
+      'evt-chk',
+      LATER,
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value[0].kind).toBe('check-result-recorded');
+    expect(result.value[0].claimId).toBe('claim-chk');
+    expect(result.value[0].checkResult.passed).toBe(false);
+  });
+});

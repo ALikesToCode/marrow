@@ -1,0 +1,209 @@
+import type { Result } from './result';
+import type { JobEvent } from './events';
+
+/** ISO 8601 UTC timestamp string, e.g. "2024-01-01T00:00:00.000Z" */
+export type IsoTimestamp = string;
+
+/** Opaque string identifier */
+export type Id = string;
+
+export type ErrorCode =
+  | 'JOB_NOT_FOUND'
+  | 'JOB_DONE'
+  | 'CRITERION_NOT_FOUND'
+  | 'CLAIM_NOT_FOUND'
+  | 'WORDING_MISMATCH'
+  | 'CRITERION_RETIRED'
+  | 'CLAIM_NOT_AWAITING_REVIEW'
+  | 'CLAIM_ALREADY_DECIDED'
+  | 'SELF_REVIEW_FORBIDDEN'
+  | 'ROLE_NOT_PERMITTED'
+  | 'IDENTITY_MISSING'
+  | 'VERDICT_REASON_INVALID'
+  | 'SPEC_SHAPE_INVALID'
+  | 'ZERO_CLAIMS'
+  | 'UNKNOWN_EVIDENCE_KIND'
+  | 'UNKNOWN_EVENT_KIND'
+  | 'REPLAY_ERROR'
+  | 'STORAGE_ERROR'
+  | 'RUN_IN_PROGRESS'
+  | 'LABEL_MISSING'
+  | 'SEED_INVALID'
+  | 'CONFLICT'
+  | 'AGENT_RUN_ERROR';
+
+export interface AppError {
+  code: ErrorCode;
+  message: string;
+}
+
+// ── Field descriptor (spec shape) ─────────────────────────────────────────
+
+export type FieldType = 'string' | 'number' | 'boolean' | 'date';
+
+export interface FieldDescriptor {
+  name: string;
+  type: FieldType;
+  required: boolean;
+}
+
+// ── Evidence ────────────────────────────────────────────────────────────────
+
+export interface Evidence {
+  evidenceKind: string;
+  payload: unknown;
+}
+
+// ── Check result ────────────────────────────────────────────────────────────
+
+export interface CheckResult {
+  checkName: string;
+  passed: boolean;
+  reason: string | null;
+}
+
+// ── Verdict ─────────────────────────────────────────────────────────────────
+
+export interface Verdict {
+  decision: 'accept' | 'return';
+  reviewerIdentity: string;
+  reason: string | null;
+  selfReviewed: boolean;
+  recordedAt: IsoTimestamp;
+}
+
+// ── Claim ───────────────────────────────────────────────────────────────────
+
+export type ClaimStatus =
+  | 'submitted'
+  | 'rejected_by_check'
+  | 'awaiting_review'
+  | 'accepted'
+  | 'returned'
+  | 'retired';
+
+export interface Claim {
+  id: Id;
+  criterionId: Id;
+  criterionWording: string;
+  submitterIdentity: string;
+  evidence: Evidence;
+  expectedChecks: string[];
+  checkResults: CheckResult[];
+  verdict: Verdict | null;
+  status: ClaimStatus;
+  submittedAt: IsoTimestamp;
+}
+
+// ── Criterion ───────────────────────────────────────────────────────────────
+
+export interface Criterion {
+  id: Id;
+  wording: string;
+  claims: Claim[];
+  satisfied: boolean;
+}
+
+// ── Job ─────────────────────────────────────────────────────────────────────
+
+export type JobStatus = 'draft' | 'running' | 'in_review' | 'done';
+
+export interface JobSpec {
+  title: string;
+  fields: Record<string, string | number | boolean>;
+}
+
+export interface JobState {
+  id: Id;
+  spec: JobSpec;
+  criteria: Criterion[];
+  status: JobStatus;
+  createdAt: IsoTimestamp;
+  runStartedAt: IsoTimestamp | null;
+  runCompletedAt: IsoTimestamp | null;
+  lastRunError: string | null;
+}
+
+// ── Gate policy ─────────────────────────────────────────────────────────────
+
+export interface GatePolicy {
+  allowedRoles: string[];
+  allowSelfReview: boolean;
+}
+
+// ── Agent runner ────────────────────────────────────────────────────────────
+
+export interface ClaimInput {
+  criterionId: Id;
+  criterionWording: string;
+  evidence: Evidence;
+}
+
+export interface AgentRunner {
+  run(snapshot: Readonly<JobState>): Promise<Result<ClaimInput[], AppError>>;
+}
+
+// ── Identity ────────────────────────────────────────────────────────────────
+
+export interface ActingIdentity {
+  identity: string;
+  role: string;
+}
+
+// ── Seed definition ─────────────────────────────────────────────────────────
+
+export interface SeedClaim {
+  criterionId: Id;
+  criterionWording: string;
+  submitterIdentity: string;
+  evidence: Evidence;
+}
+
+export interface SeedJob {
+  id: Id;
+  spec: JobSpec;
+  criteria: Array<{ id: Id; wording: string }>;
+  claims?: SeedClaim[];
+}
+
+export interface SeedDefinition {
+  jobs: SeedJob[];
+}
+
+// ── Check ───────────────────────────────────────────────────────────────────
+
+export type CheckFn = (
+  evidence: Evidence,
+  snapshot: Readonly<JobState>,
+) => Promise<CheckResult> | CheckResult;
+
+export interface Check {
+  name: string;
+  run: CheckFn;
+}
+
+export interface AppDefinition {
+  specShape: FieldDescriptor[];
+  agentRunner: AgentRunner;
+  agentIdentity: string;
+  evidenceKinds: Record<string, Check[]>;
+  gatePolicy: GatePolicy;
+  labels: Record<string, string>;
+  seedDefinition: SeedDefinition;
+}
+
+// ── Storage adapter ────────────────────────────────────────────────────────
+
+export type ListEntry = { id: Id; createdAt: IsoTimestamp };
+
+export interface StorageAdapter {
+  appendBatch(
+    jobId: Id,
+    events: JobEvent[],
+    expectedSeq: number,
+  ): Promise<Result<void, AppError>>;
+
+  readEvents(jobId: Id): Promise<Result<JobEvent[], AppError>>;
+  listJobs(): Promise<Result<ListEntry[], AppError>>;
+  clear(): Promise<Result<void, AppError>>;
+}

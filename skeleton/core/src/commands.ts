@@ -1,0 +1,375 @@
+import type {
+  JobState,
+  AppDefinition,
+  ClaimInput,
+  ActingIdentity,
+  CheckResult,
+  Id,
+  IsoTimestamp,
+  AppError,
+} from './types';
+import type {
+  SpecCreatedEvent,
+  AgentRunStartedEvent,
+  AgentRunCompletedEvent,
+  ClaimSubmittedEvent,
+  CheckResultRecordedEvent,
+  CriterionChangedEvent,
+  VerdictRecordedEvent,
+} from './events';
+import { ok, err } from './result';
+import type { Result } from './result';
+
+/**
+ * Produce the event that creates a new job.
+ *
+ * Validates that:
+ * - `appDef.specShape` has at least one field
+ * - every required field in `specShape` has a value in `spec.fields`
+ */
+export function createJob(
+  appDef: AppDefinition,
+  spec: { title: string; fields: Record<string, string | number | boolean> },
+  criteriaWordings: string[],
+  ids: { jobId: Id; criterionIds: Id[]; eventId: Id },
+  now: IsoTimestamp,
+): Result<[SpecCreatedEvent], AppError> {
+  if (appDef.specShape.length === 0) {
+    return err({
+      code: 'SPEC_SHAPE_INVALID',
+      message: 'spec shape must define at least one field',
+    });
+  }
+
+  for (const field of appDef.specShape) {
+    if (field.required && !(field.name in spec.fields)) {
+      return err({
+        code: 'SPEC_SHAPE_INVALID',
+        message: `required field missing: ${field.name}`,
+      });
+    }
+  }
+
+  const event: SpecCreatedEvent = {
+    kind: 'spec-created',
+    id: ids.eventId,
+    occurredAt: now,
+    jobId: ids.jobId,
+    spec: { title: spec.title, fields: { ...spec.fields } },
+    criteria: criteriaWordings.map((wording, i) => ({
+      id: ids.criterionIds[i] ?? `criterion-${i}`,
+      wording,
+    })),
+  };
+
+  return ok([event]);
+}
+
+/**
+ * Produce the event that starts an agent run.
+ *
+ * Guards:
+ * - `state.status === 'done'` → JOB_DONE
+ * - `state.status === 'running'` → RUN_IN_PROGRESS
+ */
+export function startRun(
+  state: JobState,
+  id: Id,
+  now: IsoTimestamp,
+): Result<[AgentRunStartedEvent], AppError> {
+  if (state.status === 'done') {
+    return err({ code: 'JOB_DONE', message: 'job is already done' });
+  }
+
+  if (state.status === 'running') {
+    return err({
+      code: 'RUN_IN_PROGRESS',
+      message: 'an agent run is already in progress',
+    });
+  }
+
+  const event: AgentRunStartedEvent = {
+    kind: 'agent-run-started',
+    id,
+    occurredAt: now,
+    jobId: state.id,
+  };
+
+  return ok([event]);
+}
+
+/**
+ * Produce the event that marks an agent run as completed.
+ * Pass `errorText` as null for a successful run, or a string describing the error.
+ */
+export function completeRun(
+  state: JobState,
+  errorText: string | null,
+  id: Id,
+  now: IsoTimestamp,
+): Result<[AgentRunCompletedEvent], AppError> {
+  const event: AgentRunCompletedEvent = {
+    kind: 'agent-run-completed',
+    id,
+    occurredAt: now,
+    jobId: state.id,
+    ...(errorText !== null ? { error: errorText } : {}),
+  };
+
+  return ok([event]);
+}
+
+/**
+ * Produce the event for a claim submitted by an agent.
+ *
+ * Validations:
+ * - job not done (JOB_DONE)
+ * - criterion exists (CRITERION_NOT_FOUND)
+ * - criterion wording matches what was given (WORDING_MISMATCH)
+ * - evidence kind is registered in appDef (UNKNOWN_EVIDENCE_KIND)
+ */
+export function submitClaim(
+  state: JobState,
+  appDef: AppDefinition,
+  input: ClaimInput,
+  submitterIdentity: string,
+  expectedChecks: string[],
+  ids: { claimId: Id; eventId: Id },
+  now: IsoTimestamp,
+): Result<[ClaimSubmittedEvent], AppError> {
+  if (state.status === 'done') {
+    return err({ code: 'JOB_DONE', message: 'job is already done' });
+  }
+
+  const criterion = state.criteria.find((c) => c.id === input.criterionId);
+  if (criterion === undefined) {
+    return err({
+      code: 'CRITERION_NOT_FOUND',
+      message: `criterion not found: ${input.criterionId}`,
+    });
+  }
+
+  if (criterion.wording !== input.criterionWording) {
+    return err({
+      code: 'WORDING_MISMATCH',
+      message: `criterion wording does not match: expected "${criterion.wording}", got "${input.criterionWording}"`,
+    });
+  }
+
+  if (!(input.evidence.evidenceKind in appDef.evidenceKinds)) {
+    return err({
+      code: 'UNKNOWN_EVIDENCE_KIND',
+      message: `unknown evidence kind: ${input.evidence.evidenceKind}`,
+    });
+  }
+
+  const event: ClaimSubmittedEvent = {
+    kind: 'claim-submitted',
+    id: ids.eventId,
+    occurredAt: now,
+    jobId: state.id,
+    claimId: ids.claimId,
+    criterionId: input.criterionId,
+    criterionWording: input.criterionWording,
+    submitterIdentity,
+    evidence: input.evidence,
+    expectedChecks,
+  };
+
+  return ok([event]);
+}
+
+/**
+ * Produce the event recording the result of a mechanical check on a claim.
+ *
+ * Validation:
+ * - claim must exist across all criteria (CLAIM_NOT_FOUND)
+ */
+export function recordCheckResult(
+  state: JobState,
+  claimId: Id,
+  checkResult: CheckResult,
+  id: Id,
+  now: IsoTimestamp,
+): Result<[CheckResultRecordedEvent], AppError> {
+  let found = false;
+  for (const criterion of state.criteria) {
+    if (criterion.claims.some((c) => c.id === claimId)) {
+      found = true;
+      break;
+    }
+  }
+
+  if (!found) {
+    return err({
+      code: 'CLAIM_NOT_FOUND',
+      message: `claim not found: ${claimId}`,
+    });
+  }
+
+  const event: CheckResultRecordedEvent = {
+    kind: 'check-result-recorded',
+    id,
+    occurredAt: now,
+    jobId: state.id,
+    claimId,
+    checkResult,
+  };
+
+  return ok([event]);
+}
+
+/**
+ * Produce the event that changes the wording of a criterion.
+ *
+ * Validations:
+ * - job not done (JOB_DONE)
+ * - criterion exists (CRITERION_NOT_FOUND)
+ */
+export function changeCriterion(
+  state: JobState,
+  criterionId: Id,
+  newWording: string,
+  id: Id,
+  now: IsoTimestamp,
+): Result<[CriterionChangedEvent], AppError> {
+  if (state.status === 'done') {
+    return err({ code: 'JOB_DONE', message: 'job is already done' });
+  }
+
+  const criterion = state.criteria.find((c) => c.id === criterionId);
+  if (criterion === undefined) {
+    return err({
+      code: 'CRITERION_NOT_FOUND',
+      message: `criterion not found: ${criterionId}`,
+    });
+  }
+
+  const event: CriterionChangedEvent = {
+    kind: 'criterion-changed',
+    id,
+    occurredAt: now,
+    jobId: state.id,
+    criterionId,
+    previousWording: criterion.wording,
+    newWording,
+  };
+
+  return ok([event]);
+}
+
+/**
+ * Produce the event that records a reviewer's verdict on a claim.
+ *
+ * Validations (in order):
+ * 1. Claim exists (CLAIM_NOT_FOUND)
+ * 2. Claim status is 'awaiting_review' (CLAIM_NOT_AWAITING_REVIEW)
+ * 3. actingIdentity.identity is non-empty (IDENTITY_MISSING)
+ * 4. actingIdentity.role is in appDef.gatePolicy.allowedRoles (ROLE_NOT_PERMITTED)
+ * 5. Self-review forbidden when allowSelfReview is false (SELF_REVIEW_FORBIDDEN)
+ * 6. Reason length rules: return requires 1–1000 chars; accept allows null or ≤ 1000 chars (VERDICT_REASON_INVALID)
+ */
+export function recordVerdict(
+  state: JobState,
+  appDef: AppDefinition,
+  claimId: Id,
+  actingIdentity: ActingIdentity,
+  decision: 'accept' | 'return',
+  reason: string | null,
+  id: Id,
+  now: IsoTimestamp,
+): Result<[VerdictRecordedEvent], AppError> {
+  // 1. Find claim
+  let foundClaim: { criterionWording: string; submitterIdentity: string; status: string } | null =
+    null;
+  for (const criterion of state.criteria) {
+    const claim = criterion.claims.find((c) => c.id === claimId);
+    if (claim !== undefined) {
+      foundClaim = {
+        criterionWording: criterion.wording,
+        submitterIdentity: claim.submitterIdentity,
+        status: claim.status,
+      };
+      break;
+    }
+  }
+
+  if (foundClaim === null) {
+    return err({
+      code: 'CLAIM_NOT_FOUND',
+      message: `claim not found: ${claimId}`,
+    });
+  }
+
+  // 2. Claim must be awaiting review
+  if (foundClaim.status !== 'awaiting_review') {
+    return err({
+      code: 'CLAIM_NOT_AWAITING_REVIEW',
+      message: `claim is not awaiting review; current status: ${foundClaim.status}`,
+    });
+  }
+
+  // 3. Identity must be non-empty
+  if (actingIdentity.identity.trim() === '') {
+    return err({
+      code: 'IDENTITY_MISSING',
+      message: 'reviewer identity must not be empty',
+    });
+  }
+
+  // 4. Role must be allowed
+  if (!appDef.gatePolicy.allowedRoles.includes(actingIdentity.role)) {
+    return err({
+      code: 'ROLE_NOT_PERMITTED',
+      message: `role not permitted to review: ${actingIdentity.role}`,
+    });
+  }
+
+  // 5. Self-review check
+  if (
+    !appDef.gatePolicy.allowSelfReview &&
+    actingIdentity.identity === foundClaim.submitterIdentity
+  ) {
+    return err({
+      code: 'SELF_REVIEW_FORBIDDEN',
+      message: 'reviewer must not be the same person who submitted the claim',
+    });
+  }
+
+  // 6. Reason validation
+  if (decision === 'return') {
+    if (reason === null || reason.length < 1 || reason.length > 1000) {
+      return err({
+        code: 'VERDICT_REASON_INVALID',
+        message: 'a reason between 1 and 1000 characters is required when returning a claim',
+      });
+    }
+  } else {
+    // accept
+    if (reason !== null && reason.length > 1000) {
+      return err({
+        code: 'VERDICT_REASON_INVALID',
+        message: 'reason must be 1000 characters or fewer',
+      });
+    }
+  }
+
+  const selfReviewed = actingIdentity.identity === foundClaim.submitterIdentity;
+
+  const event: VerdictRecordedEvent = {
+    kind: 'verdict-recorded',
+    id,
+    occurredAt: now,
+    jobId: state.id,
+    claimId,
+    verdict: {
+      decision,
+      reviewerIdentity: actingIdentity.identity,
+      reason,
+      selfReviewed,
+      recordedAt: now,
+    },
+  };
+
+  return ok([event]);
+}

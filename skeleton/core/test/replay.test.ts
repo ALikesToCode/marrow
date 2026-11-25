@@ -1,0 +1,462 @@
+import { describe, it, expect } from 'vitest';
+import {
+  applyEvent,
+  replayLog,
+  deriveClaimStatus,
+  EMPTY_STATE,
+} from '../src/replay';
+import type { JobState, Claim } from '../src/types';
+import type {
+  JobEvent,
+  SpecCreatedEvent,
+  CriterionChangedEvent,
+  AgentRunStartedEvent,
+  AgentRunCompletedEvent,
+  ClaimSubmittedEvent,
+  CheckResultRecordedEvent,
+  VerdictRecordedEvent,
+} from '../src/events';
+
+// ── Helpers ───────────────────────────────────────────────────────────────
+
+function makeSpecCreated(overrides?: Partial<SpecCreatedEvent>): SpecCreatedEvent {
+  return {
+    kind: 'spec-created',
+    id: 'evt-1',
+    occurredAt: '2024-01-01T00:00:00.000Z',
+    jobId: 'job-1',
+    spec: { title: 'Test Job', fields: { title: 'Test Job' } },
+    criteria: [{ id: 'c1', wording: 'Criterion 1' }],
+    ...overrides,
+  };
+}
+
+function makeClaimSubmitted(overrides?: Partial<ClaimSubmittedEvent>): ClaimSubmittedEvent {
+  return {
+    kind: 'claim-submitted',
+    id: 'evt-5',
+    occurredAt: '2024-01-05T00:00:00.000Z',
+    jobId: 'job-1',
+    claimId: 'claim-1',
+    criterionId: 'c1',
+    criterionWording: 'Criterion 1',
+    submitterIdentity: 'agent@test',
+    evidence: { evidenceKind: 'test-evidence', payload: { data: 'proof' } },
+    expectedChecks: ['check-1', 'check-2'],
+    ...overrides,
+  };
+}
+
+function makeCheckResult(
+  checkName: string,
+  passed: boolean,
+  overrides?: Partial<CheckResultRecordedEvent>,
+): CheckResultRecordedEvent {
+  return {
+    kind: 'check-result-recorded',
+    id: `evt-cr-${checkName}`,
+    occurredAt: '2024-01-06T00:00:00.000Z',
+    jobId: 'job-1',
+    claimId: 'claim-1',
+    checkResult: { checkName, passed, reason: passed ? null : 'failed' },
+    ...overrides,
+  };
+}
+
+function makeVerdictRecorded(
+  decision: 'accept' | 'return',
+  overrides?: Partial<VerdictRecordedEvent>,
+): VerdictRecordedEvent {
+  return {
+    kind: 'verdict-recorded',
+    id: 'evt-v1',
+    occurredAt: '2024-01-07T00:00:00.000Z',
+    jobId: 'job-1',
+    claimId: 'claim-1',
+    verdict: {
+      decision,
+      reviewerIdentity: 'reviewer@test',
+      reason: decision === 'return' ? 'Not sufficient' : null,
+      selfReviewed: false,
+      recordedAt: '2024-01-07T00:00:00.000Z',
+    },
+    ...overrides,
+  };
+}
+
+// Build a state from a spec-created event
+function stateWithSpec(): JobState {
+  const result = applyEvent(EMPTY_STATE, makeSpecCreated());
+  if (!result.ok) throw new Error('unexpected error: ' + result.error.message);
+  return result.value;
+}
+
+// Build a state that has a claim submitted (with two expectedChecks)
+function stateWithClaim(): JobState {
+  const s1 = stateWithSpec();
+  const result = applyEvent(s1, makeClaimSubmitted());
+  if (!result.ok) throw new Error('unexpected error: ' + result.error.message);
+  return result.value;
+}
+
+// Build a state with both checks passed (awaiting_review)
+function stateAwaitingReview(): JobState {
+  let state = stateWithClaim();
+  for (const name of ['check-1', 'check-2']) {
+    const r = applyEvent(state, makeCheckResult(name, true));
+    if (!r.ok) throw new Error('unexpected error');
+    state = r.value;
+  }
+  return state;
+}
+
+// ── Tests: applyEvent ─────────────────────────────────────────────────────
+
+describe('applyEvent', () => {
+  describe('spec-created', () => {
+    it('creates the initial job state from an empty state', () => {
+      const event = makeSpecCreated();
+      const result = applyEvent(EMPTY_STATE, event);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.id).toBe('job-1');
+      expect(result.value.spec.title).toBe('Test Job');
+      expect(result.value.criteria).toHaveLength(1);
+      expect(result.value.criteria[0]?.wording).toBe('Criterion 1');
+      expect(result.value.status).toBe('draft');
+      expect(result.value.createdAt).toBe('2024-01-01T00:00:00.000Z');
+    });
+
+    it('returns CONFLICT when applied to an already-created job', () => {
+      const existing = stateWithSpec();
+      const result = applyEvent(existing, makeSpecCreated());
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error.code).toBe('CONFLICT');
+    });
+  });
+
+  describe('criterion-changed', () => {
+    it('updates the criterion wording', () => {
+      const state = stateWithSpec();
+      const event: CriterionChangedEvent = {
+        kind: 'criterion-changed',
+        id: 'evt-2',
+        occurredAt: '2024-01-02T00:00:00.000Z',
+        jobId: 'job-1',
+        criterionId: 'c1',
+        previousWording: 'Criterion 1',
+        newWording: 'Updated criterion',
+      };
+      const result = applyEvent(state, event);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.criteria[0]?.wording).toBe('Updated criterion');
+    });
+  });
+
+  describe('agent-run-started', () => {
+    it('transitions job to running status', () => {
+      const state = stateWithSpec();
+      const event: AgentRunStartedEvent = {
+        kind: 'agent-run-started',
+        id: 'evt-3',
+        occurredAt: '2024-01-03T00:00:00.000Z',
+        jobId: 'job-1',
+      };
+      const result = applyEvent(state, event);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.status).toBe('running');
+      expect(result.value.runStartedAt).toBe('2024-01-03T00:00:00.000Z');
+      expect(result.value.runCompletedAt).toBeNull();
+    });
+  });
+
+  describe('agent-run-completed', () => {
+    it('records run completion with no error', () => {
+      const state = stateWithSpec();
+      // first start
+      const started = applyEvent(state, {
+        kind: 'agent-run-started',
+        id: 'evt-3',
+        occurredAt: '2024-01-03T00:00:00.000Z',
+        jobId: 'job-1',
+      } as AgentRunStartedEvent);
+      if (!started.ok) throw new Error();
+      const event: AgentRunCompletedEvent = {
+        kind: 'agent-run-completed',
+        id: 'evt-4',
+        occurredAt: '2024-01-04T00:00:00.000Z',
+        jobId: 'job-1',
+      };
+      const result = applyEvent(started.value, event);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.runCompletedAt).toBe('2024-01-04T00:00:00.000Z');
+      expect(result.value.lastRunError).toBeNull();
+    });
+
+    it('records run completion with an error', () => {
+      const state = stateWithSpec();
+      const started = applyEvent(state, {
+        kind: 'agent-run-started',
+        id: 'evt-3',
+        occurredAt: '2024-01-03T00:00:00.000Z',
+        jobId: 'job-1',
+      } as AgentRunStartedEvent);
+      if (!started.ok) throw new Error();
+      const event: AgentRunCompletedEvent = {
+        kind: 'agent-run-completed',
+        id: 'evt-4',
+        occurredAt: '2024-01-04T00:00:00.000Z',
+        jobId: 'job-1',
+        error: 'Build failed',
+      };
+      const result = applyEvent(started.value, event);
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      expect(result.value.lastRunError).toBe('Build failed');
+    });
+  });
+
+  describe('claim-submitted', () => {
+    it('adds a claim to the matching criterion', () => {
+      const state = stateWithSpec();
+      const result = applyEvent(state, makeClaimSubmitted());
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const criterion = result.value.criteria[0];
+      expect(criterion?.claims).toHaveLength(1);
+      expect(criterion?.claims[0]?.id).toBe('claim-1');
+      expect(criterion?.claims[0]?.status).toBe('submitted');
+    });
+
+    it('returns CRITERION_NOT_FOUND for an unknown criterion', () => {
+      const state = stateWithSpec();
+      const result = applyEvent(
+        state,
+        makeClaimSubmitted({ criterionId: 'does-not-exist', criterionWording: 'x' }),
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error.code).toBe('CRITERION_NOT_FOUND');
+    });
+  });
+
+  describe('check-result-recorded', () => {
+    it('appends a check result to the claim', () => {
+      const state = stateWithClaim();
+      const result = applyEvent(state, makeCheckResult('check-1', true));
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const claim = result.value.criteria[0]?.claims[0];
+      expect(claim?.checkResults).toHaveLength(1);
+      expect(claim?.checkResults[0]?.passed).toBe(true);
+    });
+  });
+
+  describe('verdict-recorded', () => {
+    it('records an accept verdict on the claim', () => {
+      const state = stateAwaitingReview();
+      const result = applyEvent(state, makeVerdictRecorded('accept'));
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const claim = result.value.criteria[0]?.claims[0];
+      expect(claim?.verdict?.decision).toBe('accept');
+      expect(claim?.status).toBe('accepted');
+    });
+
+    it('records a return verdict on the claim', () => {
+      const state = stateAwaitingReview();
+      const result = applyEvent(state, makeVerdictRecorded('return'));
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const claim = result.value.criteria[0]?.claims[0];
+      expect(claim?.verdict?.decision).toBe('return');
+      expect(claim?.status).toBe('returned');
+    });
+  });
+
+  describe('unknown event kind', () => {
+    it('returns UNKNOWN_EVENT_KIND for an unrecognised event', () => {
+      const state = stateWithSpec();
+      const badEvent = { kind: 'totally-unknown', id: 'e', occurredAt: 'now' } as unknown as JobEvent;
+      const result = applyEvent(state, badEvent);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error.code).toBe('UNKNOWN_EVENT_KIND');
+    });
+  });
+});
+
+// ── Tests: replayLog ──────────────────────────────────────────────────────
+
+describe('replayLog', () => {
+  it('returns the empty sentinel state for an empty log', () => {
+    const result = replayLog([]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value).toEqual(EMPTY_STATE);
+  });
+
+  it('replays a valid sequence of events correctly', () => {
+    const events: JobEvent[] = [
+      makeSpecCreated(),
+      makeClaimSubmitted(),
+      makeCheckResult('check-1', true),
+      makeCheckResult('check-2', true),
+    ];
+    const result = replayLog(events);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.id).toBe('job-1');
+    expect(result.value.criteria[0]?.claims[0]?.status).toBe('awaiting_review');
+  });
+
+  it('returns REPLAY_ERROR with the failing index when an event fails at index N', () => {
+    const events: JobEvent[] = [
+      // spec-created is fine
+      makeSpecCreated(),
+      // second spec-created will fail (CONFLICT) at index 1
+      makeSpecCreated({ id: 'evt-dup' }),
+    ];
+    const result = replayLog(events);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('REPLAY_ERROR');
+    expect(result.error.message).toContain('1');
+  });
+
+  it('returns REPLAY_ERROR with the correct index when failure is at index 0', () => {
+    // Applying a criterion-changed to an empty state will fail (CRITERION_NOT_FOUND)
+    // but actually spec-created applied to an already-created job returns CONFLICT.
+    // Let's use an unknown-event-kind error which always fires:
+    const events: JobEvent[] = [
+      { kind: 'criterion-changed', id: 'e1', occurredAt: 'now', jobId: 'j1', criterionId: 'c1', previousWording: 'old', newWording: 'new' } as CriterionChangedEvent,
+    ];
+    // criterion-changed on empty state → findCriterion fails → REPLAY_ERROR at index 0
+    const result = replayLog(events);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('REPLAY_ERROR');
+    expect(result.error.message).toContain('0');
+  });
+});
+
+// ── Tests: deriveClaimStatus (11.2) ───────────────────────────────────────
+
+describe('deriveClaimStatus', () => {
+  function baseClaim(overrides?: Partial<Claim>): Claim {
+    return {
+      id: 'claim-1',
+      criterionId: 'c1',
+      criterionWording: 'Criterion 1',
+      submitterIdentity: 'agent@test',
+      evidence: { evidenceKind: 'test-evidence', payload: {} },
+      expectedChecks: ['check-1', 'check-2'],
+      checkResults: [],
+      verdict: null,
+      status: 'submitted',
+      submittedAt: '2024-01-05T00:00:00.000Z',
+      ...overrides,
+    };
+  }
+
+  it('is submitted when no checks have been recorded', () => {
+    const claim = baseClaim({ checkResults: [] });
+    expect(deriveClaimStatus(claim, 'Criterion 1')).toBe('submitted');
+  });
+
+  it('is still submitted when only some checks have passed', () => {
+    const claim = baseClaim({
+      checkResults: [{ checkName: 'check-1', passed: true, reason: null }],
+    });
+    expect(deriveClaimStatus(claim, 'Criterion 1')).toBe('submitted');
+  });
+
+  it('is awaiting_review when all expectedChecks have passed', () => {
+    const claim = baseClaim({
+      checkResults: [
+        { checkName: 'check-1', passed: true, reason: null },
+        { checkName: 'check-2', passed: true, reason: null },
+      ],
+    });
+    expect(deriveClaimStatus(claim, 'Criterion 1')).toBe('awaiting_review');
+  });
+
+  it('is rejected_by_check when any check has failed', () => {
+    const claim = baseClaim({
+      checkResults: [
+        { checkName: 'check-1', passed: true, reason: null },
+        { checkName: 'check-2', passed: false, reason: 'does not appear in document' },
+      ],
+    });
+    expect(deriveClaimStatus(claim, 'Criterion 1')).toBe('rejected_by_check');
+  });
+
+  it('is accepted when verdict decision is accept', () => {
+    const claim = baseClaim({
+      checkResults: [
+        { checkName: 'check-1', passed: true, reason: null },
+        { checkName: 'check-2', passed: true, reason: null },
+      ],
+      verdict: {
+        decision: 'accept',
+        reviewerIdentity: 'reviewer@test',
+        reason: null,
+        selfReviewed: false,
+        recordedAt: '2024-01-07T00:00:00.000Z',
+      },
+    });
+    expect(deriveClaimStatus(claim, 'Criterion 1')).toBe('accepted');
+  });
+
+  it('is returned when verdict decision is return', () => {
+    const claim = baseClaim({
+      checkResults: [
+        { checkName: 'check-1', passed: true, reason: null },
+        { checkName: 'check-2', passed: true, reason: null },
+      ],
+      verdict: {
+        decision: 'return',
+        reviewerIdentity: 'reviewer@test',
+        reason: 'Missing detail',
+        selfReviewed: false,
+        recordedAt: '2024-01-07T00:00:00.000Z',
+      },
+    });
+    expect(deriveClaimStatus(claim, 'Criterion 1')).toBe('returned');
+  });
+
+  it('is retired when criterion wording has changed', () => {
+    const claim = baseClaim({ criterionWording: 'Old wording' });
+    expect(deriveClaimStatus(claim, 'New wording')).toBe('retired');
+  });
+
+  // Integration: wording change retires prior claim via applyEvent
+  it('retires a prior claim when criterion-changed is applied via applyEvent', () => {
+    // Build a state: spec-created, claim-submitted
+    let state = stateWithSpec();
+    const submitResult = applyEvent(state, makeClaimSubmitted());
+    if (!submitResult.ok) throw new Error();
+    state = submitResult.value;
+
+    expect(state.criteria[0]?.claims[0]?.status).toBe('submitted');
+
+    // Now change the criterion wording
+    const changedResult = applyEvent(state, {
+      kind: 'criterion-changed',
+      id: 'evt-chg',
+      occurredAt: '2024-01-10T00:00:00.000Z',
+      jobId: 'job-1',
+      criterionId: 'c1',
+      previousWording: 'Criterion 1',
+      newWording: 'Revised criterion',
+    } as CriterionChangedEvent);
+
+    expect(changedResult.ok).toBe(true);
+    if (!changedResult.ok) return;
+    expect(changedResult.value.criteria[0]?.claims[0]?.status).toBe('retired');
+  });
+});

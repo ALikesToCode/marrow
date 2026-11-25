@@ -10,3 +10,4 @@ coverage/
 .idea/
 .vscode/
 # Never ignore .kiro: the hackathon rules require it in the repository.
+*.tsbuildinfo
