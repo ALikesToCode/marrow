@@ -196,7 +196,10 @@ function Overview({ criteria }: { criteria: readonly Criterion[] }) {
               : [];
           return (
             <li key={criterion.id} className="marrow-overview__item" data-status={status}>
-              <a className="marrow-overview__link" href={`#${criterionAnchorId(criterion.id)}`}>
+              <a
+                className="marrow-overview__link"
+                href={`#${encodeURIComponent(criterionAnchorId(criterion.id))}`}
+              >
                 {criterion.wording}
               </a>
               <StatusBadge status={status} />

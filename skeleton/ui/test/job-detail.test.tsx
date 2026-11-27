@@ -162,7 +162,7 @@ describe('JobDetail', () => {
     const link = within(overview).getByRole('link', {
       name: 'The session counts add up to the stated total.',
     });
-    const target = document.getElementById(link.getAttribute('href')?.slice(1) ?? '');
+    const target = document.getElementById(decodeURIComponent(link.getAttribute('href')?.slice(1) ?? ''));
     expect(target).toBe(criterionSection('The session counts add up to the stated total.'));
   });
 
