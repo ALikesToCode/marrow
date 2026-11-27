@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Claim, JobState } from '@marrow/core';
 import { createDoneCheckerApp } from '../src/app.ts';
 import type { CloneRequest, CloneResult } from '../src/executor.ts';
+import { gitRequest } from '../src/git.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { AS_AGENT, AS_DEVELOPER, getJob, memoryApi, post } from './http-support.ts';
 import { TempRepo, cleanUp, snapshotWith, tempDir } from './support.ts';
@@ -252,6 +253,39 @@ describe('tricks that hid an edit from the checks', () => {
     expect(existsSync(marker)).toBe(false);
 
     // The hook is real: plain git in the agent's repository runs it.
+    await repo.git('diff', '--name-only', 'HEAD');
+    expect(existsSync(marker)).toBe(true);
+  });
+});
+
+describe('the hardened git settings', () => {
+  // The clone design already keeps the agent's config and replace refs away from the checks. This
+  // shows the settings hold on their own, with git run in the agent's repository itself.
+  it("switch off the agent's fsmonitor hook and replace refs even inside its own repository", async () => {
+    const repo = await TempRepo.create({ 'src/price.js': 'export const v = 1;\n', 'test/price.test.js': '// strict\n' });
+    const base = await headOf(repo);
+    await repo.write({ 'test/price.test.js': '// weakened\n' });
+    await repo.commit('Weaken the test');
+    const weakened = await headOf(repo);
+    await repo.write({ 'src/price.js': 'export const v = 2;\n' });
+    await repo.commit('Change the price');
+    await repo.git('replace', base, weakened);
+    const scratch = await tempDir();
+    const marker = join(scratch, 'fsmonitor-ran');
+    const hook = join(scratch, 'fsmonitor.sh');
+    await writeFile(hook, `#!/bin/sh\necho ran >> "${marker}"\nexit 1\n`);
+    await chmod(hook, 0o755);
+    await repo.git('config', 'core.fsmonitor', hook);
+    await repo.write({ 'src/price.js': 'export const v = 3; // not committed\n' });
+
+    const statusLike = await executor.run(gitRequest(['diff', '--name-only', 'HEAD'], repo.dir, limits));
+    expect([statusLike.exitCode, statusLike.output]).toEqual([0, 'src/price.js\n']);
+    expect(existsSync(marker)).toBe(false);
+    const change = await executor.run(gitRequest(['diff', '--no-renames', '--name-only', base, 'HEAD'], repo.dir, limits));
+    expect(change.output).toBe('src/price.js\ntest/price.test.js\n');
+
+    // Plain git, with the repository's own settings, follows the replace ref and runs the hook.
+    expect(await repo.git('diff', '--name-only', base, 'HEAD')).toBe('src/price.js\n');
     await repo.git('diff', '--name-only', 'HEAD');
     expect(existsSync(marker)).toBe(true);
   });
