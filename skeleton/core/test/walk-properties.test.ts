@@ -27,6 +27,9 @@ import type { AppDefinition, JobEvent, JobState } from '../src/index';
 
 const NOW = '2024-01-01T00:00:00.000Z';
 const CHECKS = ['check-a', 'check-b'];
+const KINDS = ['test-evidence', 'other-evidence'];
+/** Criterion c0 takes only test evidence; c1 has no rule and takes either kind. */
+const C0_RULE = { evidenceKind: 'test-evidence', params: { minimum: 1, strict: true } };
 const WORDINGS = ['Wording A', 'Wording B', 'Wording C'];
 const REVIEWERS = [
   { identity: 'reviewer-1', role: 'reviewer' },
@@ -46,12 +49,9 @@ function makeAppDef(): AppDefinition {
     specShape: [{ name: 'title', type: 'string', required: true }],
     agentRunner: { run: async () => ok([]) },
     agentIdentity: 'agent@test',
-    evidenceKinds: {
-      'test-evidence': CHECKS.map((name) => ({
-        name,
-        run: () => ({ checkName: name, passed: true, reason: null }),
-      })),
-    },
+    evidenceKinds: Object.fromEntries(
+      KINDS.map((kind) => [kind, CHECKS.map((name) => ({ name, run: () => ({ checkName: name, passed: true, reason: null }) }))]),
+    ),
     gatePolicy: { allowedRoles: ['reviewer'], allowSelfReview: false },
     labels: {},
     seedDefinition: { jobs: [] },
@@ -59,14 +59,14 @@ function makeAppDef(): AppDefinition {
 }
 
 export type Step =
-  | { kind: 'claim'; criterion: number; pass: boolean[] }
+  | { kind: 'claim'; criterion: number; evidence: number; pass: boolean[] }
   | { kind: 'verdict'; criterion: number; decision: 'accept' | 'return'; reviewer: number }
   | { kind: 'reword'; criterion: number; wording: number; actor: number }
   | { kind: 'start' }
   | { kind: 'complete' };
 
 const arbStep: fc.Arbitrary<Step> = fc.oneof(
-  { weight: 4, arbitrary: fc.record({ kind: fc.constant('claim' as const), criterion: fc.nat(1), pass: fc.array(fc.boolean(), { minLength: 2, maxLength: 2 }) }) },
+  { weight: 4, arbitrary: fc.record({ kind: fc.constant('claim' as const), criterion: fc.nat(1), evidence: fc.nat(KINDS.length - 1), pass: fc.array(fc.boolean(), { minLength: 2, maxLength: 2 }) }) },
   { weight: 3, arbitrary: fc.record({ kind: fc.constant('verdict' as const), criterion: fc.nat(1), decision: fc.constantFrom('accept' as const, 'return' as const), reviewer: fc.nat(1) }) },
   { weight: 2, arbitrary: fc.record({ kind: fc.constant('reword' as const), criterion: fc.nat(1), wording: fc.nat(WORDINGS.length - 1), actor: fc.nat(REWORDERS.length - 1) }) },
   { weight: 1, arbitrary: fc.constant({ kind: 'start' as const }) },
@@ -107,7 +107,7 @@ export function walk(steps: readonly Step[], observe: (applied: Applied) => void
   const created = createJob(
     appDef,
     { title: 'Walk', fields: { title: 'Walk' } },
-    [WORDINGS[0]!, WORDINGS[0]!],
+    [{ wording: WORDINGS[0]!, rule: C0_RULE }, WORDINGS[0]!],
     AUTHOR,
     { jobId: 'job-walk', criterionIds: ['c0', 'c1'], eventId: nextId('evt') },
     NOW,
@@ -133,7 +133,7 @@ export function walk(steps: readonly Step[], observe: (applied: Applied) => void
       const r = submitClaim(
         state,
         appDef,
-        { criterionId: criterion.id, criterionWording: criterion.wording, evidence: { evidenceKind: 'test-evidence', payload: { n } } },
+        { criterionId: criterion.id, criterionWording: criterion.wording, evidence: { evidenceKind: KINDS[step.evidence]!, payload: { n } } },
         'agent@test',
         CHECKS,
         { claimId, eventId: nextId('evt') },
@@ -319,6 +319,34 @@ describe('Property 21 — only a person the gate policy allows writes or changes
         // A reword by the agent or a viewer is refused, so it never reaches the log.
         const allowedRewords = steps.filter((step) => step.kind === 'reword' && step.actor < REVIEWERS.length);
         expect(changes).toBeLessThanOrEqual(allowedRewords.length);
+      }),
+      { numRuns: 300 },
+    );
+  });
+});
+
+describe('Property 22 — a criterion takes only the evidence kind its rule names', () => {
+  it('no claim of another kind is stored on a ruled criterion, any such claim is refused, and rewording keeps the rule', () => {
+    fc.assert(
+      fc.property(arbWalk, (steps) => {
+        const { state } = walk(steps, ({ after }) => {
+          if (after.status === 'done') return;
+          const c0 = after.criteria[0]!;
+          const refused = submitClaim(
+            after,
+            makeAppDef(),
+            { criterionId: c0.id, criterionWording: c0.wording, evidence: { evidenceKind: 'other-evidence', payload: {} } },
+            'agent@test',
+            CHECKS,
+            { claimId: 'claim-forged', eventId: 'evt-forged' },
+            NOW,
+          );
+          expect(!refused.ok && refused.error.code).toBe('EVIDENCE_KIND_NOT_ALLOWED');
+        });
+        const [c0, c1] = state.criteria;
+        expect(c0!.rule).toEqual(C0_RULE);
+        expect(c1!.rule).toBeNull();
+        expect(c0!.claims.every((claim) => claim.evidence.evidenceKind === C0_RULE.evidenceKind)).toBe(true);
       }),
       { numRuns: 300 },
     );

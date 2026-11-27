@@ -11,7 +11,7 @@ const MODULE_FILE = 'deliverables/module-3-classroom-assessment.md';
 const OCTOBER_FILE = 'deliverables/monthly-report-october.md';
 
 async function run(check: Check, ev: Evidence, snapshot: JobState): Promise<CheckResult> {
-  return check.run(ev, snapshot);
+  return check.run(ev, snapshot, { id: 'c1', wording: 'A criterion.', rule: null, claims: [], satisfied: false, changedBy: null });
 }
 
 function quoted(quote: unknown, deliverable: unknown = OCTOBER_FILE): Evidence {

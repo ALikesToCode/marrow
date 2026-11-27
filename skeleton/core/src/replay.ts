@@ -156,6 +156,8 @@ function applySpecCreated(
     criteria: event.criteria.map((c) => ({
       id: c.id,
       wording: c.wording,
+      // A copy, so the state shares nothing with the event it came from.
+      rule: c.rule == null ? null : { evidenceKind: c.rule.evidenceKind, params: { ...c.rule.params } },
       claims: [],
       satisfied: false,
       changedBy: null,

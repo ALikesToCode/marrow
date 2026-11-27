@@ -43,6 +43,63 @@ describe('POST /jobs', () => {
   });
 });
 
+describe('POST /jobs with criterion rules', () => {
+  const rule = { evidenceKind: 'quoted-passage', params: { section: 'Summary', minimumWords: 20, exact: false } };
+
+  it('takes criteria as wordings or as { wording, rule }, and stores each rule', async () => {
+    const { app } = await makeServer();
+    const created = await call(app, 'POST', '/jobs', {
+      as: REVIEWER,
+      body: { spec, criteria: [{ wording: WORDING_1, rule }, WORDING_2, { wording: 'The report names its author.' }] },
+    });
+    expect(created.status).toBe(201);
+    const state = (await call(app, 'GET', `/jobs/${created.body.jobId}`)).body;
+    expect(state.criteria.map((c: { wording: string; rule: unknown }) => [c.wording, c.rule])).toEqual([
+      [WORDING_1, rule],
+      [WORDING_2, null],
+      ['The report names its author.', null],
+    ]);
+  });
+
+  it('takes a rule without params as a rule with no params', async () => {
+    const { app } = await makeServer();
+    const created = await call(app, 'POST', '/jobs', {
+      as: REVIEWER,
+      body: { spec, criteria: [{ wording: WORDING_1, rule: { evidenceKind: 'quoted-passage' } }] },
+    });
+    const state = (await call(app, 'GET', `/jobs/${created.body.jobId}`)).body;
+    expect(state.criteria[0].rule).toEqual({ evidenceKind: 'quoted-passage', params: {} });
+  });
+
+  it('responds 400 UNKNOWN_EVIDENCE_KIND to a rule naming a kind the app does not register', async () => {
+    const { app } = await makeServer();
+    for (const evidenceKind of ['screenshot', 'toString']) {
+      const reply = await call(app, 'POST', '/jobs', {
+        as: REVIEWER,
+        body: { spec, criteria: [{ wording: WORDING_1, rule: { evidenceKind, params: {} } }] },
+      });
+      expect([reply.status, reply.body.error.code]).toEqual([400, 'UNKNOWN_EVIDENCE_KIND']);
+      expect(reply.body.error.message).toContain(evidenceKind);
+    }
+  });
+
+  it.each([
+    [{ wording: ' ' }, "'criteria[0].wording' is missing or blank"],
+    [{ wording: WORDING_1, rules: {} }, "'criteria[0].rules' is not a criterion field"],
+    [{ wording: WORDING_1, rule: 'quoted-passage' }, "'criteria[0].rule' must be an object"],
+    [{ wording: WORDING_1, rule: { evidenceKind: '' } }, "'criteria[0].rule.evidenceKind' is missing or blank"],
+    [{ wording: WORDING_1, rule: { evidenceKind: 'quoted-passage', params: [1] } }, "'criteria[0].rule.params' must be an object"],
+    [{ wording: WORDING_1, rule: { evidenceKind: 'quoted-passage', params: { depth: { deep: 1 } } } }, "'criteria[0].rule.params.depth' has the wrong format"],
+    [{ wording: WORDING_1, rule: { evidenceKind: 'quoted-passage', extra: 1 } }, "'criteria[0].rule.extra' is not a rule field"],
+    [42, "'criteria[0]' must be a wording or an object with a wording"],
+  ])('responds 400 SPEC_SHAPE_INVALID to a malformed criterion (%#)', async (criterion, fragment) => {
+    const { app } = await makeServer();
+    const reply = await call(app, 'POST', '/jobs', { as: REVIEWER, body: { spec, criteria: [criterion] } });
+    expect([reply.status, reply.body.error.code]).toEqual([400, 'SPEC_SHAPE_INVALID']);
+    expect(reply.body.error.message).toContain(fragment);
+  });
+});
+
 describe('POST /jobs needs a person who may review', () => {
   const body = { spec, criteria: [WORDING_1] };
 

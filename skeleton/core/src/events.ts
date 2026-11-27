@@ -1,4 +1,4 @@
-import type { Id, IsoTimestamp, Evidence, CheckResult, Verdict } from './types';
+import type { Id, IsoTimestamp, Evidence, CheckResult, CriterionRule, Verdict } from './types';
 
 interface BaseEvent {
   id: Id;
@@ -9,7 +9,8 @@ export interface SpecCreatedEvent extends BaseEvent {
   kind: 'spec-created';
   jobId: Id;
   spec: { title: string; fields: Record<string, string | number | boolean> };
-  criteria: Array<{ id: Id; wording: string }>;
+  /** `rule` is null for a criterion without one, and absent in a log written before rules. */
+  criteria: Array<{ id: Id; wording: string; rule?: CriterionRule | null }>;
   /**
    * The person who wrote the done contract. Null for the app's seed data when it names no author;
    * absent in a log written before authors were recorded.

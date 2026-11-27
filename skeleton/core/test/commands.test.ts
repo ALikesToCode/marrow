@@ -258,7 +258,7 @@ describe('createJob', () => {
     expect(result.value).toHaveLength(1);
     expect(result.value[0].kind).toBe('spec-created');
     expect(result.value[0].jobId).toBe('j1');
-    expect(result.value[0].criteria).toEqual([{ id: 'c1', wording: 'Criterion A' }]);
+    expect(result.value[0].criteria).toEqual([{ id: 'c1', wording: 'Criterion A', rule: null }]);
   });
 
   it('empty specShape returns SPEC_SHAPE_INVALID', () => {
@@ -379,7 +379,106 @@ describe('who may write or change the done contract', () => {
     expect(named.ok && named.value[0].createdBy).toBe('officer@test');
     const unnamed = createSeedJob(appDef, { id: 'seed-b', spec, criteria: [{ id: 'c1', wording: 'Criterion A' }] }, 'e2', NOW);
     expect(unnamed.ok && unnamed.value[0].createdBy).toBeNull();
-    expect(unnamed.ok && unnamed.value[0].criteria).toEqual([{ id: 'c1', wording: 'Criterion A' }]);
+    expect(unnamed.ok && unnamed.value[0].criteria).toEqual([{ id: 'c1', wording: 'Criterion A', rule: null }]);
+  });
+});
+
+// ── Criterion rules: which evidence kind a criterion takes ────────────────
+
+describe('criterion rules', () => {
+  const twoKinds = (): AppDefinition =>
+    makeAppDef({
+      evidenceKinds: {
+        'test-evidence': [{ name: 'check-1', run: () => ({ checkName: 'check-1', passed: true, reason: null }) }],
+        'other-evidence': [{ name: 'check-2', run: () => ({ checkName: 'check-2', passed: true, reason: null }) }],
+      },
+    });
+  const spec = { title: 'Job', fields: { title: 'Job' } };
+  const ids = { jobId: 'j1', criterionIds: ['c1', 'c2'], eventId: 'e1' };
+  const rule = { evidenceKind: 'test-evidence', params: { minimum: 3, file: 'README.md', strict: true } };
+
+  function ruledState(): JobState {
+    const created = createJob(twoKinds(), spec, [{ wording: 'Criterion 1', rule }, 'Criterion 2'], AUTHOR, ids, NOW);
+    if (!created.ok) throw new Error(created.error.message);
+    const replayed = replayLog([...created.value]);
+    if (!replayed.ok) throw new Error(replayed.error.message);
+    return replayed.value;
+  }
+
+  function claimWith(state: JobState, criterionId: string, wording: string, evidenceKind: string) {
+    return submitClaim(
+      state,
+      twoKinds(),
+      { criterionId, criterionWording: wording, evidence: { evidenceKind, payload: {} } },
+      'agent@test',
+      [evidenceKind === 'test-evidence' ? 'check-1' : 'check-2'],
+      { claimId: 'claim-1', eventId: 'evt-claim' },
+      LATER,
+    );
+  }
+
+  it('createJob records the rule a criterion gives, and none for a plain wording', () => {
+    const created = createJob(twoKinds(), spec, [{ wording: 'Criterion 1', rule }, 'Criterion 2'], AUTHOR, ids, NOW);
+    expect(created.ok && created.value[0].criteria).toEqual([
+      { id: 'c1', wording: 'Criterion 1', rule },
+      { id: 'c2', wording: 'Criterion 2', rule: null },
+    ]);
+    const state = ruledState();
+    expect(state.criteria.map((c) => c.rule)).toEqual([rule, null]);
+  });
+
+  it('createJob refuses a rule whose evidence kind the app does not register, inherited names included', () => {
+    for (const evidenceKind of ['no-such-kind', 'toString']) {
+      const created = createJob(twoKinds(), spec, [{ wording: 'C', rule: { evidenceKind, params: {} } }], AUTHOR, ids, NOW);
+      expect(!created.ok && created.error.code).toBe('UNKNOWN_EVIDENCE_KIND');
+      expect(!created.ok && created.error.message).toContain(evidenceKind);
+    }
+  });
+
+  it('createJob refuses rule params that are not strings, finite numbers or booleans', () => {
+    const bad: unknown[] = [null, [1], { nested: 1 }, Number.NaN, Number.POSITIVE_INFINITY, undefined];
+    for (const value of bad) {
+      const params = { key: value } as unknown as Record<string, string>;
+      const created = createJob(twoKinds(), spec, [{ wording: 'C', rule: { evidenceKind: 'test-evidence', params } }], AUTHOR, ids, NOW);
+      expect(!created.ok && created.error.code, String(value)).toBe('SPEC_SHAPE_INVALID');
+    }
+    const notAnObject = createJob(
+      twoKinds(),
+      spec,
+      [{ wording: 'C', rule: { evidenceKind: 'test-evidence', params: null as unknown as Record<string, string> } }],
+      AUTHOR,
+      ids,
+      NOW,
+    );
+    expect(!notAnObject.ok && notAnObject.error.code).toBe('SPEC_SHAPE_INVALID');
+  });
+
+  it('submitClaim refuses evidence of another kind than the rule names, and takes the named kind', () => {
+    const state = ruledState();
+    const wrong = claimWith(state, 'c1', 'Criterion 1', 'other-evidence');
+    expect(!wrong.ok && wrong.error.code).toBe('EVIDENCE_KIND_NOT_ALLOWED');
+    expect(!wrong.ok && wrong.error.message).toContain('"test-evidence"');
+    expect(claimWith(state, 'c1', 'Criterion 1', 'test-evidence').ok).toBe(true);
+    // A criterion without a rule takes any registered kind.
+    expect(claimWith(state, 'c2', 'Criterion 2', 'other-evidence').ok).toBe(true);
+  });
+
+  it('rewording a criterion keeps its rule', () => {
+    const state = ruledState();
+    const changed = changeCriterion(state, twoKinds(), 'c1', 'Criterion 1, reworded', AUTHOR, 'evt-chg', LATER);
+    if (!changed.ok) throw new Error(changed.error.message);
+    const applied = applyEvent(state, changed.value[0]);
+    expect(applied.ok && applied.value.criteria[0]?.rule).toEqual(rule);
+  });
+
+  it('createSeedJob carries each seed criterion rule, and checks it as createJob does', () => {
+    const seeded = createSeedJob(twoKinds(), { id: 's1', spec, criteria: [{ id: 'c1', wording: 'C', rule }, { id: 'c2', wording: 'D' }] }, 'e1', NOW);
+    expect(seeded.ok && seeded.value[0].criteria).toEqual([
+      { id: 'c1', wording: 'C', rule },
+      { id: 'c2', wording: 'D', rule: null },
+    ]);
+    const unknown = createSeedJob(twoKinds(), { id: 's1', spec, criteria: [{ id: 'c1', wording: 'C', rule: { evidenceKind: 'nope', params: {} } }] }, 'e1', NOW);
+    expect(!unknown.ok && unknown.error.code).toBe('UNKNOWN_EVIDENCE_KIND');
   });
 });
 

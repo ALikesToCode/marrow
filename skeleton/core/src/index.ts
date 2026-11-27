@@ -26,6 +26,8 @@ export type {
   ClaimStatus,
   Claim,
   Criterion,
+  CriterionInput,
+  CriterionRule,
   JobStatus,
   JobSpec,
   JobState,

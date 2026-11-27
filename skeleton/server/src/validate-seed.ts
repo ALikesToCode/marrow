@@ -87,6 +87,15 @@ export function checkSeedShape(seed: unknown): Result<void, AppError> {
         else {
           nonBlank(criterion['id'], `${at}.criteria[${c}].id`);
           nonBlank(criterion['wording'], `${at}.criteria[${c}].wording`);
+          const rule = criterion['rule'];
+          if (rule !== undefined && rule !== null) {
+            const rat = `${at}.criteria[${c}].rule`;
+            if (!isRecord(rule)) missing.push(rat);
+            else {
+              nonBlank(rule['evidenceKind'], `${rat}.evidenceKind`);
+              if (!isRecord(rule['params'])) missing.push(`${rat}.params`);
+            }
+          }
         }
       }
     }

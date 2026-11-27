@@ -8,6 +8,8 @@ import type {
   Id,
   IsoTimestamp,
   AppError,
+  CriterionInput,
+  CriterionRule,
   SeedJob,
 } from './types';
 import type {
@@ -33,13 +35,16 @@ import { checkContractAuthor, isAgentIdentity } from './acting-rules';
  *   AGENT_IDENTITY_NOT_PERMITTED or ROLE_NOT_PERMITTED
  * - `appDef.specShape` has at least one field (SPEC_SHAPE_INVALID)
  * - every required field in `specShape` has a value in `spec.fields` (SPEC_SHAPE_INVALID)
+ * - each criterion rule names an evidence kind the app registers (UNKNOWN_EVIDENCE_KIND), and its
+ *   params are strings, finite numbers or booleans (SPEC_SHAPE_INVALID)
  *
- * The event records `author.identity` as `createdBy`.
+ * A criterion is a wording, or `{ wording, rule }`; a plain wording has no rule. The event records
+ * `author.identity` as `createdBy`.
  */
 export function createJob(
   appDef: AppDefinition,
   spec: { title: string; fields: Record<string, string | number | boolean> },
-  criteriaWordings: string[],
+  criteria: ReadonlyArray<string | CriterionInput>,
   author: ActingIdentity,
   ids: { jobId: Id; criterionIds: Id[]; eventId: Id },
   now: IsoTimestamp,
@@ -49,7 +54,10 @@ export function createJob(
   return specCreated(
     appDef,
     spec,
-    criteriaWordings.map((wording, i) => ({ id: ids.criterionIds[i] ?? `criterion-${i}`, wording })),
+    criteria.map((criterion, i) => {
+      const { wording, rule } = typeof criterion === 'string' ? { wording: criterion, rule: null } : criterion;
+      return { id: ids.criterionIds[i] ?? `criterion-${i}`, wording, rule: rule ?? null };
+    }),
     author.identity,
     ids.jobId,
     ids.eventId,
@@ -60,7 +68,7 @@ export function createJob(
 /**
  * Produce the event that creates one of the app's seed jobs. The seed is the app's own data, not a
  * request, so no acting identity is checked; the event records `seed.createdBy`, or no author.
- * The spec is validated as `createJob` validates it.
+ * The spec and the criterion rules are validated as `createJob` validates them.
  */
 export function createSeedJob(
   appDef: AppDefinition,
@@ -71,7 +79,7 @@ export function createSeedJob(
   return specCreated(
     appDef,
     seed.spec,
-    seed.criteria.map((criterion) => ({ id: criterion.id, wording: criterion.wording })),
+    seed.criteria.map((criterion) => ({ id: criterion.id, wording: criterion.wording, rule: criterion.rule ?? null })),
     seed.createdBy ?? null,
     seed.id,
     eventId,
@@ -82,7 +90,7 @@ export function createSeedJob(
 function specCreated(
   appDef: AppDefinition,
   spec: { title: string; fields: Record<string, string | number | boolean> },
-  criteria: Array<{ id: Id; wording: string }>,
+  criteria: Array<{ id: Id; wording: string; rule: CriterionRule | null }>,
   createdBy: string | null,
   jobId: Id,
   eventId: Id,
@@ -105,17 +113,55 @@ function specCreated(
     }
   }
 
+  for (const [i, criterion] of criteria.entries()) {
+    if (criterion.rule === null) continue;
+    const refused = checkCriterionRule(appDef, criterion.rule, `criterion ${i + 1} ("${criterion.wording}")`);
+    if (refused !== null) return err(refused);
+  }
+
   const event: SpecCreatedEvent = {
     kind: 'spec-created',
     id: eventId,
     occurredAt: now,
     jobId,
     spec: { title: spec.title, fields: { ...spec.fields } },
-    criteria,
+    criteria: criteria.map(({ id, wording, rule }) => ({
+      id,
+      wording,
+      rule: rule === null ? null : { evidenceKind: rule.evidenceKind, params: { ...rule.params } },
+    })),
     createdBy,
   };
 
   return ok([event]);
+}
+
+/**
+ * A rule must name an evidence kind the app registers, as an own key (an inherited name such as
+ * "toString" is not registered), and its params must be plain values a check can read.
+ */
+function checkCriterionRule(appDef: AppDefinition, rule: CriterionRule, at: string): AppError | null {
+  if (typeof rule.evidenceKind !== 'string' || !Object.hasOwn(appDef.evidenceKinds, rule.evidenceKind)) {
+    return {
+      code: 'UNKNOWN_EVIDENCE_KIND',
+      message: `${at}: the rule names evidence kind "${String(rule.evidenceKind)}", which this app does not register; it registers: ${Object.keys(appDef.evidenceKinds).join(', ')}`,
+    };
+  }
+  const params: unknown = rule.params;
+  if (params === null || typeof params !== 'object' || Array.isArray(params)) {
+    return { code: 'SPEC_SHAPE_INVALID', message: `${at}: the rule's params must be an object` };
+  }
+  for (const [name, value] of Object.entries(params)) {
+    const plain =
+      typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value));
+    if (!plain) {
+      return {
+        code: 'SPEC_SHAPE_INVALID',
+        message: `${at}: rule param "${name}" must be a string, a finite number or true or false`,
+      };
+    }
+  }
+  return null;
 }
 
 /**
@@ -187,6 +233,8 @@ export function completeRun(
  * - job not done (JOB_DONE)
  * - criterion exists (CRITERION_NOT_FOUND)
  * - criterion wording matches what was given (WORDING_MISMATCH)
+ * - the evidence is of the kind the criterion's rule names, when it has one
+ *   (EVIDENCE_KIND_NOT_ALLOWED)
  * - criterion is not already satisfied (CRITERION_SATISFIED)
  * - the criterion's latest live claim is not still waiting for its checks or its review
  *   (CLAIM_PENDING); a claim can follow one that was rejected by a check, returned or retired
@@ -217,6 +265,14 @@ export function submitClaim(
     return err({
       code: 'WORDING_MISMATCH',
       message: `criterion wording does not match: expected "${criterion.wording}", got "${input.criterionWording}"`,
+    });
+  }
+
+  // The person who wrote the criterion chose what proves it; the agent may not offer other proof.
+  if (criterion.rule !== null && input.evidence.evidenceKind !== criterion.rule.evidenceKind) {
+    return err({
+      code: 'EVIDENCE_KIND_NOT_ALLOWED',
+      message: `criterion ${criterion.id} takes evidence of kind "${criterion.rule.evidenceKind}" only; this claim gives "${input.evidence.evidenceKind}"`,
     });
   }
 

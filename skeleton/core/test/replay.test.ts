@@ -135,6 +135,23 @@ describe('applyEvent', () => {
       expect(legacy.ok && legacy.value.criteria[0]?.changedBy).toBeNull();
     });
 
+    it('records each criterion rule, and none for a criterion without one or a log written before rules', () => {
+      const rule = { evidenceKind: 'test-evidence', params: { minimum: 2 } };
+      const event = makeSpecCreated({
+        criteria: [
+          { id: 'c1', wording: 'Criterion 1', rule },
+          { id: 'c2', wording: 'Criterion 2', rule: null },
+          { id: 'c3', wording: 'Criterion 3' },
+        ],
+      });
+      const result = applyEvent(EMPTY_STATE, event);
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.value.criteria.map((c) => c.rule)).toEqual([rule, null, null]);
+      // The state holds its own copy, so changing the event later cannot change the state.
+      rule.params.minimum = 5;
+      expect(result.value.criteria[0]?.rule?.params).toEqual({ minimum: 2 });
+    });
+
     it('returns CONFLICT when applied to an already-created job', () => {
       const existing = stateWithSpec();
       const result = applyEvent(existing, makeSpecCreated());

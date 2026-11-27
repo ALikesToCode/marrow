@@ -71,7 +71,9 @@ export async function buildClaimBatch(
   const afterClaim = applyEvent(state, claimEvent);
   if (!afterClaim.ok) return afterClaim;
 
-  const results = await runChecks(checks, evidence, state);
+  // submitClaim found the criterion, so it is there.
+  const criterion = state.criteria.find((c) => c.id === input.criterionId)!;
+  const results = await runChecks(checks, evidence, state, criterion);
 
   const events: JobEvent[] = [claimEvent];
   let current = afterClaim.value;

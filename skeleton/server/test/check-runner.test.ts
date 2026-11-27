@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import { EMPTY_STATE } from '@marrow/core';
-import type { Check, Evidence, JobState } from '@marrow/core';
+import type { Check, Criterion, Evidence, JobState } from '@marrow/core';
 import { runChecks } from '../src/check-runner';
 
 const evidence: Evidence = { evidenceKind: 'quoted-passage', payload: { quote: 'An invented passage.' } };
-const snapshot: JobState = { ...EMPTY_STATE, id: 'job-1' };
+const criterion: Criterion = {
+  id: 'c1',
+  wording: 'The report quotes its source.',
+  rule: { evidenceKind: 'quoted-passage', params: { minimumWords: 3 } },
+  claims: [],
+  satisfied: false,
+  changedBy: null,
+};
+const snapshot: JobState = { ...EMPTY_STATE, id: 'job-1', criteria: [criterion] };
 
 function check(name: string, run: Check['run']): Check {
   return { name, run };
@@ -17,8 +25,35 @@ describe('runChecks', () => {
       [check('sync-pass', () => ({ checkName: 'sync-pass', passed: true, reason: null }))],
       evidence,
       snapshot,
+      criterion,
     );
     expect(results).toEqual([{ checkName: 'sync-pass', passed: true, reason: null }]);
+  });
+
+  it('gives each check a read-only copy of the criterion the claim is on, rule params included', async () => {
+    let seen: Readonly<Criterion> | undefined;
+    const results = await runChecks(
+      [
+        check('reads-rule', (_evidence, _snapshot, given) => {
+          seen = given;
+          const minimum = Number(given.rule?.params['minimumWords'] ?? 0);
+          return { checkName: 'reads-rule', passed: minimum === 3, reason: null };
+        }),
+        check('writes-rule', (_evidence, _snapshot, given) => {
+          (given.rule!.params as Record<string, number>)['minimumWords'] = 0;
+          return { checkName: 'writes-rule', passed: true, reason: null };
+        }),
+      ],
+      evidence,
+      snapshot,
+      criterion,
+    );
+    expect(results[0]).toEqual({ checkName: 'reads-rule', passed: true, reason: null });
+    expect(seen).toEqual(criterion);
+    expect(seen).not.toBe(criterion);
+    // The write threw inside the check, so it counts as a failure and the criterion is unchanged.
+    expect(results[1]?.passed).toBe(false);
+    expect(criterion.rule?.params['minimumWords']).toBe(3);
   });
 
   it('records a synchronous fail with its reason', async () => {
@@ -26,6 +61,7 @@ describe('runChecks', () => {
       [check('sync-fail', () => ({ checkName: 'sync-fail', passed: false, reason: 'Quote not found.' }))],
       evidence,
       snapshot,
+      criterion,
     );
     expect(results).toEqual([{ checkName: 'sync-fail', passed: false, reason: 'Quote not found.' }]);
   });
@@ -38,6 +74,7 @@ describe('runChecks', () => {
       ],
       evidence,
       snapshot,
+      criterion,
     );
     expect(results).toEqual([
       { checkName: 'async-pass', passed: true, reason: null },
@@ -55,6 +92,7 @@ describe('runChecks', () => {
       ],
       evidence,
       snapshot,
+      criterion,
     );
     expect(results.map((r) => [r.checkName, r.passed])).toEqual([
       ['throws', false],
@@ -71,7 +109,7 @@ describe('runChecks', () => {
         calls.push(name);
         return { checkName: name, passed, reason: passed ? null : 'no' };
       });
-    const results = await runChecks([make('a', true), make('b', false), make('c', true)], evidence, snapshot);
+    const results = await runChecks([make('a', true), make('b', false), make('c', true)], evidence, snapshot, criterion);
     expect(calls).toEqual(['a', 'b', 'c']);
     expect(results.map((r) => r.checkName)).toEqual(['a', 'b', 'c']);
   });
@@ -81,6 +119,7 @@ describe('runChecks', () => {
       [check('registered-name', () => ({ checkName: 'some-other-name', passed: true, reason: null }))],
       evidence,
       snapshot,
+      criterion,
     );
     expect(results[0]?.checkName).toBe('registered-name');
   });
@@ -91,6 +130,7 @@ describe('runChecks', () => {
       malformed.map((value, i) => check(`m${i}`, () => value as never)),
       evidence,
       snapshot,
+      criterion,
     );
     for (const result of results) {
       expect(result.passed).toBe(false);
@@ -103,6 +143,7 @@ describe('runChecks', () => {
       [check('silent', () => ({ checkName: 'silent', passed: false, reason: null }))],
       evidence,
       snapshot,
+      criterion,
     );
     expect(results[0]).toEqual({
       checkName: 'silent',
@@ -128,6 +169,7 @@ describe('runChecks', () => {
       ],
       ownEvidence,
       ownSnapshot,
+      criterion,
     );
     expect(results[0]?.passed).toBe(false);
     expect(results[1]?.passed).toBe(true);
@@ -160,7 +202,7 @@ describe('runChecks', () => {
             }
           }),
         );
-        const results = await runChecks(checks, evidence, snapshot);
+        const results = await runChecks(checks, evidence, snapshot, criterion);
         expect(results.map((r) => r.checkName)).toEqual(checks.map((c) => c.name));
         results.forEach((result, i) => {
           const o = outcomes[i]!;

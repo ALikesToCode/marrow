@@ -8,6 +8,7 @@ import {
   VIEWER,
   falseEvidence,
   goodEvidence,
+  quoteNotFlagged,
   quotePresent,
   stubApp,
 } from '../support/stub-app';
@@ -221,6 +222,64 @@ describe('POST /jobs/:jobId/claims', () => {
       body: { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: goodEvidence() },
     });
     expect([late.status, late.body.error.code]).toEqual([409, 'JOB_DONE']);
+  });
+});
+
+describe('claims on a criterion with a rule', () => {
+  const twoKinds = () =>
+    stubApp({ evidenceKinds: { 'quoted-passage': [quotePresent, quoteNotFlagged], 'page-count': [quotePresent] } });
+  const rule = { evidenceKind: 'quoted-passage', params: { section: 'Summary' } };
+
+  async function ruledJob(app: Awaited<ReturnType<typeof makeServer>>['app']) {
+    const created = await call(app, 'POST', '/jobs', {
+      as: REVIEWER,
+      body: { spec: { title: 'Ruled', fields: { programme: 'P' } }, criteria: [{ wording: WORDING_1, rule }] },
+    });
+    return (await call(app, 'GET', `/jobs/${created.body.jobId}`)).body;
+  }
+
+  it('responds 400 EVIDENCE_KIND_NOT_ALLOWED to evidence of another registered kind, and stores nothing', async () => {
+    const { app } = await makeServer({ appDef: twoKinds() });
+    const job = await ruledJob(app);
+    const reply = await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: { criterionId: job.criteria[0].id, criterionWording: WORDING_1, evidence: { evidenceKind: 'page-count', payload: { quote: 'Twelve pages.' } } },
+    });
+    expect([reply.status, reply.body.error.code]).toEqual([400, 'EVIDENCE_KIND_NOT_ALLOWED']);
+    expect(reply.body.error.message).toContain('"quoted-passage"');
+    expect((await call(app, 'GET', `/jobs/${job.id}`)).body.criteria[0].claims).toEqual([]);
+
+    const right = await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: { criterionId: job.criteria[0].id, criterionWording: WORDING_1, evidence: goodEvidence() },
+    });
+    expect(right.status).toBe(201);
+  });
+
+  it('keeps the rule when the criterion is reworded', async () => {
+    const { app } = await makeServer({ appDef: twoKinds() });
+    const job = await ruledJob(app);
+    await call(app, 'POST', `/jobs/${job.id}/criteria/${job.criteria[0].id}`, { as: REVIEWER, body: { newWording: 'Reworded.' } });
+    const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    expect([state.criteria[0].wording, state.criteria[0].rule]).toEqual(['Reworded.', rule]);
+  });
+
+  it('runs the checks with the criterion, so a check can read its rule', async () => {
+    let section: unknown;
+    const readsRule: Check = {
+      name: 'reads-rule',
+      run: (_evidence, _snapshot, criterion) => {
+        section = criterion.rule?.params['section'];
+        return { checkName: 'reads-rule', passed: true, reason: null };
+      },
+    };
+    const { app } = await makeServer({ appDef: stubApp({ evidenceKinds: { 'quoted-passage': [quoteNotFlagged, readsRule] } }) });
+    const job = await ruledJob(app);
+    await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: { criterionId: job.criteria[0].id, criterionWording: WORDING_1, evidence: goodEvidence() },
+    });
+    expect(section).toBe('Summary');
   });
 });
 

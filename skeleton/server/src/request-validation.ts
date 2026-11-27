@@ -1,5 +1,5 @@
 import { err, ok } from '@marrow/core';
-import type { ClaimInput, FieldDescriptor, FieldType, JobSpec, Result } from '@marrow/core';
+import type { ClaimInput, CriterionInput, CriterionRule, FieldDescriptor, FieldType, JobSpec, Result } from '@marrow/core';
 
 /**
  * Shape checks for request bodies and for app-supplied data (seed jobs, runner claims).
@@ -96,23 +96,80 @@ export function validateSpec(
   return ok({ title: spec['title'], fields });
 }
 
+/**
+ * A job body: `{ spec, criteria }`, where each criterion is a wording, or
+ * `{ wording, rule? }` with `rule` as `{ evidenceKind, params? }` (params default to none).
+ * Whether the rule's kind is registered is left to core's createJob.
+ */
 export function parseCreateJobBody(
   body: unknown,
   specShape: readonly FieldDescriptor[],
-): Checked<{ spec: JobSpec; criteria: string[] }> {
+): Checked<{ spec: JobSpec; criteria: CriterionInput[] }> {
   if (!isRecord(body)) return err('The request body must be a JSON object with spec and criteria.');
   const spec = validateSpec(body['spec'], specShape);
   if (!spec.ok) return spec;
   const criteria = body['criteria'];
   if (!Array.isArray(criteria) || criteria.length === 0) {
-    return err("Field 'criteria' must list at least one criterion. Expected an array of non-empty strings.");
+    return err(
+      "Field 'criteria' must list at least one criterion. Expected an array of wordings, or of objects with a wording and an optional rule.",
+    );
   }
-  for (const [i, wording] of criteria.entries()) {
-    if (!isNonBlankString(wording)) {
-      return err(`Field 'criteria[${i}]' is missing or blank. Expected a non-empty string.`);
+  const parsed: CriterionInput[] = [];
+  for (const [i, criterion] of criteria.entries()) {
+    const one = parseCriterionInput(criterion, `criteria[${i}]`);
+    if (!one.ok) return one;
+    parsed.push(one.value);
+  }
+  return ok({ spec: spec.value, criteria: parsed });
+}
+
+const CRITERION_FIELDS = new Set(['wording', 'rule']);
+const RULE_FIELDS = new Set(['evidenceKind', 'params']);
+
+function parseCriterionInput(value: unknown, at: string): Checked<CriterionInput> {
+  if (typeof value === 'string') {
+    if (!isNonBlankString(value)) return err(`Field '${at}' is missing or blank. Expected a non-empty string.`);
+    return ok({ wording: value, rule: null });
+  }
+  if (!isRecord(value)) {
+    return err(`Field '${at}' must be a wording or an object with a wording and an optional rule.`);
+  }
+  for (const key of Object.keys(value)) {
+    if (!CRITERION_FIELDS.has(key)) return err(`Field '${at}.${key}' is not a criterion field. Expected only: wording, rule.`);
+  }
+  if (!isNonBlankString(value['wording'])) {
+    return err(`Field '${at}.wording' is missing or blank. Expected a non-empty string.`);
+  }
+  const rule = value['rule'];
+  if (rule === undefined || rule === null) return ok({ wording: value['wording'], rule: null });
+  const parsedRule = parseCriterionRule(rule, `${at}.rule`);
+  if (!parsedRule.ok) return parsedRule;
+  return ok({ wording: value['wording'], rule: parsedRule.value });
+}
+
+/** A criterion rule: `{ evidenceKind, params? }`, params being strings, finite numbers or booleans. */
+export function parseCriterionRule(value: unknown, at: string): Checked<CriterionRule> {
+  if (!isRecord(value)) return err(`Field '${at}' must be an object with an evidenceKind and optional params.`);
+  for (const key of Object.keys(value)) {
+    if (!RULE_FIELDS.has(key)) return err(`Field '${at}.${key}' is not a rule field. Expected only: evidenceKind, params.`);
+  }
+  if (!isNonBlankString(value['evidenceKind'])) {
+    return err(`Field '${at}.evidenceKind' is missing or blank. Expected the name of an evidence kind this app accepts.`);
+  }
+  const params = value['params'] ?? {};
+  if (!isRecord(params)) return err(`Field '${at}.params' must be an object of parameter values.`);
+  const plain: Record<string, string | number | boolean> = {};
+  for (const [name, param] of Object.entries(params)) {
+    if (!isPlainParam(param)) {
+      return err(`Field '${at}.params.${name}' has the wrong format. Expected a string, a finite number, or true or false.`);
     }
+    plain[name] = param;
   }
-  return ok({ spec: spec.value, criteria: criteria as string[] });
+  return ok({ evidenceKind: value['evidenceKind'], params: plain });
+}
+
+function isPlainParam(value: unknown): value is string | number | boolean {
+  return typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value));
 }
 
 /** Validates a claim from a request body or from an agent runner. */
