@@ -169,8 +169,8 @@ Implementation of the Marrow skeleton across three packages: `@marrow/core` (pur
 - [ ] 18. Server — seed loader and start-up validation
   - **Files:** `skeleton/server/src/seed-loader.ts`, `skeleton/server/src/validate-seed.ts`
   - `seed-loader.ts`: `loadSeed(appDef, storage, now)` — iterates `SeedDefinition.jobs`; for each job calls `createJob` command and `appendBatch`; for each seed claim calls `submitClaim`, runs checks via `runChecks`, appends batch. `validate-seed.ts`: `validateSeedAtStartup(appDef)` — runs checks against each seed claim's evidence; confirms ≥ 1 claim produces a failing check result; returns error if not. Both are called during `createApp` before the Hono app is returned.
-  - [~] 18.1 — Write `seed-loader.ts`: replay seed jobs and claims into storage using command functions
-  - [~] 18.2 — Write `validate-seed.ts`: run checks against seed evidence; assert ≥ 1 failing result
+  - [x] 18.1 — Write `seed-loader.ts`: replay seed jobs and claims into storage using command functions
+  - [x] 18.2 — Write `validate-seed.ts`: run checks against seed evidence; assert ≥ 1 failing result
   - [~] 18.3 — Integrate both into `factory.ts` start-up sequence (called before returning the Hono app)
   - _Requirements: 8, 17_
 
