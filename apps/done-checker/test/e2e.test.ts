@@ -53,6 +53,12 @@ describe('the seeded sample tasks', () => {
     }
   }
 
+  it('names a developer as the author of every sample task, never the agent', async () => {
+    for (const task of SAMPLE_TASKS) {
+      expect([task.id, (await getJob(app, task.id)).createdBy]).toEqual([task.id, 'dev-reviewer']);
+    }
+  });
+
   it('rejects the false "tests pass" claim with the failing output as the reason', async () => {
     const claim = latest(await getJob(app, 'negative-prices'), 'tests');
     const result = claim.checkResults[0];

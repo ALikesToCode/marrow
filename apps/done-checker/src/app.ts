@@ -316,6 +316,8 @@ interface SampleClaim {
 export interface SampleTask {
   id: string;
   title: string;
+  /** The invented developer who wrote the task; never the agent. */
+  createdBy: string;
   change: string;
   testCommand?: string;
   buildCommand?: string;
@@ -336,6 +338,7 @@ export function sampleSeed(repoRoot: string): SeedDefinition {
     jobs: SAMPLE_TASKS.map((task) => ({
       id: task.id,
       spec: { title: task.title, fields: sampleFields(task, repoRoot) },
+      createdBy: task.createdBy,
       criteria: task.criteria.map(({ id, wording, evidenceKind }) => ({ id, wording, rule: { evidenceKind, params: {} } })),
       claims: task.claims.map((claim) => ({
         criterionId: claim.criterionId,
