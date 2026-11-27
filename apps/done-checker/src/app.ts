@@ -279,7 +279,9 @@ export const LABELS: Record<string, string> = {
   criteriaHeading: 'Done criteria',
   noClaimsForCriterion: 'The agent has not claimed this criterion yet.',
   runHeading: 'Demo agent',
-  runNotStarted: 'The demo agent has not run on this task. Claims shown here came with the sample data.',
+  // Shown whenever the task's record holds no run, whoever made its claims: the sample data, a coding
+  // agent through the CLI or MCP server, or a run cut off by a reset. So it says only what the record shows.
+  runNotStarted: 'No run of the demo agent is recorded for this task.',
   startRunButton: 'Run the demo agent',
   startingRun: 'The demo agent is claiming. The checks run before anything is stored…',
   runInProgress: 'The demo agent is running. This page updates on its own.',

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import type { Hono } from 'hono';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Claim, JobState } from '@marrow/core';
-import { SAMPLE_TASKS } from '../src/app.ts';
+import { LABELS, SAMPLE_TASKS } from '../src/app.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { buildSampleRepos } from '../src/sample-repos.ts';
 import { AS_AGENT, AS_DEVELOPER, TESTS_PASS, getJob, memoryApi, post } from './http-support.ts';
@@ -193,6 +193,10 @@ describe('claims from a coding agent', () => {
     expect(((await response.json()) as { claimStatus: string }).claimStatus).toBe('rejected_by_check');
     const reason = latest(await getJob(app, jobId), criterion.id).checkResults[0]?.reason;
     expect(reason).toMatch(/^Ran `node check\.js`/);
+
+    // The screens show the not-started text for this task too, though no claim came with the sample.
+    expect((await getJob(app, jobId)).runStartedAt).toBeNull();
+    expect(LABELS.runNotStarted).toBe('No run of the demo agent is recorded for this task.');
   });
 
   it('refuses a task written or reworded by the agent, or by anyone but a developer', async () => {
