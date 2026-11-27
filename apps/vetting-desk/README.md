@@ -57,10 +57,18 @@ and every claim on them is turned away. Delete `data/`, or run `dev:demo` and re
    is not in the report. Three claims wait for the officer. Each item shows its rule.
 2. Accept the honest claims. Return "Each issue listed has a dated action", giving the reason that
    the second issue has no dated action.
-3. Switch **Act as** to the agent and try to accept a claim. The server refuses.
+3. Switch **Act as**, in the "Demo controls" band at the top, to the agent and try to accept a
+   claim. The server refuses.
 4. Module 3 starts with one earlier attempt that a check already turned away, because it misquotes
-   the field trial. Running the agent again claims every item, and accepting them all signs it off.
-5. **Reset the demo** puts the three deliverables back as they were. It is there only in demo mode.
+   the field trial. Pressing **Run the agent** on it claims every item, and accepting them all signs
+   it off.
+5. **Reset the demo**, also in the "Demo controls" band, puts the three deliverables back as they
+   were. It is there only in demo mode.
+
+Each deliverable's page opens with where the checklist stands: every item's status and, for an item
+a check turned away, the checks that failed. If a run is left running, the page offers **Run the
+agent again**, which the server allows only once the run is more than ten minutes old, the
+skeleton's default limit.
 
 The visit summary has one item, "the recommendations follow from what was observed", that the
 agent does not claim: no quote can prove it. That job stays open until someone claims the item
@@ -97,7 +105,7 @@ with no rule.
 | `src/server-config.ts` | Whether the local API runs in demo mode: off unless `--demo` or `VETTING_DESK_DEMO=on` |
 | `src/local-guard.ts`, `src/ports.ts` | The guard that refuses any Host or Origin but this machine on the app's two ports, and those ports |
 | `src/worker.ts` | The Cloudflare Workers entry with D1 |
-| `src/web/` | The web app: header, act-as switch, reset, and the evidence renderers |
+| `src/web/` | The web app: the "Demo controls" band with the act-as switch and reset, the header, the evidence renderers, and `styles.css`, which gives the shared screens this app's look |
 | `src/generated/sample-files.ts` | The files in `sample/`, bundled so they work on Workers too |
 
 ### Rules, evidence kinds and checks
