@@ -9,10 +9,11 @@
     "marrow-done-mcp": "./bin/marrow-done-mcp.js"
   },
   "scripts": {
+    "build": "vite build",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "sample": "tsx scripts/build-sample.ts",
     "server": "tsx src/server-node.ts",
+    "sample": "tsx scripts/build-sample.ts",
     "record": "tsx scripts/record-results.ts",
     "mcp": "node bin/marrow-done-mcp.js"
   },
