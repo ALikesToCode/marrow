@@ -510,6 +510,31 @@ describe('startRun', () => {
     if (result.ok) return;
     expect(result.error.code).toBe('RUN_IN_PROGRESS');
   });
+
+  it('replaces a run that started more than staleRunAfterMs ago, and records which run it replaced', () => {
+    const state = makeRunningState(); // started at LATER
+    const tenMinutes = 10 * 60 * 1000;
+    const at = (ms: number) => new Date(Date.parse(LATER) + ms).toISOString();
+
+    const fresh = startRun(state, 'evt-run-2', at(tenMinutes), { staleRunAfterMs: tenMinutes });
+    expect(!fresh.ok && fresh.error.code).toBe('RUN_IN_PROGRESS');
+    expect(!fresh.ok && fresh.error.message).toContain('10 minutes');
+
+    const stale = startRun(state, 'evt-run-2', at(tenMinutes + 1), { staleRunAfterMs: tenMinutes });
+    expect(stale.ok).toBe(true);
+    if (!stale.ok) return;
+    expect(stale.value[0].replacesRunStartedAt).toBe(LATER);
+    const applied = applyEvent(state, stale.value[0]);
+    expect(applied.ok && [applied.value.status, applied.value.runStartedAt]).toEqual(['running', at(tenMinutes + 1)]);
+
+    // Without a limit, a running job is never replaced.
+    expect(startRun(state, 'evt-run-2', at(365 * 24 * 60 * 60 * 1000)).ok).toBe(false);
+  });
+
+  it('records no replaced run when the job was not running', () => {
+    const result = startRun(makeDraftState(), 'evt-run', NOW, { staleRunAfterMs: 1 });
+    expect(result.ok && 'replacesRunStartedAt' in result.value[0]).toBe(false);
+  });
 });
 
 describe('completeRun', () => {

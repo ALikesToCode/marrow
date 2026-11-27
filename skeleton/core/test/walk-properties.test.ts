@@ -352,3 +352,19 @@ describe('Property 22 — a criterion takes only the evidence kind its rule name
     );
   });
 });
+
+describe('Property 23 — a running job takes a new run only once the current one is stale', () => {
+  it('startRun on a running job succeeds exactly when the run started more than staleRunAfterMs ago', () => {
+    fc.assert(
+      fc.property(arbWalk, fc.integer({ min: 1, max: 3_600_000 }), fc.integer({ min: 0, max: 7_200_000 }), (steps, staleRunAfterMs, elapsed) => {
+        const { state } = walk([...steps, { kind: 'start' }]);
+        if (state.status !== 'running') return;
+        const now = new Date(Date.parse(state.runStartedAt!) + elapsed).toISOString();
+        const result = startRun(state, 'evt-restart', now, { staleRunAfterMs });
+        expect(result.ok).toBe(elapsed > staleRunAfterMs);
+        if (!result.ok) expect(result.error.code).toBe('RUN_IN_PROGRESS');
+      }),
+      { numRuns: 300 },
+    );
+  });
+});

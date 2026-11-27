@@ -197,6 +197,8 @@ function applyRunStarted(
   const next = cloneState(state);
   next.runStartedAt = event.occurredAt;
   next.runCompletedAt = null;
+  // The error belongs to the run before this one.
+  next.lastRunError = null;
   next.status = deriveJobStatus(next);
   return ok(next);
 }

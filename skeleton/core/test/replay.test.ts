@@ -200,6 +200,24 @@ describe('applyEvent', () => {
     });
   });
 
+  describe('agent-run-started clears the last run error', () => {
+    it('a new run shows no error from the run before it while it is running', () => {
+      let state = stateWithSpec();
+      const events: JobEvent[] = [
+        { kind: 'agent-run-started', id: 'r1', occurredAt: '2024-01-02T00:00:00.000Z', jobId: 'job-1' },
+        { kind: 'agent-run-completed', id: 'r2', occurredAt: '2024-01-02T00:01:00.000Z', jobId: 'job-1', error: 'runner broke' },
+      ];
+      for (const event of events) {
+        const r = applyEvent(state, event);
+        if (!r.ok) throw new Error(r.error.message);
+        state = r.value;
+      }
+      expect(state.lastRunError).toBe('runner broke');
+      const restarted = applyEvent(state, { kind: 'agent-run-started', id: 'r3', occurredAt: '2024-01-03T00:00:00.000Z', jobId: 'job-1' });
+      expect(restarted.ok && [restarted.value.status, restarted.value.lastRunError]).toEqual(['running', null]);
+    });
+  });
+
   describe('agent-run-started', () => {
     it('transitions job to running status', () => {
       const state = stateWithSpec();

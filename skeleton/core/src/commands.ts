@@ -169,22 +169,34 @@ function checkCriterionRule(appDef: AppDefinition, rule: CriterionRule, at: stri
  *
  * Guards:
  * - `state.status === 'done'` → JOB_DONE
- * - `state.status === 'running'` → RUN_IN_PROGRESS
+ * - `state.status === 'running'` → RUN_IN_PROGRESS, unless `options.staleRunAfterMs` is given and
+ *   the current run started more than that many milliseconds before `now`. A run whose process
+ *   died, or whose completion could not be stored, would otherwise block the job for good. The
+ *   event then records the start time of the run it replaces.
  */
 export function startRun(
   state: JobState,
   id: Id,
   now: IsoTimestamp,
+  options: { staleRunAfterMs?: number } = {},
 ): Result<[AgentRunStartedEvent], AppError> {
   if (state.status === 'done') {
     return err({ code: 'JOB_DONE', message: 'job is already done' });
   }
 
+  let replaces: IsoTimestamp | null = null;
   if (state.status === 'running') {
-    return err({
-      code: 'RUN_IN_PROGRESS',
-      message: 'an agent run is already in progress',
-    });
+    const startedAt = state.runStartedAt ?? '';
+    const limit = options.staleRunAfterMs;
+    const elapsed = Date.parse(now) - Date.parse(startedAt);
+    if (limit === undefined || !(elapsed > limit)) {
+      const after = limit === undefined ? '' : `; a new run can replace it once it has run for more than ${describeDuration(limit)}`;
+      return err({
+        code: 'RUN_IN_PROGRESS',
+        message: `an agent run is already in progress, started at ${startedAt}${after}`,
+      });
+    }
+    replaces = startedAt;
   }
 
   const event: AgentRunStartedEvent = {
@@ -192,9 +204,17 @@ export function startRun(
     id,
     occurredAt: now,
     jobId: state.id,
+    ...(replaces !== null ? { replacesRunStartedAt: replaces } : {}),
   };
 
   return ok([event]);
+}
+
+/** "10 minutes", "90 seconds", "250 ms": a run limit in words. */
+function describeDuration(ms: number): string {
+  if (ms >= 60_000 && ms % 60_000 === 0) return ms === 60_000 ? '1 minute' : `${ms / 60_000} minutes`;
+  if (ms >= 1000 && ms % 1000 === 0) return ms === 1000 ? '1 second' : `${ms / 1000} seconds`;
+  return `${ms} ms`;
 }
 
 /**

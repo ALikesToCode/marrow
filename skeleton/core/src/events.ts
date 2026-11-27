@@ -31,6 +31,8 @@ export interface CriterionChangedEvent extends BaseEvent {
 export interface AgentRunStartedEvent extends BaseEvent {
   kind: 'agent-run-started';
   jobId: Id;
+  /** Present when this run replaced one still marked running: that run's start time. */
+  replacesRunStartedAt?: IsoTimestamp;
 }
 
 export interface AgentRunCompletedEvent extends BaseEvent {
