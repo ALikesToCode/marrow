@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",
+    "dev:demo": "node scripts/dev.mjs --demo",
     "dev:api": "tsx watch src/node-server.ts",
     "dev:web": "vite",
     "sample": "node scripts/bundle-sample.mjs",

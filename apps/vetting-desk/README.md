@@ -19,10 +19,15 @@ It needs pnpm and Node 22.5 or later, which has `node:sqlite`. From the reposito
 
 ```sh
 pnpm install
-pnpm --filter @marrow/vetting-desk dev
+pnpm --filter @marrow/vetting-desk dev:demo
 ```
 
-Then open <http://127.0.0.1:5741>. The command starts two servers, both on 127.0.0.1 only:
+Then open <http://127.0.0.1:5741>. `dev:demo` turns on demo mode, which adds **Reset the demo**: it
+removes every job, any an officer created included, and puts the sample jobs back. Demo mode is
+off unless asked for, so `pnpm --filter @marrow/vetting-desk dev` runs the same servers with no
+reset. `VETTING_DESK_DEMO=on` turns it on too.
+
+The command starts two servers, both on 127.0.0.1 only:
 
 - the API on Node at port 8741, which stores its data in `data/vetting-desk.sqlite`, a gitignored file;
 - the Vite dev server at port 5741, which proxies `/api` to the API.
@@ -45,7 +50,7 @@ pointed at this machine (DNS rebinding).
 3. Switch **Act as** to the agent and try to accept a claim. The server refuses.
 4. Module 3 starts with one earlier attempt that a check already turned away, because it misquotes
    the field trial. Running the agent again claims every item, and accepting them all signs it off.
-5. **Reset the demo** puts the three deliverables back as they were.
+5. **Reset the demo** puts the three deliverables back as they were. It is there only in demo mode.
 
 The visit summary has one item, "the recommendations follow from what was observed", that the
 agent does not claim: no quote can prove it. That job stays open until someone claims the item
