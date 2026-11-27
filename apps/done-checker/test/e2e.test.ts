@@ -199,14 +199,49 @@ describe('the API around the skeleton', () => {
     expect(about.modeNote).toMatch(/run the test and build commands/);
   });
 
-  it('puts the sample tasks and their repositories back on a demo reset', async () => {
-    const response = await post(app, '/api/reset', undefined, {});
+  it('refuses a reset from anyone but a developer, and never from the agent, and changes nothing', async () => {
+    const created = await post(
+      app,
+      '/api/jobs',
+      { spec: { title: 'Kept task', fields: { change: 'x', repository: (await TempRepo.create({ 'a.js': '' })).dir } }, criteria: ['Done.'] },
+      AS_DEVELOPER,
+    );
+    const { jobId } = (await created.json()) as { jobId: string };
+    let rebuilt = 0;
+    const counted = await memoryApi({
+      executor: new LocalExecutor(),
+      mode: 'local',
+      sampleRepoRoot: root,
+      demo: true,
+      beforeReset: async () => {
+        rebuilt += 1;
+      },
+    });
+    for (const headers of [AS_AGENT, { ...AS_AGENT, 'X-Acting-Role': 'developer' }, { 'X-Acting-Identity': 'someone', 'X-Acting-Role': 'agent' }, { 'X-Acting-Identity': 'visitor', 'X-Acting-Role': 'viewer' }, {}]) {
+      for (const target of [app, counted]) {
+        const response = await post(target, '/api/reset', undefined, headers);
+        expect(response.status).toBe(403);
+        expect(((await response.json()) as { error: { message: string } }).error.message).toMatch(/Only a developer can reset/);
+      }
+    }
+    expect(rebuilt).toBe(0);
+    expect((await app.request(`/api/jobs/${jobId}`)).status).toBe(200);
+  });
+
+  it('puts the sample tasks and their repositories back on a demo reset by a developer', async () => {
+    const response = await post(app, '/api/reset', undefined, AS_DEVELOPER);
     expect(response.status).toBe(200);
     const job = await getJob(app, 'negative-prices');
     // The fix made above is gone, so the false claim is rejected again.
     expect(latest(job, 'tests').status).toBe('rejected_by_check');
     expect(job.criteria.find((c) => c.id === 'tests')?.claims).toHaveLength(1);
     expect((await getJob(app, 'truncate-helper')).status).toBe('in_review');
+  });
+
+  it('has no reset route when demo mode is off', async () => {
+    const plain = await memoryApi({ executor: new LocalExecutor(), mode: 'local', sampleRepoRoot: root, demo: false });
+    expect(((await (await plain.request('/api/about')).json()) as { demo: boolean }).demo).toBe(false);
+    expect((await post(plain, '/api/reset', undefined, AS_DEVELOPER)).status).toBe(404);
   });
 
   it('answers an unknown task with 404', async () => {

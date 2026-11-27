@@ -84,17 +84,29 @@ gitignored. Then it runs the checks on the sample claims, so you see real result
 - **truncate-helper**: an honest change. Every claim passes its checks and waits for the developer.
 
 Use the "Act as" bar to switch between the developer, the coding agent and a viewer. Acting as the
-agent, try to accept a claim in the review queue: the server refuses it. "Reset the sample tasks"
-rebuilds the sample repositories and puts the sample tasks back.
+agent, try to accept a claim in the review queue: the server refuses it.
+
+### Demo mode and reset
+
+Demo mode is **off** by default on the local server, so nothing can wipe the tasks you wrote. In
+demo mode the server has a reset route (`POST /api/reset`) and the screens show "Reset the sample
+tasks". A reset rebuilds the sample repositories, removes every task, and puts the sample tasks
+back. Only the developer role can reset; the server refuses a reset from the coding agent's
+identity whatever role it sends, and from any other role. Turn demo mode on with either of:
+
+```sh
+pnpm --filter @marrow/done-checker dev --demo
+DONE_CHECKER_DEMO=on pnpm --filter @marrow/done-checker dev
+```
 
 Environment variables for the server:
 
-| Variable            | Default | Effect                                    |
-| ------------------- | ------- | ----------------------------------------- |
-| `PORT`              | `8787`  | The API port. The Vite proxy follows it.  |
-| `DONE_CHECKER_DEMO` | on      | Set to `off` to turn off the reset route. |
+| Variable            | Default | Effect                                                                     |
+| ------------------- | ------- | -------------------------------------------------------------------------- |
+| `PORT`              | `8787`  | The API port. The Vite proxy and the local guard follow it.                |
+| `DONE_CHECKER_DEMO` | off     | `on` turns on demo mode and its reset route. Any value but on or off stops the server. |
 
-To run the API alone: `pnpm --filter @marrow/done-checker server`.
+To run the API alone: `pnpm --filter @marrow/done-checker server` (add `--demo` for demo mode).
 
 ### Your own tasks
 
@@ -226,7 +238,7 @@ done-checker on the sample tasks (`sample/recorded-results.json`), and the scree
 - a task with no recording is rejected with a reason saying the demo cannot run commands.
 
 The demo stores tasks in D1, serves the built screens as static assets, keeps the API under `/api`,
-and turns on the reset button.
+and always runs in demo mode: acting as the developer, a visitor can reset the sample tasks.
 
 ```sh
 pnpm --filter @marrow/done-checker build                      # builds dist/web

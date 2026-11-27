@@ -11,16 +11,17 @@ import { SqliteAdapter } from '@marrow/server/sqlite';
 import { createDoneCheckerApi } from './api.ts';
 import { localOnly } from './local-guard.ts';
 import { LocalExecutor } from './local-executor.ts';
-import { DEFAULT_API_PORT, SCREENS_PORT } from './ports.ts';
+import { SCREENS_PORT } from './ports.ts';
 import { buildSampleRepos } from './sample-repos.ts';
+import { readServerConfig } from './server-config.ts';
 
 export const HOST = '127.0.0.1';
 
 async function main(): Promise<void> {
   const dataDir = fileURLToPath(new URL('../.data/', import.meta.url));
   const sampleRepoRoot = `${dataDir}sample-repos`;
-  const port = Number.parseInt(process.env['PORT'] ?? '', 10) || DEFAULT_API_PORT;
-  const demo = process.env['DONE_CHECKER_DEMO'] !== 'off';
+  // Demo mode (reset) is off unless asked for: a reset removes the tasks the developer wrote.
+  const { port, demo } = readServerConfig(process.argv.slice(2), process.env);
 
   await mkdir(dataDir, { recursive: true });
   await buildSampleRepos(sampleRepoRoot, { onlyIfMissing: true });
@@ -41,7 +42,11 @@ async function main(): Promise<void> {
   serve({ fetch: localOnly(api, { ports: [port, SCREENS_PORT] }).fetch, hostname: HOST, port }, (info) => {
     console.log(`Done-checker API on http://${HOST}:${info.port}/api (local version: it runs the commands in its tasks).`);
     console.log(`Sample repositories: ${sampleRepoRoot}`);
-    if (demo) console.log('Demo reset is on. Set DONE_CHECKER_DEMO=off to turn it off.');
+    console.log(
+      demo
+        ? 'Demo mode is on: a developer can reset the sample tasks, which removes every other task.'
+        : 'Demo mode is off, so there is no reset. Pass --demo or set DONE_CHECKER_DEMO=on to turn it on.',
+    );
   });
 }
 

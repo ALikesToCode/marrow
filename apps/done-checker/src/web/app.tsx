@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import {
+  ApiError,
   JobDetail,
   JobList,
   LabelsProvider,
@@ -205,6 +206,7 @@ function PresetBar({ store }: { store: ActingAsStore }) {
 
 function ResetButton({ local }: { local: boolean }) {
   const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
+  const [problem, setProblem] = useState('The reset failed. Try again.');
   const warning = local
     ? 'Reset puts the sample tasks and their repositories back and removes every other task. Reset now?'
     : 'Reset puts the sample tasks back as they started. Reset now?';
@@ -215,7 +217,9 @@ function ResetButton({ local }: { local: boolean }) {
     try {
       await client.reset();
       window.location.assign('/');
-    } catch {
+    } catch (error) {
+      // Only a developer may reset; the server's message says so.
+      setProblem(error instanceof ApiError ? error.message : 'The reset failed. Try again.');
       setState('failed');
     }
   }
@@ -227,7 +231,7 @@ function ResetButton({ local }: { local: boolean }) {
       </button>
       {state === 'failed' && (
         <span role="alert" className="dc-problem">
-          The reset failed. Try again.
+          {problem}
         </span>
       )}
     </div>

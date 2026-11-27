@@ -20,7 +20,11 @@ export interface DoneCheckerApiOptions {
   mode: ExecutionMode;
   /** Where the sample tasks' repositories are. */
   sampleRepoRoot: string;
-  /** Registers POST /api/reset, which puts the sample tasks back. */
+  /**
+   * Registers POST /api/reset, which removes every task and puts the sample tasks back. Only a
+   * developer may reset, never the coding agent. The hosted demo turns it on; the local server
+   * only when asked to.
+   */
   demo: boolean;
   /** Runs before a demo reset stores the sample tasks again, such as rebuilding their repositories. */
   beforeReset?: () => Promise<void>;
@@ -92,10 +96,19 @@ export async function createDoneCheckerApi(options: DoneCheckerApiOptions): Prom
   app.use('/api/jobs', developerOnly);
   app.use('/api/jobs/:jobId/criteria/:criterionId', developerOnly);
 
-  if (options.demo && options.beforeReset !== undefined) {
+  // A reset removes every task, so only a developer may reset, and never under the agent's
+  // identity. The refusal comes before beforeReset, so a refused reset changes nothing.
+  if (options.demo) {
     const beforeReset = options.beforeReset;
     app.use('/api/reset', async (c, next) => {
-      if (c.req.method === 'POST') await beforeReset();
+      if (c.req.method !== 'POST') return next();
+      if (actsAsAgent(c) || header(c, ACTING_ROLE_HEADER) !== REVIEWER_ROLE) {
+        return refuse(
+          c,
+          `Only a developer can reset the sample tasks, because a reset removes every other task. Act as the role "${REVIEWER_ROLE}" to do this. The coding agent ("${AGENT_IDENTITY}") never can.`,
+        );
+      }
+      if (beforeReset !== undefined) await beforeReset();
       return next();
     });
   }

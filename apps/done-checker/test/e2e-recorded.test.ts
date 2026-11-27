@@ -76,6 +76,14 @@ describe('the hosted demo', () => {
     expect(reason).toMatch(/hosted demo has no recorded result for `npm test`/);
   });
 
+  it('stays in demo mode, and lets only a developer reset', async () => {
+    expect(((await (await app.request('/api/about')).json()) as { demo: boolean }).demo).toBe(true);
+    for (const headers of [AS_AGENT, { ...AS_AGENT, 'X-Acting-Role': 'developer' }, { 'X-Acting-Identity': 'visitor', 'X-Acting-Role': 'viewer' }]) {
+      expect((await post(app, '/api/reset', undefined, headers)).status).toBe(403);
+    }
+    expect((await post(app, '/api/reset', undefined, AS_DEVELOPER)).status).toBe(200);
+  });
+
   it('keeps machine paths out of the recordings', () => {
     const text = JSON.stringify(recordings);
     expect(text).not.toMatch(/\/tmp\/|\/home\/|\/Users\//);
