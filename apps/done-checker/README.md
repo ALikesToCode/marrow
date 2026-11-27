@@ -165,16 +165,24 @@ rejects a claim on a criterion with no kind, since such a criterion would take a
 counts such a criterion as needing work until a developer accepts it. Delete `.data/` to start
 again.
 
-Use the "Act as" bar to switch between the developer, the coding agent and a viewer. Acting as the
-agent, try to accept a claim in the review queue: the server refuses it.
+Use the "Act as" presets in the "Demo controls" band at the top of every page to switch between the
+developer, the coding agent and a viewer. Acting as the agent, try to accept a claim in the review
+queue: the server refuses it.
+
+A task's page opens with where each criterion stands, then the demo agent's last run and the task
+itself. A task with no run of the demo agent in its record, such as a sample task as it starts or
+one a coding agent claims through the CLI, says "No run of the demo agent is recorded for this
+task."
 
 ### Demo mode and reset
 
 Demo mode is **off** by default on the local server, so nothing can wipe the tasks you wrote. In
-demo mode the server has a reset route (`POST /api/reset`) and the screens show "Reset the sample
-tasks". A reset rebuilds the sample repositories, removes every task, and puts the sample tasks
-back. Only the developer role can reset; the server refuses a reset from the coding agent's
-identity whatever role it sends, and from any other role. Turn demo mode on with either of:
+demo mode the server has a reset route (`POST /api/reset`) and the "Demo controls" band shows
+"Reset the sample tasks". A reset rebuilds the sample repositories, removes every task, and puts the
+sample tasks back. Only the developer role can reset; the server refuses a reset from the coding
+agent's identity whatever role it sends, and from any other role. It checks who is asking before
+it touches anything, so a refused reset leaves the sample repositories as they were. Turn demo mode
+on with either of:
 
 ```sh
 pnpm --filter @marrow/done-checker dev --demo
@@ -200,7 +208,8 @@ the test command), build passes (they run the build command) or files changed (t
 change with the named files and the agent's list). The agent must claim each criterion with that
 kind. Saving the task stores the base as a full commit hash, or the repository's current HEAD when
 you name none; a base or repository that cannot be resolved is refused with the reason. Only the
-developer role can write a task. The form appears only in the local version, since the hosted demo
+developer role can write a task, and the server checks that before it runs any git command in the
+folder named. The form appears only in the local version, since the hosted demo
 cannot run a new task's commands; the hosted API refuses new tasks and criterion changes too.
 
 Through the API (`POST /api/jobs`), give each criterion as

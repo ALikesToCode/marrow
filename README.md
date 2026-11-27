@@ -37,7 +37,9 @@ mostly with fast-check property tests.
 
 - **Evidence never proves itself.** The agent's identity never records a verdict, whatever role it
   sends. Self-review by a person is a gate-policy flag. Both apps turn it off, and when it is on,
-  the verdict is labelled "self-reviewed".
+  the verdict is labelled "self-reviewed". Identities are compared trimmed, in any case and without
+  invisible format characters such as the zero-width space, so ` Coding-Agent ` is the
+  done-checker's agent too.
 - **Checks can only reject.** Passing every check puts a claim in the review queue, nothing more.
   A claim gets there only when each check it expects, matched by name, has passed.
 - **Done means every criterion is accepted.** A job is done only when every criterion has an
@@ -46,13 +48,16 @@ mostly with fast-check property tests.
   it, for good. Putting the old wording back does not revive them.
 - **The person sets what proves each criterion.** Each criterion carries a rule: the evidence kind
   it takes and the params its checks read. A claim of any other kind is refused before any check
-  runs.
+  runs. An app can declare the params each kind's rule takes. Then a rule with a param the kind does
+  not take, without a required one, or with one of the wrong type is refused when the job is
+  created, and the sample jobs are held to the same list when they load.
 - **Only a person writes the contract.** Writing or changing criteria needs a role the gate policy
   allows to review, and is refused to the agent's identity.
 - **The record is append-only.** Claims, check results and verdicts are events in a log. They are
   never edited or deleted. The one exception is the reset, which exists only in demo mode and puts
   the sample jobs back.
-- **A returned claim carries the reviewer's reason.** The agent or a person can then claim again.
+- **A returned claim carries the reviewer's reason.** A return whose reason is only spaces or
+  invisible format characters is refused. The agent or a person can then claim again.
 
 ## Layout
 
@@ -75,16 +80,22 @@ mostly with fast-check property tests.
   passed in.
 - **Server** is a Hono app that runs on Node and on Cloudflare Workers. It runs every check itself,
   then stores the claim and its check results as one atomic batch, so no client can post a check
-  result. The reset route exists only when the server is created in demo mode.
+  result. The reset route exists only when the server is created in demo mode. Before each write,
+  an agent run checks that it is still the job's current run. If a reset or a newer run has
+  replaced it, the run stores nothing more and answers `RUN_SUPERSEDED`.
 - **UI** holds the job list, the job detail screen and the review queue, with the verdict form and
-  the "Act as" switch. Apps fill in the wording through labels and show their own evidence through
-  renderers.
+  the "Act as" switch. A job page opens with a summary of where each criterion stands. On a job
+  left running it offers to start a new run, which the server allows only after its time limit for
+  a run. Apps fill in the wording through labels, show their own evidence through renderers, and
+  set their own look through CSS custom properties.
 
 An app supplies one `AppDefinition`, kept in its `src/app.ts`:
 
 - the shape of its task spec;
 - an agent runner and the agent's identity;
 - its evidence kinds, each with its checks;
+- optionally, `ruleParams`, the params each evidence kind's rule takes. A kind left out takes any
+  string, number or true-or-false params, and its checks must refuse the ones they cannot use;
 - its gate policy: which roles may review, and whether self-review is allowed;
 - its wording and its sample jobs.
 
@@ -101,8 +112,8 @@ Both apps run on the same skeleton and differ in everything an app supplies. Ope
 | Who decides | A programme officer | A developer |
 | The work | A deliverable: a training module, a monthly report or a visit summary | A code change committed in a git repository |
 | Evidence kinds | `quoted-passage`, `figure-sum`, `date-not-after` | `tests-pass`, `build-passes`, `files-changed` |
-| What the checks do | Read the deliverable: the quote is in the section the rule names, the figures are the named column and add up to the stated total, the date after the named label is on or before the due date | Clone the committed work into a fresh folder, re-run the task's own test and build commands there, and compare the git diff from a pinned base commit with the files the task names and the agent lists |
-| The agent | A scripted demo agent | A scripted demo agent for the sample tasks. A real coding agent claims through the `marrow-done` CLI or an MCP server, and neither has a verdict command. |
+| What the checks do | Read the deliverable: the quote is in the section the rule names and holds no table markup, the figures are the named column and add up to the stated total, the date after the named label is on or before the due date | Clone the commit the claim names into a fresh folder, re-run the task's own test and build commands there, and compare the git diff from a pinned base commit with the files the task names and the agent lists. Every claim of a task that is still live, with its checks running, waiting for review or accepted, must name the same commit. A claim on a commit holding a symlink that points outside the clone is rejected. |
+| The agent | A scripted demo agent | A scripted demo agent for the sample tasks. A real coding agent claims through the `marrow-done` CLI or an MCP server, which fill in the commit from the repository's HEAD or take one with `--commit` or `commit`. Neither has a verdict command. |
 | Sample data | Three invented deliverables | Three invented tasks on an invented library |
 
 Each app has at least one sample job with a false claim that a check rejects. The server will not
