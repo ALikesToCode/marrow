@@ -12,7 +12,7 @@
     "test": "vitest run --passWithNoTests",
     "typecheck": "tsc --noEmit",
     "worker:dry-run": "vite build && wrangler deploy --dry-run --outdir dist-worker",
-    "worker:dev": "vite build && wrangler dev --local"
+    "worker:dev": "vite build && wrangler dev --local --ip 127.0.0.1 --port 8751"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",

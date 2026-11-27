@@ -1,0 +1,31 @@
+// Cloudflare Workers build of the vetting desk. Not deployed yet: the D1 database id below is a
+// placeholder. To deploy, create the database (`wrangler d1 create marrow-vetting-desk`), put its
+// id here, then run `pnpm build` and `wrangler deploy`.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "marrow-vetting-desk",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-20",
+  "observability": { "enabled": true },
+
+  // The web build (vite build → dist/). Requests under /api reach the Worker first; every other
+  // path is a static asset, and unknown paths fall back to index.html for the app's own routes.
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+
+  // The event log. The adapter creates its tables on first use.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "marrow-vetting-desk",
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+
+  // Demo mode: POST /api/reset restores the sample jobs.
+  "vars": { "DEMO_MODE": "true" }
+}
