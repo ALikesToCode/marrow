@@ -97,3 +97,22 @@ Kiro produced, what was changed afterwards and why.
   invented sample project), the `marrow-done` CLI and an MCP server with no verdict tool, 74 tests.
   `wrangler deploy --dry-run` and a local `wrangler dev` run pass for both; nothing is deployed.
   Whole workspace: 494 tests pass.
+- A code review of the skeleton and both apps, outside Kiro, found holes that the tests had missed.
+  Each one was reproduced before it was fixed:
+  - an agent could reword the officer's criteria;
+  - an agent could choose which evidence kind, and so which checks, a criterion got;
+  - restoring a criterion's old wording brought back retired evidence;
+  - a done job could keep a claim no one could decide;
+  - a stuck run blocked every later run;
+  - a demo reset could race a write;
+  - the done-checker's diff could be hidden with git tricks in the agent's own repository.
+- The fixes:
+  - Each criterion now carries a rule, set by the person who writes the contract: the evidence kind
+    it takes and the params the checks read.
+  - Only a person in a reviewer role, never the agent identity, can write or change the contract,
+    record a verdict or reset.
+  - Writes need the acting-identity header, which blocks cross-site posts.
+  - The done-checker runs its checks on a fresh clone of the committed work, against a base pinned to
+    a commit hash.
+  - Whole workspace: 688 tests pass.
+
