@@ -186,3 +186,29 @@ describe('Property 16 — applyEvent never changes the state it is given', () =>
     );
   });
 });
+
+describe('Property 17 — a criterion change retires its claims for good', () => {
+  it('after any change of wording, no claim made before it is ever live again', () => {
+    fc.assert(
+      fc.property(arbWalk, (steps) => {
+        const retired = new Set<string>();
+        walk(steps, ({ before, event, after }) => {
+          if (event.kind === 'criterion-changed') {
+            const criterion = before.criteria.find((c) => c.id === event.criterionId)!;
+            if (criterion.wording !== event.newWording) {
+              for (const claim of criterion.claims) retired.add(claim.id);
+            }
+          }
+          for (const criterion of after.criteria) {
+            for (const claim of criterion.claims) {
+              if (retired.has(claim.id)) expect(claim.status).toBe('retired');
+            }
+            const counted = criterion.claims.filter((claim) => !retired.has(claim.id));
+            expect(criterion.satisfied).toBe(counted.some((claim) => claim.status === 'accepted'));
+          }
+        });
+      }),
+      { numRuns: 400 },
+    );
+  });
+});

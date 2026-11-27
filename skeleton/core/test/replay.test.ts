@@ -461,6 +461,78 @@ describe('deriveClaimStatus', () => {
   });
 });
 
+// ── Retirement is permanent ───────────────────────────────────────────────
+
+describe('criterion-changed retires claims for good', () => {
+  function reword(newWording: string, id: string): CriterionChangedEvent {
+    return {
+      kind: 'criterion-changed',
+      id,
+      occurredAt: '2024-01-10T00:00:00.000Z',
+      jobId: 'job-1',
+      criterionId: 'c1',
+      previousWording: 'unused',
+      newWording,
+    };
+  }
+
+  const twoCriteria = makeSpecCreated({
+    criteria: [
+      { id: 'c1', wording: 'Criterion 1' },
+      { id: 'c2', wording: 'Criterion 2' },
+    ],
+  });
+
+  it('keeps an accepted claim retired when the wording is changed and then changed back', () => {
+    const result = replayLog([
+      twoCriteria,
+      makeClaimSubmitted(),
+      makeCheckResult('check-1', true),
+      makeCheckResult('check-2', true),
+      makeVerdictRecorded('accept'),
+      reword('Revised criterion', 'evt-chg-1'),
+      reword('Criterion 1', 'evt-chg-2'),
+    ]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const c1 = result.value.criteria[0]!;
+    expect(c1.wording).toBe('Criterion 1');
+    expect(c1.claims[0]?.status).toBe('retired');
+    expect(c1.satisfied).toBe(false);
+  });
+
+  it('keeps a claim awaiting review retired after A, B, then A again', () => {
+    const result = replayLog([
+      makeSpecCreated(),
+      makeClaimSubmitted(),
+      makeCheckResult('check-1', true),
+      makeCheckResult('check-2', true),
+      reword('Revised criterion', 'evt-chg-1'),
+      reword('Criterion 1', 'evt-chg-2'),
+    ]);
+    expect(result.ok && result.value.criteria[0]?.claims[0]?.status).toBe('retired');
+  });
+
+  it('treats a change to the same wording as no change at all', () => {
+    const before = stateAwaitingReview();
+    const after = applyEvent(before, reword('Criterion 1', 'evt-same'));
+    expect(after).toEqual({ ok: true, value: before });
+  });
+
+  it('refuses a check result for a claim retired by an earlier change, even after the wording returns', () => {
+    const result = replayLog([
+      makeSpecCreated(),
+      makeClaimSubmitted(),
+      makeCheckResult('check-1', true),
+      reword('Revised criterion', 'evt-chg-1'),
+      reword('Criterion 1', 'evt-chg-2'),
+      makeCheckResult('check-2', true),
+    ]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.message).toMatch(/retired/);
+  });
+});
+
 // ── applyEvent leaves its input alone ─────────────────────────────────────
 
 describe('applyEvent purity', () => {

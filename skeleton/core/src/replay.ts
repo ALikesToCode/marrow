@@ -56,11 +56,18 @@ function emptyState(): JobState {
 
 // ── Claim status derivation ───────────────────────────────────────────────
 
+/**
+ * A claim's status from its own record and its criterion's current wording.
+ *
+ * Retirement is permanent: a claim retired by a criterion change stays retired even when the
+ * criterion later gets its old wording back. Proof of one wording is not proof of another, and a
+ * person changed the contract after the claim was made.
+ */
 export function deriveClaimStatus(
   claim: Readonly<Claim>,
   criterionWording: string,
 ): ClaimStatus {
-  if (claim.criterionWording !== criterionWording) return 'retired';
+  if (isRetired(claim, criterionWording)) return 'retired';
   if (claim.verdict !== null) {
     return claim.verdict.decision === 'accept' ? 'accepted' : 'returned';
   }
@@ -76,13 +83,9 @@ export function deriveClaimStatus(
   return 'submitted';
 }
 
-function applyCriterionWordingToClaims(
-  criterion: Criterion,
-  newWording: string,
-): void {
-  for (const claim of criterion.claims) {
-    claim.status = deriveClaimStatus(claim, newWording);
-  }
+/** Retired by an earlier criterion change, or made against wording the criterion no longer has. */
+export function isRetired(claim: Readonly<Claim>, criterionWording: string): boolean {
+  return claim.status === 'retired' || claim.criterionWording !== criterionWording;
 }
 
 // ── Job status derivation ─────────────────────────────────────────────────
@@ -171,8 +174,13 @@ function applyCriterionChanged(
   const next = cloneState(state);
   const found = findCriterion(next, event.criterionId);
   if (!found.ok) return found;
-  found.value.wording = event.newWording;
-  applyCriterionWordingToClaims(found.value, event.newWording);
+  const criterion = found.value;
+  // Changing to the same wording changes nothing, so it retires nothing.
+  if (criterion.wording === event.newWording) return ok(finalize(next));
+  criterion.wording = event.newWording;
+  // Every claim that exists at this point is retired, whatever wording it was made against, and
+  // stays retired for good.
+  for (const claim of criterion.claims) claim.status = 'retired';
   return ok(finalize(next));
 }
 
@@ -230,7 +238,7 @@ function applyCheckResult(
   const { claim, criterion } = found.value;
 
   // A retired claim cannot receive further check results.
-  if (claim.criterionWording !== criterion.wording) {
+  if (isRetired(claim, criterion.wording)) {
     return err({
       code: 'CRITERION_RETIRED',
       message: `claim ${claim.id} is retired; check results are not accepted for retired claims`,

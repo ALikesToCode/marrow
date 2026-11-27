@@ -803,6 +803,23 @@ describe('changeCriterion', () => {
     expect(result.value[0].previousWording).toBe('Criterion 1');
     expect(result.value[0].criterionId).toBe('c1');
   });
+
+  it('a claim retired by a change stays out of review when the old wording comes back', () => {
+    const appDef = makeAppDef();
+    let { state, claimId } = makeAwaitingReviewState();
+    for (const [wording, id] of [['Other wording', 'evt-chg-1'], ['Criterion 1', 'evt-chg-2']] as const) {
+      const changed = changeCriterion(state, 'c1', wording, id, LATER);
+      if (!changed.ok) throw new Error(changed.error.message);
+      const applied = applyEvent(state, changed.value[0]);
+      if (!applied.ok) throw new Error(applied.error.message);
+      state = applied.value;
+    }
+    expect(state.criteria[0]?.wording).toBe('Criterion 1');
+    expect(state.criteria[0]?.claims[0]?.status).toBe('retired');
+
+    const verdict = recordVerdict(state, appDef, claimId, { identity: 'reviewer@test', role: 'reviewer' }, 'accept', null, 'evt-v', EVEN_LATER);
+    expect(!verdict.ok && verdict.error.code).toBe('CLAIM_NOT_AWAITING_REVIEW');
+  });
 });
 
 describe('recordCheckResult', () => {

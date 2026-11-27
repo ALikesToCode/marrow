@@ -20,6 +20,7 @@ import type {
 } from './events';
 import { ok, err } from './result';
 import type { Result } from './result';
+import { isRetired } from './replay';
 
 /**
  * Produce the event that creates a new job.
@@ -244,7 +245,7 @@ export function recordCheckResult(
   }
 
   // A retired claim cannot receive further check results.
-  if (found.claim.criterionWording !== found.criterionWording) {
+  if (isRetired(found.claim, found.criterionWording)) {
     return err({
       code: 'CRITERION_RETIRED',
       message: `claim ${claimId} is retired; check results are not accepted for retired claims`,
