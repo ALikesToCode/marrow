@@ -349,6 +349,78 @@ describe('JobDetail', () => {
     expect(screen.getByText('The last agent run failed:')).toBeDefined();
   });
 
+  describe('a job left running', () => {
+    const REFUSAL =
+      'An agent run is already in progress, started at 2026-11-20T09:10:00.000Z; a new run can replace it once it has run for more than 10 minutes. Wait for the current run to finish, then start a new one.';
+    function runningJob(): JobState {
+      return { ...draftJob(), status: 'running', runStartedAt: '2026-11-20T09:10:00.000Z', runCompletedAt: null };
+    }
+    const runCalls = (calls: Array<{ method: string; path: string }>) =>
+      calls.filter((c) => c.method === 'POST' && c.path === '/jobs/job-draft/runs');
+
+    it('offers a new run, says the server allows one only after its time limit, and shows its refusal', async () => {
+      const { server, user } = setup(() => [runningJob()], {
+        'POST /jobs/job-draft/runs': () => errorResponse(409, 'RUN_IN_PROGRESS', REFUSAL),
+      });
+      await screen.findByText('The agent is running. This page updates on its own.');
+      expect(screen.queryByRole('button', { name: 'Start agent run' })).toBeNull();
+      expect(
+        screen.getByText(
+          'If the run seems stuck, you can start a new one in its place. The server allows that only once the run has gone on longer than its time limit; until then it refuses and says what the limit is.',
+        ),
+      ).toBeDefined();
+      await user.click(screen.getByRole('button', { name: 'Start a new run' }));
+      expect((await screen.findByRole('alert')).textContent).toBe(REFUSAL);
+      expect(runCalls(server.calls)).toHaveLength(1);
+    });
+
+    it('replaces the run when the server allows it', async () => {
+      let current = runningJob();
+      const { user } = setup(() => [current], {
+        'POST /jobs/job-draft/runs': () => {
+          current = {
+            ...current,
+            status: 'in_review',
+            runStartedAt: '2026-11-20T10:00:00.000Z',
+            runCompletedAt: '2026-11-20T10:01:00.000Z',
+          };
+          return json(200, current);
+        },
+      });
+      await screen.findByText('The agent is running. This page updates on its own.');
+      await user.click(screen.getByRole('button', { name: 'Start a new run' }));
+      expect(await screen.findByText('Finished')).toBeDefined();
+      expect(screen.queryByRole('button', { name: 'Start a new run' })).toBeNull();
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('offers no new run while a run started from this screen is still going', async () => {
+      let current = draftJob();
+      let finish!: () => void;
+      // Polled often, so the screen sees the job running while the request is still open.
+      const { server, user } = setup(
+        () => [current],
+        {
+          'POST /jobs/job-draft/runs': async () => {
+            current = runningJob();
+            await new Promise<void>((resolve) => (finish = resolve));
+            current = { ...current, status: 'in_review', runCompletedAt: '2026-11-20T09:11:00.000Z' };
+            return json(200, current);
+          },
+        },
+        { pollIntervalMs: 20 },
+      );
+      await screen.findByText('No agent run yet.');
+      await user.click(screen.getByRole('button', { name: 'Start agent run' }));
+      expect(await screen.findByText('Starting the agent run…')).toBeDefined();
+      expect(await screen.findByText('The agent is running. This page updates on its own.')).toBeDefined();
+      expect(screen.queryByRole('button', { name: 'Start a new run' })).toBeNull();
+      finish();
+      expect(await screen.findByText('Finished')).toBeDefined();
+      expect(runCalls(server.calls)).toHaveLength(1);
+    });
+  });
+
   it('focuses the claim a link points at', async () => {
     setup(() => [reportJob()], {}, { focusClaimId: 'clm-totals' });
     await screen.findByRole('heading', { level: 2, name: 'Sample monthly report' });
