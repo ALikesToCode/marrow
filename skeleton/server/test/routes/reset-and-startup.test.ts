@@ -5,14 +5,14 @@ import { StartupError, createApp } from '../../src/factory';
 import { makeStaticIdentityProvider } from '../../src/identity';
 import { LAST_RESET_AT_KEY } from '../../src/meta-store';
 import { call, makeServer, newJob } from '../support/http';
-import { REVIEWER, SEED_JOB_ID, goodEvidence, labels, stubApp, stubSeed } from '../support/stub-app';
+import { AGENT_IDENTITY, REVIEWER, SEED_JOB_ID, VIEWER, goodEvidence, labels, stubApp, stubSeed } from '../support/stub-app';
 
 const identity = makeStaticIdentityProvider(REVIEWER.identity, REVIEWER.role);
 
 describe('POST /reset', () => {
   it('does not exist without demo: true', async () => {
     const { app } = await makeServer();
-    const reply = await call(app, 'POST', '/reset');
+    const reply = await call(app, 'POST', '/reset', { as: REVIEWER });
     expect(reply.status).toBe(404);
     const listed = await call(app, 'GET', '/jobs');
     expect(listed.body.jobs).toHaveLength(1);
@@ -22,9 +22,9 @@ describe('POST /reset', () => {
     const { app, storage } = await makeServer({ demo: true });
     const created = await newJob(app);
     const seedBefore = (await call(app, 'GET', `/jobs/${SEED_JOB_ID}`)).body;
-    await call(app, 'POST', `/jobs/${SEED_JOB_ID}/criteria/seed-c2`, { body: { newWording: 'Changed during the demo.' } });
+    await call(app, 'POST', `/jobs/${SEED_JOB_ID}/criteria/seed-c2`, { as: REVIEWER, body: { newWording: 'Changed during the demo.' } });
 
-    const reply = await call(app, 'POST', '/reset');
+    const reply = await call(app, 'POST', '/reset', { as: REVIEWER });
     expect(reply.status).toBe(200);
     expect(reply.body).toEqual({ ok: true, resetAt: expect.any(String), jobs: [SEED_JOB_ID] });
 
@@ -39,11 +39,23 @@ describe('POST /reset', () => {
     expect(await storage.getMeta(LAST_RESET_AT_KEY)).toEqual({ ok: true, value: reply.body.resetAt });
   });
 
+  it.each([
+    ['no acting identity', undefined, 400, 'IDENTITY_MISSING'],
+    ['the agent identity', { identity: AGENT_IDENTITY, role: 'reviewer' }, 403, 'AGENT_IDENTITY_NOT_PERMITTED'],
+    ['a role the gate policy does not allow', VIEWER, 403, 'ROLE_NOT_PERMITTED'],
+  ])('with demo: true, refuses a reset from %s and keeps every job', async (_label, as, status, code) => {
+    const { app } = await makeServer({ demo: true });
+    const created = await newJob(app);
+    const reply = await call(app, 'POST', '/reset', { as });
+    expect([reply.status, reply.body.error.code]).toEqual([status, code]);
+    expect((await call(app, 'GET', `/jobs/${created.id}`)).status).toBe(200);
+  });
+
   it('responds 500 with the reason when a step fails', async () => {
     const storage = new MemoryAdapter();
     const { app } = await makeServer({ storage, demo: true });
     storage.clear = async () => ({ ok: false, error: { code: 'STORAGE_ERROR', message: 'database is locked' } });
-    const reply = await call(app, 'POST', '/reset');
+    const reply = await call(app, 'POST', '/reset', { as: REVIEWER });
     expect(reply.status).toBe(500);
     expect(reply.body.error.code).toBe('STORAGE_ERROR');
     expect(reply.body.error.message).toContain('Reset failed while clearing the jobs: database is locked.');

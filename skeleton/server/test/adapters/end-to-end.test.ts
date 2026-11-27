@@ -39,7 +39,7 @@ describe.each(adapters)('the HTTP API on %s storage', (_label, makeStorage) => {
     const reread = await call(app, 'GET', `/jobs/${job.id}`);
     expect(reread.body).toEqual(done.body);
 
-    const reset = await call(app, 'POST', '/reset');
+    const reset = await call(app, 'POST', '/reset', { as: REVIEWER });
     expect(reset.status).toBe(200);
     const listed = await call(app, 'GET', '/jobs');
     expect(listed.body.jobs.map((j: { id: string }) => j.id)).toEqual([SEED_JOB_ID]);

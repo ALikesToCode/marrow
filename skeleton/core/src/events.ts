@@ -10,6 +10,11 @@ export interface SpecCreatedEvent extends BaseEvent {
   jobId: Id;
   spec: { title: string; fields: Record<string, string | number | boolean> };
   criteria: Array<{ id: Id; wording: string }>;
+  /**
+   * The person who wrote the done contract. Null for the app's seed data when it names no author;
+   * absent in a log written before authors were recorded.
+   */
+  createdBy?: string | null;
 }
 
 export interface CriterionChangedEvent extends BaseEvent {
@@ -18,6 +23,8 @@ export interface CriterionChangedEvent extends BaseEvent {
   criterionId: Id;
   previousWording: string;
   newWording: string;
+  /** The person who changed the wording. Absent in a log written before authors were recorded. */
+  changedBy?: string;
 }
 
 export interface AgentRunStartedEvent extends BaseEvent {

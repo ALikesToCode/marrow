@@ -3,6 +3,7 @@ export { validateAppDefinition, REQUIRED_LABEL_KEYS } from './validate-app-def';
 export { applyEvent, replayLog, deriveClaimStatus, deriveJobStatus, EMPTY_STATE } from './replay';
 export {
   createJob,
+  createSeedJob,
   startRun,
   completeRun,
   submitClaim,
@@ -57,7 +58,7 @@ export type {
 export { ScriptedRunner } from './scripted-runner';
 export type { ScriptEntry } from './scripted-runner';
 export { criterionNeedsClaim } from './agent-runner';
-export { isAgentIdentity, sameIdentity } from './acting-rules';
+export { checkContractAuthor, isAgentIdentity, sameIdentity } from './acting-rules';
 
 export type { IdentityProvider, IdentityRequest } from './identity';
 export { makeStaticIdentityProvider } from './identity';

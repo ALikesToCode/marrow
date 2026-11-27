@@ -84,14 +84,14 @@ describe('CONFLICT retry', () => {
     storage.alwaysConflict = true;
 
     const writes = [
-      () => call(app, 'POST', '/jobs', { body: { spec: { title: 'T', fields: { programme: 'P' } }, criteria: ['C'] } }),
+      () => call(app, 'POST', '/jobs', { as: REVIEWER, body: { spec: { title: 'T', fields: { programme: 'P' } }, criteria: ['C'] } }),
       () =>
         call(app, 'POST', `/jobs/${job.id}/claims`, {
           as: { identity: 'outside-agent', role: 'agent' },
           body: { criterionId: job.criteria[1]!.id, criterionWording: WORDING_2, evidence: goodEvidence() },
         }),
       () => call(app, 'POST', `/jobs/${job.id}/claims/${claimed.body.claimId}/verdict`, { as: REVIEWER, body: { decision: 'accept' } }),
-      () => call(app, 'POST', `/jobs/${job.id}/criteria/${job.criteria[0]!.id}`, { body: { newWording: 'New.' } }),
+      () => call(app, 'POST', `/jobs/${job.id}/criteria/${job.criteria[0]!.id}`, { as: REVIEWER, body: { newWording: 'New.' } }),
       () => call(app, 'POST', `/jobs/${job.id}/runs`),
     ];
     for (const write of writes) {

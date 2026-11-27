@@ -4,7 +4,7 @@ import { MemoryAdapter } from '../../src/adapters/memory';
 import { createApp } from '../../src/factory';
 import { makeHeaderIdentityProvider } from '../../src/identity';
 import type { ServerEnv } from '../../src/job-store';
-import { stubApp } from './stub-app';
+import { REVIEWER, stubApp } from './stub-app';
 
 export interface Reply {
   status: number;
@@ -58,9 +58,10 @@ export const WORDING_1 = 'The report has a summary section.';
 export const WORDING_2 = 'The report lists every session.';
 export const WORDING_3 = 'The report names its author.';
 
-/** Creates a job with two criteria and returns its state. */
+/** Creates a job with two criteria, written by REVIEWER, and returns its state. */
 export async function newJob(app: Hono<ServerEnv>, criteria: string[] = [WORDING_1, WORDING_2]): Promise<JobState> {
   const created = await call(app, 'POST', '/jobs', {
+    as: REVIEWER,
     body: { spec: { title: 'Invented report', fields: { programme: 'Sample programme' } }, criteria },
   });
   if (created.status !== 201) throw new Error(`job not created: ${JSON.stringify(created.body)}`);

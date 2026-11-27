@@ -1,5 +1,6 @@
 import type { Hono } from 'hono';
 import { createJob } from '@marrow/core';
+import { checkContractWriter } from '../claim-intake';
 import { errorResponse } from '../http-errors';
 import { loadJob, withConflictRetry } from '../job-store';
 import type { ServerDeps, ServerEnv } from '../job-store';
@@ -9,6 +10,9 @@ import { readJsonBody } from './read-body';
 /** POST /jobs, GET /jobs, GET /jobs/:jobId */
 export function registerJobRoutes(app: Hono<ServerEnv>, deps: ServerDeps): void {
   app.post('/jobs', async (c) => {
+    const acting = c.get('acting');
+    const refused = checkContractWriter(deps.appDef, acting);
+    if (refused !== null) return errorResponse(c, refused);
     const body = await readJsonBody(c);
     if (!body.ok) return errorResponse(c, body.error);
     const parsed = parseCreateJobBody(body.value, deps.appDef.specShape);
@@ -21,6 +25,7 @@ export function registerJobRoutes(app: Hono<ServerEnv>, deps: ServerDeps): void 
         deps.appDef,
         spec,
         criteria,
+        acting,
         { jobId, criterionIds: criteria.map(() => deps.newId()), eventId: deps.newId() },
         deps.now(),
       );

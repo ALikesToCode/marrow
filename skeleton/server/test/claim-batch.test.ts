@@ -3,7 +3,7 @@ import fc from 'fast-check';
 import { EMPTY_STATE, applyEvent, createJob, replayLog } from '@marrow/core';
 import type { AppDefinition, Check, JobState } from '@marrow/core';
 import { buildClaimBatch, findClaim } from '../src/claim-batch';
-import { AGENT_IDENTITY, falseEvidence, goodEvidence, stubApp } from './support/stub-app';
+import { AGENT_IDENTITY, REVIEWER, falseEvidence, goodEvidence, stubApp } from './support/stub-app';
 
 const NOW = '2026-11-01T09:00:00.000Z';
 
@@ -17,6 +17,7 @@ function draftJob(appDef: AppDefinition): JobState {
     appDef,
     { title: 'Invented job', fields: { programme: 'Sample' } },
     ['The report has a summary section.'],
+    REVIEWER,
     { jobId: 'job-1', criterionIds: ['c1'], eventId: 'e0' },
     NOW,
   );
@@ -53,6 +54,7 @@ describe('buildClaimBatch', () => {
       appDef,
       { title: 'Invented job', fields: { programme: 'Sample' } },
       ['The report has a summary section.'],
+      REVIEWER,
       { jobId: 'job-1', criterionIds: ['c1'], eventId: 'e0' },
       NOW,
     );

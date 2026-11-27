@@ -108,6 +108,8 @@ export interface Criterion {
   wording: string;
   claims: Claim[];
   satisfied: boolean;
+  /** Who last changed the wording; null while it is as the contract was written, or not recorded. */
+  changedBy: string | null;
 }
 
 // ── Job ─────────────────────────────────────────────────────────────────────
@@ -125,6 +127,8 @@ export interface JobState {
   criteria: Criterion[];
   status: JobStatus;
   createdAt: IsoTimestamp;
+  /** Who wrote the done contract; null when no author was recorded. */
+  createdBy: string | null;
   runStartedAt: IsoTimestamp | null;
   runCompletedAt: IsoTimestamp | null;
   lastRunError: string | null;
@@ -170,6 +174,8 @@ export interface SeedJob {
   spec: JobSpec;
   criteria: Array<{ id: Id; wording: string }>;
   claims?: SeedClaim[];
+  /** The person named as the author of the sample contract. Recorded as no author when absent. */
+  createdBy?: string;
 }
 
 export interface SeedDefinition {

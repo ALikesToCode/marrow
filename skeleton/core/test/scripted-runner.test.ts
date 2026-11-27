@@ -9,6 +9,9 @@ import { applyEvent, EMPTY_STATE } from '../src/replay';
 import type { JobEvent, SpecCreatedEvent } from '../src/events';
 import { changeCriterion, recordCheckResult, recordVerdict, submitClaim } from '../src/commands';
 
+/** A person the gate policy allows to write the done contract. */
+const AUTHOR = { identity: 'writer@test', role: 'reviewer' };
+
 const NOW = '2024-01-01T00:00:00.000Z';
 
 function makeSpecCreated(): SpecCreatedEvent {
@@ -188,7 +191,7 @@ function addClaim(state: JobState, criterionId: string, outcome: Outcome): JobSt
 
 function reword(state: JobState, criterionId: string): JobState {
   const criterion = state.criteria.find((c) => c.id === criterionId)!;
-  return applyOk(state, changeCriterion(state, criterionId, `${criterion.wording} (reworded)`, `evt-${++counter}-w`, NOW));
+  return applyOk(state, changeCriterion(state, appDef, criterionId, `${criterion.wording} (reworded)`, AUTHOR, `evt-${++counter}-w`, NOW));
 }
 
 function claimedIds(claims: ClaimInput[]): string[] {

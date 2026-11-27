@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MemoryAdapter } from '../../src/adapters/memory';
 import { createApp } from '../../src/factory';
 import { WORDING_1, WORDING_2, call, makeServer, newJob } from '../support/http';
-import { REVIEWER, SEED_JOB_ID, stubApp } from '../support/stub-app';
+import { AGENT_IDENTITY, REVIEWER, SEED_JOB_ID, VIEWER, stubApp } from '../support/stub-app';
 
 const spec = { title: 'Invented report', fields: { programme: 'Sample programme' } };
 
@@ -10,6 +10,7 @@ describe('POST /jobs', () => {
   it('creates a draft job and returns its id', async () => {
     const { app } = await makeServer();
     const created = await call(app, 'POST', '/jobs', {
+      as: REVIEWER,
       body: { spec: { ...spec, fields: { programme: 'P', pages: 12, dueDate: '2026-12-01', urgent: true } }, criteria: [WORDING_1] },
     });
     expect(created.status).toBe(201);
@@ -28,7 +29,7 @@ describe('POST /jobs', () => {
     [{ criteria: [WORDING_1] }, "'spec' is missing"],
   ])('responds 400 SPEC_SHAPE_INVALID naming the field and the expected format (%#)', async (body, fragment) => {
     const { app } = await makeServer();
-    const reply = await call(app, 'POST', '/jobs', { body });
+    const reply = await call(app, 'POST', '/jobs', { as: REVIEWER, body });
     expect(reply.status).toBe(400);
     expect(reply.body.error.code).toBe('SPEC_SHAPE_INVALID');
     expect(reply.body.error.message).toContain(fragment);
@@ -36,9 +37,40 @@ describe('POST /jobs', () => {
 
   it('responds 400 INVALID_REQUEST to a body that is not JSON', async () => {
     const { app } = await makeServer();
-    const reply = await call(app, 'POST', '/jobs', { rawBody: '{not json' });
+    const reply = await call(app, 'POST', '/jobs', { as: REVIEWER, rawBody: '{not json' });
     expect(reply.status).toBe(400);
     expect(reply.body.error.code).toBe('INVALID_REQUEST');
+  });
+});
+
+describe('POST /jobs needs a person who may review', () => {
+  const body = { spec, criteria: [WORDING_1] };
+
+  it('records the acting identity as the author of the job', async () => {
+    const { app } = await makeServer();
+    const created = await call(app, 'POST', '/jobs', { as: REVIEWER, body });
+    expect(created.status).toBe(201);
+    const state = (await call(app, 'GET', `/jobs/${created.body.jobId}`)).body;
+    expect(state.createdBy).toBe(REVIEWER.identity);
+  });
+
+  it.each([
+    ['a blank identity', { identity: '', role: 'reviewer' }, 400, 'IDENTITY_MISSING'],
+    ['an identity over 256 characters', { identity: 'x'.repeat(257), role: 'reviewer' }, 400, 'IDENTITY_MISSING'],
+    ['the agent identity in a reviewing role', { identity: AGENT_IDENTITY, role: 'reviewer' }, 403, 'AGENT_IDENTITY_NOT_PERMITTED'],
+    ['the agent identity spelt differently', { identity: ` ${AGENT_IDENTITY.toUpperCase()} `, role: 'agent' }, 403, 'AGENT_IDENTITY_NOT_PERMITTED'],
+    ['a role the gate policy does not allow', VIEWER, 403, 'ROLE_NOT_PERMITTED'],
+  ])('refuses %s and stores nothing', async (_label, as, status, code) => {
+    const { app } = await makeServer();
+    const reply = await call(app, 'POST', '/jobs', { as, body });
+    expect([reply.status, reply.body.error.code]).toEqual([status, code]);
+    expect((await call(app, 'GET', '/jobs')).body.jobs).toHaveLength(1);
+  });
+
+  it('checks who is acting before it reads the body', async () => {
+    const { app } = await makeServer();
+    const reply = await call(app, 'POST', '/jobs', { as: VIEWER, body: { criteria: [] } });
+    expect([reply.status, reply.body.error.code]).toEqual([403, 'ROLE_NOT_PERMITTED']);
   });
 });
 

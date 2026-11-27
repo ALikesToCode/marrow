@@ -237,6 +237,7 @@ describe('the vetting desk API, end to end on memory storage', () => {
     const app = await demoApi();
     const october = SAMPLE_JOBS.find((job) => job.id === 'job-october-report')!;
     const created = await call(app, 'POST', '/api/jobs', {
+      as: OFFICER,
       body: {
         spec: {
           title: 'Vet the October report against an earlier due date',
@@ -259,7 +260,7 @@ describe('the vetting desk API, end to end on memory storage', () => {
   it('resets to the sample jobs in demo mode, reports demo mode, and answers unknown paths in JSON', async () => {
     const app = await demoApi();
     await runAgent(app, 'job-october-report');
-    const reset = await call(app, 'POST', '/api/reset');
+    const reset = await call(app, 'POST', '/api/reset', { as: OFFICER });
     expect(reset.status).toBe(200);
     expect((await getJob(app, 'job-october-report')).status).toBe('draft');
 

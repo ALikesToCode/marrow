@@ -127,6 +127,14 @@ describe('applyEvent', () => {
       expect(result.value.createdAt).toBe('2024-01-01T00:00:00.000Z');
     });
 
+    it('records the author named in the event, and none for a log written before authors were recorded', () => {
+      const named = applyEvent(EMPTY_STATE, makeSpecCreated({ createdBy: 'writer@test' }));
+      expect(named.ok && named.value.createdBy).toBe('writer@test');
+      const legacy = applyEvent(EMPTY_STATE, makeSpecCreated());
+      expect(legacy.ok && legacy.value.createdBy).toBeNull();
+      expect(legacy.ok && legacy.value.criteria[0]?.changedBy).toBeNull();
+    });
+
     it('returns CONFLICT when applied to an already-created job', () => {
       const existing = stateWithSpec();
       const result = applyEvent(existing, makeSpecCreated());
@@ -152,6 +160,26 @@ describe('applyEvent', () => {
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.value.criteria[0]?.wording).toBe('Updated criterion');
+      // A log written before authors were recorded has no changedBy.
+      expect(result.value.criteria[0]?.changedBy).toBeNull();
+    });
+
+    it('records who changed the wording, and leaves it alone when the wording is the same', () => {
+      const change = (newWording: string, changedBy: string): CriterionChangedEvent => ({
+        kind: 'criterion-changed',
+        id: `evt-${changedBy}`,
+        occurredAt: '2024-01-02T00:00:00.000Z',
+        jobId: 'job-1',
+        criterionId: 'c1',
+        previousWording: 'Criterion 1',
+        newWording,
+        changedBy,
+      });
+      const changed = applyEvent(stateWithSpec(), change('Updated criterion', 'writer-1'));
+      if (!changed.ok) throw new Error(changed.error.message);
+      expect(changed.value.criteria[0]?.changedBy).toBe('writer-1');
+      const same = applyEvent(changed.value, change('Updated criterion', 'writer-2'));
+      expect(same).toEqual({ ok: true, value: changed.value });
     });
   });
 

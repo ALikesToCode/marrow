@@ -25,6 +25,7 @@ export const EMPTY_STATE: JobState = {
   criteria: [],
   status: 'draft',
   createdAt: '',
+  createdBy: null,
   runStartedAt: null,
   runCompletedAt: null,
   lastRunError: null,
@@ -157,9 +158,11 @@ function applySpecCreated(
       wording: c.wording,
       claims: [],
       satisfied: false,
+      changedBy: null,
     })),
     status: 'draft',
     createdAt: event.occurredAt,
+    createdBy: event.createdBy ?? null,
     runStartedAt: null,
     runCompletedAt: null,
     lastRunError: null,
@@ -178,6 +181,7 @@ function applyCriterionChanged(
   // Changing to the same wording changes nothing, so it retires nothing.
   if (criterion.wording === event.newWording) return ok(finalize(next));
   criterion.wording = event.newWording;
+  criterion.changedBy = event.changedBy ?? null;
   // Every claim that exists at this point is retired, whatever wording it was made against, and
   // stays retired for good.
   for (const claim of criterion.claims) claim.status = 'retired';

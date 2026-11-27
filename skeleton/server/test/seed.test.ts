@@ -86,6 +86,16 @@ describe('validateSeedAtStartup', () => {
     }
   });
 
+  it('refuses a seed job whose author is blank or is the agent identity', async () => {
+    for (const createdBy of ['  ', ` ${AGENT_IDENTITY.toUpperCase()}`]) {
+      const seed = stubSeed();
+      seed.jobs[0]!.createdBy = createdBy;
+      const result = await validateSeedAtStartup(stubApp({ seedDefinition: seed }));
+      expect(!result.ok && result.error.code).toBe('SEED_INVALID');
+      expect(!result.ok && result.error.message).toMatch(/jobs\[0\]\.createdBy/);
+    }
+  });
+
   it('checkSeedShape rejects a definition without a jobs array', () => {
     expect(checkSeedShape(undefined).ok).toBe(false);
     expect(checkSeedShape({ jobs: 'none' }).ok).toBe(false);
@@ -93,6 +103,16 @@ describe('validateSeedAtStartup', () => {
 });
 
 describe('buildSeedJobs and loadSeed', () => {
+  it('records the author a seed job names, or none', async () => {
+    const seed = stubSeed();
+    seed.jobs.push({ ...structuredClone(seed.jobs[0]!), id: 'seed-report-2', createdBy: 'officer-a', claims: [] });
+    const built = await buildSeedJobs(stubApp({ seedDefinition: seed }), NOW);
+    if (!built.ok) throw new Error(built.error.message);
+    const [first, second] = built.value.map((job) => replayLog(job.events));
+    expect(first?.ok && first.value.createdBy).toBeNull();
+    expect(second?.ok && second.value.createdBy).toBe('officer-a');
+  });
+
   it('runs seed claims through the real checks, so the check results come from the checks', async () => {
     const built = await buildSeedJobs(stubApp(), NOW);
     expect(built.ok).toBe(true);

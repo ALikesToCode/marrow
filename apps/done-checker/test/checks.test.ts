@@ -219,6 +219,7 @@ describe('DemoAgentRunner', () => {
         id: criterionId,
         wording: `Criterion ${criterionId}`,
         satisfied: false,
+        changedBy: null,
         claims: statuses.map((status, i) => ({
           id: `${criterionId}-${i}`,
           criterionId,

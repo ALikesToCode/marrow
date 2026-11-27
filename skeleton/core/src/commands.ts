@@ -8,6 +8,7 @@ import type {
   Id,
   IsoTimestamp,
   AppError,
+  SeedJob,
 } from './types';
 import type {
   SpecCreatedEvent,
@@ -22,20 +23,69 @@ import { ok, err } from './result';
 import type { Result } from './result';
 import { isRetired } from './replay';
 import { criterionNeedsClaim } from './agent-runner';
-import { isAgentIdentity } from './acting-rules';
+import { checkContractAuthor, isAgentIdentity } from './acting-rules';
 
 /**
- * Produce the event that creates a new job.
+ * Produce the event that creates a new job, written by `author`.
  *
- * Validates that:
- * - `appDef.specShape` has at least one field
- * - every required field in `specShape` has a value in `spec.fields`
+ * Validates, in order:
+ * - `author` may write the done contract (see `checkContractAuthor`): IDENTITY_MISSING,
+ *   AGENT_IDENTITY_NOT_PERMITTED or ROLE_NOT_PERMITTED
+ * - `appDef.specShape` has at least one field (SPEC_SHAPE_INVALID)
+ * - every required field in `specShape` has a value in `spec.fields` (SPEC_SHAPE_INVALID)
+ *
+ * The event records `author.identity` as `createdBy`.
  */
 export function createJob(
   appDef: AppDefinition,
   spec: { title: string; fields: Record<string, string | number | boolean> },
   criteriaWordings: string[],
+  author: ActingIdentity,
   ids: { jobId: Id; criterionIds: Id[]; eventId: Id },
+  now: IsoTimestamp,
+): Result<[SpecCreatedEvent], AppError> {
+  const refused = checkContractAuthor(appDef, author);
+  if (refused !== null) return err(refused);
+  return specCreated(
+    appDef,
+    spec,
+    criteriaWordings.map((wording, i) => ({ id: ids.criterionIds[i] ?? `criterion-${i}`, wording })),
+    author.identity,
+    ids.jobId,
+    ids.eventId,
+    now,
+  );
+}
+
+/**
+ * Produce the event that creates one of the app's seed jobs. The seed is the app's own data, not a
+ * request, so no acting identity is checked; the event records `seed.createdBy`, or no author.
+ * The spec is validated as `createJob` validates it.
+ */
+export function createSeedJob(
+  appDef: AppDefinition,
+  seed: SeedJob,
+  eventId: Id,
+  now: IsoTimestamp,
+): Result<[SpecCreatedEvent], AppError> {
+  return specCreated(
+    appDef,
+    seed.spec,
+    seed.criteria.map((criterion) => ({ id: criterion.id, wording: criterion.wording })),
+    seed.createdBy ?? null,
+    seed.id,
+    eventId,
+    now,
+  );
+}
+
+function specCreated(
+  appDef: AppDefinition,
+  spec: { title: string; fields: Record<string, string | number | boolean> },
+  criteria: Array<{ id: Id; wording: string }>,
+  createdBy: string | null,
+  jobId: Id,
+  eventId: Id,
   now: IsoTimestamp,
 ): Result<[SpecCreatedEvent], AppError> {
   if (appDef.specShape.length === 0) {
@@ -57,14 +107,12 @@ export function createJob(
 
   const event: SpecCreatedEvent = {
     kind: 'spec-created',
-    id: ids.eventId,
+    id: eventId,
     occurredAt: now,
-    jobId: ids.jobId,
+    jobId,
     spec: { title: spec.title, fields: { ...spec.fields } },
-    criteria: criteriaWordings.map((wording, i) => ({
-      id: ids.criterionIds[i] ?? `criterion-${i}`,
-      wording,
-    })),
+    criteria,
+    createdBy,
   };
 
   return ok([event]);
@@ -313,19 +361,28 @@ export function recordCheckResult(
 }
 
 /**
- * Produce the event that changes the wording of a criterion.
+ * Produce the event that changes the wording of a criterion, changed by `author`.
  *
- * Validations:
+ * Validations, in order:
+ * - `author` may write the done contract (see `checkContractAuthor`): IDENTITY_MISSING,
+ *   AGENT_IDENTITY_NOT_PERMITTED or ROLE_NOT_PERMITTED
  * - job not done (JOB_DONE)
  * - criterion exists (CRITERION_NOT_FOUND)
+ *
+ * The event records `author.identity` as `changedBy`.
  */
 export function changeCriterion(
   state: JobState,
+  appDef: AppDefinition,
   criterionId: Id,
   newWording: string,
+  author: ActingIdentity,
   id: Id,
   now: IsoTimestamp,
 ): Result<[CriterionChangedEvent], AppError> {
+  const refused = checkContractAuthor(appDef, author);
+  if (refused !== null) return err(refused);
+
   if (state.status === 'done') {
     return err({ code: 'JOB_DONE', message: 'job is already done' });
   }
@@ -346,6 +403,7 @@ export function changeCriterion(
     criterionId,
     previousWording: criterion.wording,
     newWording,
+    changedBy: author.identity,
   };
 
   return ok([event]);

@@ -1,5 +1,5 @@
-import { err, ok } from '@marrow/core';
-import type { ActingIdentity, AppError, ClaimInput, ClaimStatus, Id, JobState, Result } from '@marrow/core';
+import { checkContractAuthor, err, ok } from '@marrow/core';
+import type { ActingIdentity, AppDefinition, AppError, ClaimInput, ClaimStatus, Id, JobState, Result } from '@marrow/core';
 import { buildClaimBatch, findClaim } from './claim-batch';
 import { loadJob, withConflictRetry } from './job-store';
 import type { ServerDeps } from './job-store';
@@ -18,6 +18,15 @@ export function checkActingIdentity(acting: ActingIdentity): AppError | null {
     };
   }
   return null;
+}
+
+/**
+ * Who may write or change the done contract, or reset the demo: a named identity of 1 to 256
+ * characters, not the agent, in a role the gate policy lets review. Checked before the body is
+ * read, so a refused caller learns nothing about the request.
+ */
+export function checkContractWriter(appDef: AppDefinition, acting: ActingIdentity): AppError | null {
+  return checkActingIdentity(acting) ?? checkContractAuthor(appDef, acting);
 }
 
 export interface ClaimIntake {

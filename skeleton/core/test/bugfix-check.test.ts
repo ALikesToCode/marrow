@@ -24,6 +24,9 @@ import {
 import { ok } from '../src/result';
 import type { Claim, JobEvent } from '../src/index';
 
+/** A person the gate policy allows to write the done contract. */
+const AUTHOR = { identity: 'writer@test', role: 'reviewer' };
+
 const NOW = '2024-01-01T00:00:00.000Z';
 
 // ── Minimal claim fixture (no events needed) ──────────────────────────────
@@ -162,6 +165,7 @@ describe('Property — name-matching via replayLog (end-to-end)', () => {
             makeAppDef(),
             { title: 'Raw', fields: { title: 'Raw' } },
             ['Criterion A'],
+            AUTHOR,
             { jobId: 'job-raw', criterionIds: ['rc0'], eventId: 'evt-create' },
             NOW,
           );

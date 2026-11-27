@@ -200,7 +200,7 @@ describe('the API around the skeleton', () => {
   });
 
   it('puts the sample tasks and their repositories back on a demo reset', async () => {
-    const response = await post(app, '/api/reset', undefined, {});
+    const response = await post(app, '/api/reset', undefined, AS_DEVELOPER);
     expect(response.status).toBe(200);
     const job = await getJob(app, 'negative-prices');
     // The fix made above is gone, so the false claim is rejected again.

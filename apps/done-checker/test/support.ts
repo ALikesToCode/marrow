@@ -106,6 +106,7 @@ export function snapshotWith(fields: Record<string, string>): JobState {
     criteria: [],
     status: 'draft',
     createdAt: '2026-11-27T00:00:00.000Z',
+    createdBy: null,
     runStartedAt: null,
     runCompletedAt: null,
     lastRunError: null,

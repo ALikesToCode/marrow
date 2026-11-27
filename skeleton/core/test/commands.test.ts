@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   createJob,
+  createSeedJob,
   startRun,
   completeRun,
   submitClaim,
@@ -16,6 +17,9 @@ import type {
 } from '../src/types';
 import type { JobEvent } from '../src/events';
 import { ok } from '../src/result';
+
+/** A person the gate policy allows to write the done contract. */
+const AUTHOR = { identity: 'writer@test', role: 'reviewer' };
 
 // ── App definition fixture ────────────────────────────────────────────────
 
@@ -68,6 +72,7 @@ function makeDraftState(): JobState {
     appDef,
     { title: 'My Job', fields: { title: 'My Job' } },
     ['Criterion 1'],
+    AUTHOR,
     { jobId: 'job-1', criterionIds: ['c1'], eventId: 'evt-1' },
     NOW,
   );
@@ -244,6 +249,7 @@ describe('createJob', () => {
       appDef,
       { title: 'Job', fields: { title: 'Job' } },
       ['Criterion A'],
+      AUTHOR,
       { jobId: 'j1', criterionIds: ['c1'], eventId: 'e1' },
       NOW,
     );
@@ -261,6 +267,7 @@ describe('createJob', () => {
       appDef,
       { title: 'Job', fields: {} },
       [],
+      AUTHOR,
       { jobId: 'j1', criterionIds: [], eventId: 'e1' },
       NOW,
     );
@@ -277,6 +284,7 @@ describe('createJob', () => {
       appDef,
       { title: 'Job', fields: {} },
       ['Criterion A'],
+      AUTHOR,
       { jobId: 'job-x', criterionIds: ['c1'], eventId: 'evt-x' },
       NOW,
     );
@@ -298,6 +306,7 @@ describe('createJob', () => {
       appDef,
       { title: 'Job', fields: { title: 'Job' } },
       ['Criterion A'],
+      AUTHOR,
       { jobId: 'j1', criterionIds: ['c1'], eventId: 'e1' },
       NOW,
     );
@@ -305,6 +314,72 @@ describe('createJob', () => {
     if (result.ok) return;
     expect(result.error.code).toBe('SPEC_SHAPE_INVALID');
     expect(result.error.message).toContain('budget');
+  });
+});
+
+// ── Who writes the done contract ──────────────────────────────────────────
+
+describe('who may write or change the done contract', () => {
+  const spec = { title: 'Job', fields: { title: 'Job' } };
+  const ids = { jobId: 'j1', criterionIds: ['c1'], eventId: 'e1' };
+
+  it('createJob records the acting identity as the author, and replay shows it', () => {
+    const result = createJob(makeAppDef(), spec, ['Criterion A'], { identity: 'writer@test', role: 'reviewer' }, ids, NOW);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value[0].createdBy).toBe('writer@test');
+    const replayed = replayLog([...result.value]);
+    expect(replayed.ok && replayed.value.createdBy).toBe('writer@test');
+  });
+
+  it('createJob refuses a blank identity, the agent identity in any spelling or role, and a role the gate policy does not allow', () => {
+    const cases: Array<[{ identity: string; role: string }, string]> = [
+      [{ identity: '', role: 'reviewer' }, 'IDENTITY_MISSING'],
+      [{ identity: '   ', role: 'reviewer' }, 'IDENTITY_MISSING'],
+      [{ identity: 'agent@test', role: 'reviewer' }, 'AGENT_IDENTITY_NOT_PERMITTED'],
+      [{ identity: ' Agent@Test ', role: 'reviewer' }, 'AGENT_IDENTITY_NOT_PERMITTED'],
+      [{ identity: 'agent@test', role: 'agent' }, 'AGENT_IDENTITY_NOT_PERMITTED'],
+      [{ identity: 'viewer@test', role: 'viewer' }, 'ROLE_NOT_PERMITTED'],
+      [{ identity: 'writer@test', role: '' }, 'ROLE_NOT_PERMITTED'],
+    ];
+    for (const [author, code] of cases) {
+      const result = createJob(makeAppDef(), spec, ['Criterion A'], author, ids, NOW);
+      expect(!result.ok && result.error.code, JSON.stringify(author)).toBe(code);
+    }
+  });
+
+  it('changeCriterion records who changed the wording, and replay shows it on the criterion', () => {
+    const state = makeDraftState();
+    expect(state.criteria[0]?.changedBy).toBeNull();
+    const result = changeCriterion(state, makeAppDef(), 'c1', 'Better wording', { identity: 'writer@test', role: 'reviewer' }, 'evt-chg', LATER);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value[0].changedBy).toBe('writer@test');
+    const applied = applyEvent(state, result.value[0]);
+    expect(applied.ok && applied.value.criteria[0]?.changedBy).toBe('writer@test');
+  });
+
+  it('changeCriterion refuses a blank identity, the agent identity in any spelling or role, and a role the gate policy does not allow', () => {
+    const state = makeDraftState();
+    const cases: Array<[{ identity: string; role: string }, string]> = [
+      [{ identity: '', role: 'reviewer' }, 'IDENTITY_MISSING'],
+      [{ identity: 'AGENT@test', role: 'reviewer' }, 'AGENT_IDENTITY_NOT_PERMITTED'],
+      [{ identity: 'agent@test', role: 'agent' }, 'AGENT_IDENTITY_NOT_PERMITTED'],
+      [{ identity: 'viewer@test', role: 'viewer' }, 'ROLE_NOT_PERMITTED'],
+    ];
+    for (const [author, code] of cases) {
+      const result = changeCriterion(state, makeAppDef(), 'c1', 'Better wording', author, 'evt-chg', LATER);
+      expect(!result.ok && result.error.code, JSON.stringify(author)).toBe(code);
+    }
+  });
+
+  it('createSeedJob takes the author from the seed job, or records none, and checks no acting identity', () => {
+    const appDef = makeAppDef();
+    const named = createSeedJob(appDef, { id: 'seed-a', spec, criteria: [{ id: 'c1', wording: 'Criterion A' }], createdBy: 'officer@test' }, 'e1', NOW);
+    expect(named.ok && named.value[0].createdBy).toBe('officer@test');
+    const unnamed = createSeedJob(appDef, { id: 'seed-b', spec, criteria: [{ id: 'c1', wording: 'Criterion A' }] }, 'e2', NOW);
+    expect(unnamed.ok && unnamed.value[0].createdBy).toBeNull();
+    expect(unnamed.ok && unnamed.value[0].criteria).toEqual([{ id: 'c1', wording: 'Criterion A' }]);
   });
 });
 
@@ -519,6 +594,7 @@ describe('submitClaim on a criterion that already has a claim', () => {
       appDef,
       { title: 'Two', fields: { title: 'Two' } },
       ['Criterion 1', 'Criterion 2'],
+      AUTHOR,
       { jobId: 'job-2', criterionIds: ['c1', 'c2'], eventId: 'evt-create' },
       NOW,
     );
@@ -555,7 +631,7 @@ describe('submitClaim on a criterion that already has a claim', () => {
     state = step(state, recordVerdict(state, appDef, 'claim-2', reviewer, 'return', 'Not yet.', 'evt-v', LATER));
     state = step(state, claim(state, 'c1', 'claim-3'));
     state = step(state, check(state, 'claim-3', true));
-    state = step(state, changeCriterion(state, 'c1', 'Reworded', 'evt-chg', LATER));
+    state = step(state, changeCriterion(state, makeAppDef(), 'c1', 'Reworded', AUTHOR, 'evt-chg', LATER));
     expect(claim(state, 'c1', 'claim-4').ok).toBe(true);
   });
 });
@@ -680,6 +756,7 @@ describe('recordVerdict', () => {
       appDef,
       { title: 'Two', fields: { title: 'Two' } },
       ['Criterion 1', 'Criterion 2'],
+      AUTHOR,
       { jobId: 'job-2', criterionIds: ['c1', 'c2'], eventId: 'evt-create-2' },
       NOW,
     );
@@ -905,7 +982,7 @@ describe('recordVerdict reasons', () => {
 describe('changeCriterion', () => {
   it('done job → JOB_DONE', () => {
     const state = makeDoneState();
-    const result = changeCriterion(state, 'c1', 'New wording', 'evt-chg', EVEN_LATER);
+    const result = changeCriterion(state, makeAppDef(), 'c1', 'New wording', AUTHOR, 'evt-chg', EVEN_LATER);
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.code).toBe('JOB_DONE');
@@ -913,7 +990,7 @@ describe('changeCriterion', () => {
 
   it('criterion not found → CRITERION_NOT_FOUND', () => {
     const state = makeDraftState();
-    const result = changeCriterion(state, 'no-such-criterion', 'New wording', 'evt-chg', LATER);
+    const result = changeCriterion(state, makeAppDef(), 'no-such-criterion', 'New wording', AUTHOR, 'evt-chg', LATER);
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.code).toBe('CRITERION_NOT_FOUND');
@@ -921,7 +998,7 @@ describe('changeCriterion', () => {
 
   it('valid change → ok with CriterionChangedEvent', () => {
     const state = makeDraftState();
-    const result = changeCriterion(state, 'c1', 'Better wording', 'evt-chg', LATER);
+    const result = changeCriterion(state, makeAppDef(), 'c1', 'Better wording', AUTHOR, 'evt-chg', LATER);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value[0].kind).toBe('criterion-changed');
@@ -934,7 +1011,7 @@ describe('changeCriterion', () => {
     const appDef = makeAppDef();
     let { state, claimId } = makeAwaitingReviewState();
     for (const [wording, id] of [['Other wording', 'evt-chg-1'], ['Criterion 1', 'evt-chg-2']] as const) {
-      const changed = changeCriterion(state, 'c1', wording, id, LATER);
+      const changed = changeCriterion(state, makeAppDef(), 'c1', wording, AUTHOR, id, LATER);
       if (!changed.ok) throw new Error(changed.error.message);
       const applied = applyEvent(state, changed.value[0]);
       if (!applied.ok) throw new Error(applied.error.message);

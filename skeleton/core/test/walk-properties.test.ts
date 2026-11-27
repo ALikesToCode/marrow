@@ -32,6 +32,14 @@ const REVIEWERS = [
   { identity: 'reviewer-1', role: 'reviewer' },
   { identity: 'reviewer-2', role: 'reviewer' },
 ];
+const AUTHOR = { identity: 'writer-1', role: 'reviewer' };
+/** Who tries to reword a criterion: two people who may, then the agent and a viewer, who may not. */
+const REWORDERS = [
+  ...REVIEWERS,
+  { identity: 'agent@test', role: 'reviewer' },
+  { identity: ' Agent@Test', role: 'agent' },
+  { identity: 'viewer-1', role: 'viewer' },
+];
 
 function makeAppDef(): AppDefinition {
   return {
@@ -53,14 +61,14 @@ function makeAppDef(): AppDefinition {
 export type Step =
   | { kind: 'claim'; criterion: number; pass: boolean[] }
   | { kind: 'verdict'; criterion: number; decision: 'accept' | 'return'; reviewer: number }
-  | { kind: 'reword'; criterion: number; wording: number }
+  | { kind: 'reword'; criterion: number; wording: number; actor: number }
   | { kind: 'start' }
   | { kind: 'complete' };
 
 const arbStep: fc.Arbitrary<Step> = fc.oneof(
   { weight: 4, arbitrary: fc.record({ kind: fc.constant('claim' as const), criterion: fc.nat(1), pass: fc.array(fc.boolean(), { minLength: 2, maxLength: 2 }) }) },
   { weight: 3, arbitrary: fc.record({ kind: fc.constant('verdict' as const), criterion: fc.nat(1), decision: fc.constantFrom('accept' as const, 'return' as const), reviewer: fc.nat(1) }) },
-  { weight: 2, arbitrary: fc.record({ kind: fc.constant('reword' as const), criterion: fc.nat(1), wording: fc.nat(WORDINGS.length - 1) }) },
+  { weight: 2, arbitrary: fc.record({ kind: fc.constant('reword' as const), criterion: fc.nat(1), wording: fc.nat(WORDINGS.length - 1), actor: fc.nat(REWORDERS.length - 1) }) },
   { weight: 1, arbitrary: fc.constant({ kind: 'start' as const }) },
   { weight: 1, arbitrary: fc.constant({ kind: 'complete' as const }) },
 );
@@ -100,6 +108,7 @@ export function walk(steps: readonly Step[], observe: (applied: Applied) => void
     appDef,
     { title: 'Walk', fields: { title: 'Walk' } },
     [WORDINGS[0]!, WORDINGS[0]!],
+    AUTHOR,
     { jobId: 'job-walk', criterionIds: ['c0', 'c1'], eventId: nextId('evt') },
     NOW,
   );
@@ -116,7 +125,7 @@ export function walk(steps: readonly Step[], observe: (applied: Applied) => void
       if (r.ok) apply(r.value);
     } else if (step.kind === 'reword') {
       const criterion = state.criteria[step.criterion]!;
-      const r = changeCriterion(state, criterion.id, WORDINGS[step.wording]!, nextId('evt'), NOW);
+      const r = changeCriterion(state, appDef, criterion.id, WORDINGS[step.wording]!, REWORDERS[step.actor]!, nextId('evt'), NOW);
       if (r.ok) apply(r.value);
     } else if (step.kind === 'claim') {
       const criterion = state.criteria[step.criterion]!;
@@ -284,6 +293,32 @@ describe('Property 20 — the agent identity never records a verdict', () => {
           const result = recordVerdict(state, appDef, claim.id, { identity, role }, 'accept', null, 'evt-v', NOW);
           expect(!result.ok && result.error.code).toBe('AGENT_IDENTITY_NOT_PERMITTED');
         }
+      }),
+      { numRuns: 300 },
+    );
+  });
+});
+
+describe('Property 21 — only a person the gate policy allows writes or changes the done contract', () => {
+  it('every author recorded on the job and its criteria is a permitted person, never the agent or a viewer', () => {
+    const permitted = new Set([AUTHOR.identity, ...REVIEWERS.map((reviewer) => reviewer.identity)]);
+    fc.assert(
+      fc.property(arbWalk, (steps) => {
+        let changes = 0;
+        const { state } = walk(steps, ({ event }) => {
+          if (event.kind === 'spec-created') expect(event.createdBy).toBe(AUTHOR.identity);
+          if (event.kind === 'criterion-changed') {
+            changes += 1;
+            expect(permitted.has(event.changedBy ?? '')).toBe(true);
+          }
+        });
+        expect(state.createdBy).toBe(AUTHOR.identity);
+        for (const criterion of state.criteria) {
+          if (criterion.changedBy !== null) expect(REVIEWERS.map((r) => r.identity)).toContain(criterion.changedBy);
+        }
+        // A reword by the agent or a viewer is refused, so it never reaches the log.
+        const allowedRewords = steps.filter((step) => step.kind === 'reword' && step.actor < REVIEWERS.length);
+        expect(changes).toBeLessThanOrEqual(allowedRewords.length);
       }),
       { numRuns: 300 },
     );

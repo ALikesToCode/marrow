@@ -14,6 +14,7 @@ function criteriaOf(jobId: string, claims: Record<string, ClaimStatus[]> = {}): 
       wording,
       claims: statuses.map((status, i) => claimWith(status, wording, `${id}-${i}`)),
       satisfied: statuses.includes('accepted'),
+      changedBy: null,
     };
   });
 }
@@ -68,7 +69,7 @@ describe('the scripted vetting agent', () => {
       },
     });
 
-    const unknown: Criterion[] = [{ id: 'x', wording: 'The report is printed on blue paper.', claims: [], satisfied: false }];
+    const unknown: Criterion[] = [{ id: 'x', wording: 'The report is printed on blue paper.', claims: [], satisfied: false, changedBy: null }];
     const unscripted = await agent.run(snapshotFor('job-visit-summary', {}, unknown));
     expect(!unscripted.ok && unscripted.error.message).toMatch(/only knows the sample checklists/);
   });
