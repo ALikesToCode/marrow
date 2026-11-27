@@ -1,0 +1,117 @@
+import { Hono } from 'hono';
+import type { Context, Next } from 'hono';
+import type { StorageAdapter } from '@marrow/core';
+import {
+  ACTING_IDENTITY_HEADER,
+  ACTING_ROLE_HEADER,
+  createApp,
+  makeHeaderIdentityProvider,
+} from '@marrow/server';
+import { createDoneCheckerApp } from './app.ts';
+import { AGENT_IDENTITY, AGENT_ROLE, REVIEWER_ROLE } from './evidence.ts';
+import type { CommandExecutor } from './executor.ts';
+
+/** `local`: the checks run commands on this machine. `recorded`: they replay recorded results. */
+export type ExecutionMode = 'local' | 'recorded';
+
+export interface DoneCheckerApiOptions {
+  storage: StorageAdapter;
+  executor: CommandExecutor;
+  mode: ExecutionMode;
+  /** Where the sample tasks' repositories are. */
+  sampleRepoRoot: string;
+  /** Registers POST /api/reset, which puts the sample tasks back. */
+  demo: boolean;
+  /** Runs before a demo reset stores the sample tasks again, such as rebuilding their repositories. */
+  beforeReset?: () => Promise<void>;
+  timeoutMs?: number;
+}
+
+/** What GET /api/about returns, so the screens can say where results come from. */
+export interface AboutBody {
+  app: 'done-checker';
+  mode: ExecutionMode;
+  demo: boolean;
+  agentIdentity: string;
+  reviewerRole: string;
+  modeNote: string;
+}
+
+export const MODE_NOTES: Record<ExecutionMode, string> = {
+  local:
+    'This is the local version. Its checks run the test and build commands written in each task, on this machine, and read the git diff themselves.',
+  recorded:
+    'This hosted demo cannot run commands. Its checks replay results recorded by running the local done-checker on the invented sample project. Run it locally to re-run the commands.',
+};
+
+/**
+ * The done-checker's HTTP API: the Marrow server under `/api`, plus `GET /api/about` and two policy
+ * guards in front of it. The same app runs on Node (src/server-node.ts) and Workers (src/worker.ts).
+ */
+export async function createDoneCheckerApi(options: DoneCheckerApiOptions): Promise<Hono> {
+  const appDef = createDoneCheckerApp({
+    executor: options.executor,
+    sampleRepoRoot: options.sampleRepoRoot,
+    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+  });
+  const marrow = await createApp(options.storage, appDef, makeHeaderIdentityProvider(), { demo: options.demo });
+
+  const app = new Hono();
+  app.get('/api/about', (c) =>
+    c.json({
+      app: 'done-checker',
+      mode: options.mode,
+      demo: options.demo,
+      agentIdentity: appDef.agentIdentity,
+      reviewerRole: REVIEWER_ROLE,
+      modeNote: MODE_NOTES[options.mode],
+    } satisfies AboutBody),
+  );
+
+  // The agent may fetch tasks and submit claims. It never records a verdict, whatever role it sends.
+  app.use('/api/jobs/:jobId/claims/:claimId/verdict', async (c, next) => {
+    if (c.req.method === 'POST' && actsAsAgent(c)) {
+      return refuse(
+        c,
+        `The coding agent ("${AGENT_IDENTITY}") may submit claims but never records a verdict. A developer accepts or returns each claim.`,
+      );
+    }
+    return next();
+  });
+
+  // The checks run the commands a task names, so only a developer writes or rewords a task.
+  const developerOnly = async (c: Context, next: Next) => {
+    if (c.req.method === 'POST' && (actsAsAgent(c) || header(c, ACTING_ROLE_HEADER) !== REVIEWER_ROLE)) {
+      return refuse(
+        c,
+        `Only a developer writes or changes a task, because the checks run the commands it names. Act as the role "${REVIEWER_ROLE}" to do this.`,
+      );
+    }
+    return next();
+  };
+  app.use('/api/jobs', developerOnly);
+  app.use('/api/jobs/:jobId/criteria/:criterionId', developerOnly);
+
+  if (options.demo && options.beforeReset !== undefined) {
+    const beforeReset = options.beforeReset;
+    app.use('/api/reset', async (c, next) => {
+      if (c.req.method === 'POST') await beforeReset();
+      return next();
+    });
+  }
+
+  app.route('/api', marrow);
+  return app;
+}
+
+function header(c: Context, name: string): string {
+  return (c.req.header(name) ?? '').trim();
+}
+
+function actsAsAgent(c: Context): boolean {
+  return header(c, ACTING_IDENTITY_HEADER) === AGENT_IDENTITY || header(c, ACTING_ROLE_HEADER) === AGENT_ROLE;
+}
+
+function refuse(c: Context, message: string): Response {
+  return c.json({ error: { code: 'ROLE_NOT_PERMITTED', message } }, 403);
+}

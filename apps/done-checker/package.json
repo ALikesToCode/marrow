@@ -7,7 +7,8 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "sample": "tsx scripts/build-sample.ts"
+    "sample": "tsx scripts/build-sample.ts",
+    "server": "tsx src/server-node.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
