@@ -72,6 +72,7 @@ export const DEFAULT_LABELS = {
   checkNotRecorded: 'No result yet',
   noChecks: 'No checks recorded.',
   verdictHeading: 'Verdict',
+  decisionLabel: 'Decision',
   verdictAccepted: 'Accepted',
   verdictReturned: 'Returned',
   reviewerLabel: 'Reviewer',

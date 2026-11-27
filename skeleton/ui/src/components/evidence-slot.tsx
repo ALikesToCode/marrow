@@ -6,7 +6,7 @@ import type { Evidence, EvidenceRenderer, EvidenceRenderers } from '../types';
 export interface EvidenceSlotProps {
   evidence: Evidence;
   /** Renderers keyed by evidence kind. Kinds without one are shown as formatted JSON. */
-  renderers?: EvidenceRenderers;
+  renderers?: EvidenceRenderers | undefined;
 }
 
 /** Shows one claim's evidence: the app's renderer for its kind, or the raw data. */
