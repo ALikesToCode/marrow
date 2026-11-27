@@ -561,7 +561,7 @@
   gap: var(--marrow-gap);
 }
 
-/* Wide screens: the spec and the agent run side by side. */
+/* Wide screens: where each criterion stands on the left, the agent run and the spec beside it. */
 @media (min-width: 60rem) {
   .marrow-job-detail__body {
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
@@ -571,12 +571,18 @@
     grid-column: 1 / -1;
   }
 
-  .marrow-job-detail__body > .marrow-job-detail__spec {
+  .marrow-job-detail__body > .marrow-overview {
     grid-column: 1;
+    grid-row: span 2;
+    align-self: start;
   }
 
-  .marrow-job-detail__body > .marrow-job-detail__spec + .marrow-run {
+  .marrow-job-detail__body > :is(.marrow-run, .marrow-job-detail__spec) {
     grid-column: 2;
+  }
+
+  .marrow-job-detail__body:not(:has(> .marrow-overview)) > :is(.marrow-run, .marrow-job-detail__spec) {
+    grid-column: 1 / -1;
   }
 }
 
@@ -589,7 +595,8 @@
 }
 
 .marrow-job-detail__spec,
-.marrow-run {
+.marrow-run,
+.marrow-overview {
   padding: 1rem 1.125rem;
   border: 1px solid var(--marrow-border);
   border-radius: var(--marrow-radius);
@@ -615,6 +622,67 @@
 
 .marrow-run > .marrow-button {
   justify-self: start;
+}
+
+/* Where each criterion stands: the first thing on a job, so the decision leads. */
+
+.marrow-overview {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.marrow-overview__list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: marrow-overview;
+}
+
+.marrow-overview__item {
+  display: grid;
+  grid-template-columns: 1.75rem minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.125rem 0.75rem;
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--marrow-border);
+  counter-increment: marrow-overview;
+}
+
+.marrow-overview__item::before {
+  content: counter(marrow-overview);
+  color: var(--marrow-muted);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.marrow-overview__link {
+  font-family: var(--marrow-reading-font);
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+}
+
+.marrow-overview__link:hover {
+  text-decoration-color: currentColor;
+}
+
+.marrow-overview__why {
+  grid-column: 2 / -1;
+  margin: 0;
+  color: var(--marrow-danger);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+@media (max-width: 40rem) {
+  .marrow-overview__item {
+    grid-template-columns: 1.5rem minmax(0, 1fr);
+  }
+
+  .marrow-overview__item > .marrow-badge {
+    grid-column: 2;
+    justify-self: start;
+    white-space: normal;
+  }
 }
 
 /* Criteria */
@@ -992,7 +1060,8 @@
   .marrow-claim,
   .marrow-queue__job > section,
   .marrow-job-detail__spec,
-  .marrow-run {
+  .marrow-run,
+  .marrow-overview {
     padding-inline: 0.75rem;
   }
 

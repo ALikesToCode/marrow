@@ -50,6 +50,11 @@ export function claimAnchorId(claimId: string): string {
   return `marrow-claim-${claimId}`;
 }
 
+/** The element id of a criterion on the job detail screen, for links to it. */
+export function criterionAnchorId(criterionId: string): string {
+  return `marrow-criterion-${criterionId}`;
+}
+
 /** Default link to a job's detail screen: `/jobs/<id>`. Apps with a router pass their own. */
 export function defaultJobHref(jobId: string): string {
   return `/jobs/${encodeURIComponent(jobId)}`;
