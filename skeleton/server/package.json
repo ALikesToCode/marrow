@@ -13,10 +13,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@marrow/core": "workspace:*",
     "hono": "^4.7.11"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "fast-check": "^3.23.2",
     "typescript": "^7.0.2",
     "vitest": "^3.2.4"
   }
