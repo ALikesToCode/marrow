@@ -476,8 +476,13 @@
     padding: 0.625rem 0.75rem;
   }
 
+}
+
+/* Only below a phone's usual width may a status wrap, and then it drops the pill shape. */
+@media (max-width: 22.5rem) {
   .marrow-table .marrow-badge {
     white-space: normal;
+    border-radius: var(--marrow-radius);
   }
 }
 
