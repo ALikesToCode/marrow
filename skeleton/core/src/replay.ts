@@ -278,13 +278,48 @@ function applyCheckResult(
   return ok(finalize(next));
 }
 
+/**
+ * Applies a verdict under the same guards recordVerdict uses, so a log can never hold a verdict
+ * that the command would have refused: the job is not done, the claim exists and is awaiting
+ * review, a reviewer is named, and the self-review flag says truly whether the reviewer is the
+ * submitter. The gate policy itself (roles, whether self-review is allowed) belongs to the app
+ * and is not in the log, so it is enforced by the command only.
+ */
 function applyVerdict(
   state: Readonly<JobState>,
   event: VerdictRecordedEvent,
 ): Result<JobState, AppError> {
+  if (state.status === 'done') {
+    return err({ code: 'JOB_DONE', message: 'the job is already done, so it takes no more verdicts' });
+  }
   const next = cloneState(state);
   const found = findClaim(next, event.claimId);
   if (!found.ok) return found;
+  const { claim } = found.value;
+  if (claim.status === 'accepted' || claim.status === 'returned') {
+    return err({
+      code: 'CLAIM_ALREADY_DECIDED',
+      message: `claim ${claim.id} is already ${claim.status}; a claim with a verdict cannot be reviewed again`,
+    });
+  }
+  if (claim.status !== 'awaiting_review') {
+    return err({
+      code: 'CLAIM_NOT_AWAITING_REVIEW',
+      message: `claim ${claim.id} is not awaiting review; its status is ${claim.status}`,
+    });
+  }
+  const reviewer = event.verdict.reviewerIdentity;
+  if (typeof reviewer !== 'string' || reviewer.trim() === '') {
+    return err({ code: 'IDENTITY_MISSING', message: `the verdict on claim ${claim.id} names no reviewer` });
+  }
+  if (event.verdict.selfReviewed !== (reviewer === claim.submitterIdentity)) {
+    return err({
+      code: 'SELF_REVIEW_FORBIDDEN',
+      message: event.verdict.selfReviewed
+        ? `the verdict on claim ${claim.id} is marked as a self-review, but its reviewer did not submit the claim`
+        : `the verdict on claim ${claim.id} is by the claim's own submitter but is not marked as a self-review`,
+    });
+  }
   found.value.claim.verdict = { ...event.verdict };
   found.value.claim.status = deriveClaimStatus(
     found.value.claim,

@@ -276,6 +276,90 @@ describe('applyEvent', () => {
       expect(claim?.verdict?.decision).toBe('return');
       expect(claim?.status).toBe('returned');
     });
+
+    it('refuses a verdict on a claim that does not exist', () => {
+      const result = applyEvent(stateAwaitingReview(), makeVerdictRecorded('accept', { claimId: 'no-such-claim' }));
+      expect(!result.ok && result.error.code).toBe('CLAIM_NOT_FOUND');
+    });
+
+    it('refuses a verdict on a claim whose checks have not all passed', () => {
+      expect(applyEvent(stateWithClaim(), makeVerdictRecorded('accept'))).toMatchObject({
+        ok: false,
+        error: { code: 'CLAIM_NOT_AWAITING_REVIEW' },
+      });
+      const rejected = applyEvent(stateWithClaim(), makeCheckResult('check-1', false));
+      if (!rejected.ok) throw new Error(rejected.error.message);
+      expect(applyEvent(rejected.value, makeVerdictRecorded('accept'))).toMatchObject({
+        ok: false,
+        error: { code: 'CLAIM_NOT_AWAITING_REVIEW' },
+      });
+    });
+
+    it('refuses a second verdict on a decided claim', () => {
+      const twoCriteria = makeSpecCreated({ criteria: [{ id: 'c1', wording: 'Criterion 1' }, { id: 'c2', wording: 'Criterion 2' }] });
+      const decided = replayLog([
+        twoCriteria,
+        makeClaimSubmitted(),
+        makeCheckResult('check-1', true),
+        makeCheckResult('check-2', true),
+        makeVerdictRecorded('return'),
+      ]);
+      if (!decided.ok) throw new Error(decided.error.message);
+      const again = applyEvent(decided.value, makeVerdictRecorded('accept', { id: 'evt-v2' }));
+      expect(!again.ok && again.error.code).toBe('CLAIM_ALREADY_DECIDED');
+    });
+
+    it('refuses a verdict on a retired claim', () => {
+      const retired = applyEvent(stateAwaitingReview(), {
+        kind: 'criterion-changed',
+        id: 'evt-chg',
+        occurredAt: '2024-01-10T00:00:00.000Z',
+        jobId: 'job-1',
+        criterionId: 'c1',
+        previousWording: 'Criterion 1',
+        newWording: 'Revised criterion',
+      });
+      if (!retired.ok) throw new Error(retired.error.message);
+      const result = applyEvent(retired.value, makeVerdictRecorded('accept'));
+      expect(!result.ok && result.error.code).toBe('CLAIM_NOT_AWAITING_REVIEW');
+    });
+
+    it('refuses a verdict on a done job', () => {
+      const twoClaims = replayLog([
+        makeSpecCreated(),
+        makeClaimSubmitted(),
+        makeCheckResult('check-1', true),
+        makeCheckResult('check-2', true),
+        makeClaimSubmitted({ id: 'evt-5b', claimId: 'claim-2' }),
+        makeCheckResult('check-1', true, { id: 'evt-cr-1b', claimId: 'claim-2' }),
+        makeCheckResult('check-2', true, { id: 'evt-cr-2b', claimId: 'claim-2' }),
+        makeVerdictRecorded('accept'),
+      ]);
+      if (!twoClaims.ok) throw new Error(twoClaims.error.message);
+      expect(twoClaims.value.status).toBe('done');
+      const late = applyEvent(twoClaims.value, makeVerdictRecorded('return', { id: 'evt-v2', claimId: 'claim-2' }));
+      expect(!late.ok && late.error.code).toBe('JOB_DONE');
+    });
+
+    it('refuses a verdict whose self-review flag does not match who reviewed', () => {
+      const hidden = makeVerdictRecorded('accept');
+      hidden.verdict = { ...hidden.verdict, reviewerIdentity: 'agent@test', selfReviewed: false };
+      expect(applyEvent(stateAwaitingReview(), hidden)).toMatchObject({ ok: false, error: { code: 'SELF_REVIEW_FORBIDDEN' } });
+
+      const claimed = makeVerdictRecorded('accept');
+      claimed.verdict = { ...claimed.verdict, selfReviewed: true };
+      expect(applyEvent(stateAwaitingReview(), claimed)).toMatchObject({ ok: false, error: { code: 'SELF_REVIEW_FORBIDDEN' } });
+
+      const honest = makeVerdictRecorded('accept');
+      honest.verdict = { ...honest.verdict, reviewerIdentity: 'agent@test', selfReviewed: true };
+      expect(applyEvent(stateAwaitingReview(), honest).ok).toBe(true);
+    });
+
+    it('refuses a verdict with no reviewer identity', () => {
+      const anonymous = makeVerdictRecorded('accept');
+      anonymous.verdict = { ...anonymous.verdict, reviewerIdentity: '  ' };
+      expect(applyEvent(stateAwaitingReview(), anonymous)).toMatchObject({ ok: false, error: { code: 'IDENTITY_MISSING' } });
+    });
   });
 
   describe('unknown event kind', () => {

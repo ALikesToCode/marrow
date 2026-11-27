@@ -212,3 +212,33 @@ describe('Property 17 — a criterion change retires its claims for good', () =>
     );
   });
 });
+
+describe('Property 18 — replay takes only the verdicts recordVerdict could have recorded', () => {
+  it('a verdict event applies exactly when the command would allow it and its self-review flag is true', () => {
+    const permissive: AppDefinition = { ...makeAppDef(), gatePolicy: { allowedRoles: ['reviewer'], allowSelfReview: true } };
+    fc.assert(
+      fc.property(arbWalk, (steps) => {
+        walk(steps, ({ after }) => {
+          for (const claim of after.criteria.flatMap((criterion) => criterion.claims)) {
+            for (const identity of [claim.submitterIdentity, 'reviewer-1']) {
+              for (const selfReviewed of [true, false]) {
+                const command = recordVerdict(after, permissive, claim.id, { identity, role: 'reviewer' }, 'accept', null, 'evt-forged', NOW);
+                const event: JobEvent = {
+                  kind: 'verdict-recorded',
+                  id: 'evt-forged',
+                  occurredAt: NOW,
+                  jobId: after.id,
+                  claimId: claim.id,
+                  verdict: { decision: 'accept', reviewerIdentity: identity, reason: null, selfReviewed, recordedAt: NOW },
+                };
+                const honest = selfReviewed === (identity === claim.submitterIdentity);
+                expect(applyEvent(after, event).ok).toBe(command.ok && honest);
+              }
+            }
+          }
+        });
+      }),
+      { numRuns: 200 },
+    );
+  });
+});
