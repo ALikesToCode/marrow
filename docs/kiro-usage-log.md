@@ -115,4 +115,16 @@ Kiro produced, what was changed afterwards and why.
   - The done-checker runs its checks on a fresh clone of the committed work, against a base pinned to
     a commit hash.
   - Whole workspace: 688 tests pass.
+- A second review, outside Kiro, confirmed that 15 of those findings were closed and that the
+  sixteenth, a stuck run, was closed in the API only. It found new gaps:
+  - a done-checker task's claims could each be proven on a different commit;
+  - a committed symlink let the tests read files that were never committed;
+  - a run interrupted by a demo reset could still write claims;
+  - rule params were never validated.
+  All were fixed with regression tests: the claims of a task must now be about one commit, symlinks
+  pointing out of the clone are rejected, a run stops writing once it is no longer the job's current
+  run, and apps declare the params each rule takes. A design pass gave the two apps distinct themes
+  on the shared screens, and the README, write-up draft and demo script were written. Whole
+  workspace: 750 tests pass. None of this round touched `.kiro/`, so the skeleton's design document
+  does not list the error codes added since.
 
