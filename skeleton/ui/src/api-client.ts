@@ -119,6 +119,10 @@ export interface ApiClient {
 
 const HEADER_SAFE = /^[\x20-\x7E]*$/;
 
+/**
+ * Creates the client the screens use. Create it once, outside render: the
+ * screens start fetching again whenever they get a different client.
+ */
 export function createApiClient(config: ApiClientConfig): ApiClient {
   const base = config.baseUrl.replace(/\/+$/, '');
   const doFetch =
