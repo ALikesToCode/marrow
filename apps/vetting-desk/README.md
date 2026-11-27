@@ -4,8 +4,9 @@ A desk where a programme officer vets deliverables, such as training modules, mo
 visit summaries, against a checklist. It is the first of two apps built on the Marrow skeleton.
 
 The officer who writes a checklist gives each item a rule: the kind of evidence it takes, and where
-in the deliverable the checks look. An agent reads each deliverable and claims each item with the
-kind of evidence its rule names; the server refuses any other kind. The server then checks every
+in the deliverable the checks look. Every claim on an item with no rule is turned away. An agent
+reads each deliverable and claims each item with the kind of evidence its rule names; the server
+refuses any other kind. The server then checks every
 claim against the deliverable itself. It turns a claim away when the quote is not in the
 deliverable or not in the section the rule names, when the agent's figures are not the column the
 rule names or that column does not add up to the total the deliverable states, or when the date the
@@ -39,9 +40,13 @@ Set `VETTING_DESK_API_PORT`, `VETTING_DESK_WEB_PORT` or `VETTING_DESK_DB` to cha
 Ctrl+C stops both.
 
 The API answers only requests addressed to `127.0.0.1` or `localhost` on those two ports, and,
-when a browser sends an `Origin`, only from pages on them (`src/local-guard.ts`). A page on another
-site, or on another local server, is refused with 403, and so is a request whose host name has been
-pointed at this machine (DNS rebinding).
+when a browser sends an `Origin`, only from pages on them (`src/local-guard.ts`). A request whose
+`Origin` is another site or another local server is refused with 403, and so is any request whose
+host name has been pointed at this machine (DNS rebinding).
+
+The server stores the sample jobs only when they are not in its database yet. A
+`data/vetting-desk.sqlite` from before checklist items had rules keeps sample jobs with no rules,
+and every claim on them is turned away. Delete `data/`, or run `dev:demo` and reset once.
 
 ### The demo
 

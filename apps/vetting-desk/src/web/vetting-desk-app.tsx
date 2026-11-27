@@ -64,9 +64,9 @@ export function VettingDeskApp() {
           </nav>
         </div>
         <p className="vd-intro">
-          Each deliverable comes with a checklist, and each item has a rule from the officer who wrote it: the
-          kind of evidence it takes and where in the deliverable to look. An agent reads the deliverable and
-          claims each item with that kind of evidence. Checks read the deliverable itself and turn away a claim
+          Each deliverable comes with a checklist. The officer who writes it gives each item a rule: the kind of
+          evidence it takes and where in the deliverable to look. Every claim on an item with no rule is turned
+          away. An agent reads the deliverable and claims each item with the kind of evidence its rule names. Checks read the deliverable itself and turn away a claim
           whose quote is not in the section the rule names, whose figures are not the column the rule names or
           do not add up to the stated total, or whose date, read after the label the rule names, is after the
           due date. You decide every claim that is left: accept it, or return it with a reason. A deliverable is

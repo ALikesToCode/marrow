@@ -5,9 +5,11 @@ import { deliverableText } from '../sample';
 
 /**
  * How each evidence kind is shown to the officer. The deliverable comes from the evidence's
- * citation, which the cites-job-deliverable check holds to the job spec, and a quote is placed as
- * the quote check places it (findQuotes and regionOf). A renderer sees only the evidence, not the
- * item's rule, so it shows what the agent gives; the check results say what the deliverable gives.
+ * citation, which the cites-job-deliverable check holds to the job spec. A renderer sees only the
+ * evidence, not the item's rule, so it shows what the agent gives; the check results say what the
+ * deliverable gives. A quote is shown at the first place it sits within one section (findQuotes
+ * and regionOf). When the rule names a section and the passage also appears earlier in another
+ * one, the quote check uses the place in the rule's section, and its result names that section.
  */
 export const evidenceRenderers: EvidenceRenderers = {
   'quoted-passage': (evidence) => <QuotedPassage evidence={evidence} />,
@@ -148,7 +150,8 @@ function InDeliverable(props: { deliverable: string | null; quote: string | null
   }
   const title = documentTitle(text) ?? deliverable ?? 'the deliverable';
   const matches = quote === null ? [] : findQuotes(text, quote);
-  // The same reading as the quote check: the first place the passage sits within one section.
+  // The first place the passage sits within one section, as the quote check finds it when the
+  // rule names no section.
   const placed = matches.flatMap((span) => {
     const region = regionOf(text, span);
     return region === null ? [] : [{ span, region }];
