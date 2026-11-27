@@ -59,8 +59,8 @@ describe('tables', () => {
   it('reads the numeric columns of a table, leaving out the total row', () => {
     const columns = numericColumns(report, findSection(report, 'Training delivered')!);
     expect(columns).toEqual([
-      { name: 'Sessions held', rowLabels: ['Aldermere', 'Brackenholt', 'Corrowick'], values: [6, 4, 5] },
-      { name: 'Teachers trained', rowLabels: ['Aldermere', 'Brackenholt', 'Corrowick'], values: [148, 86, 121] },
+      { name: 'Sessions held', labelHeading: 'District', rowLabels: ['Aldermere', 'Brackenholt', 'Corrowick'], values: [6, 4, 5] },
+      { name: 'Teachers trained', labelHeading: 'District', rowLabels: ['Aldermere', 'Brackenholt', 'Corrowick'], values: [148, 86, 121] },
     ]);
   });
 

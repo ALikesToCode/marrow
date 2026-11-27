@@ -112,6 +112,8 @@ export function sectionAt(text: string, offset: number): Section | undefined {
 export interface TableColumn {
   /** The column's heading cell. */
   name: string;
+  /** The heading of the table's first column, such as "District". */
+  labelHeading: string;
   /** The first cell of each row, such as a district name. */
   rowLabels: string[];
   values: number[];
@@ -157,7 +159,7 @@ function columnsOf(table: string[][]): TableColumn[] {
   header.forEach((name, index) => {
     const values = body.map((row) => parseFigure(row[index] ?? ''));
     if (values.every((value): value is number => value !== null)) {
-      columns.push({ name, rowLabels: body.map((row) => row[0] ?? ''), values });
+      columns.push({ name, labelHeading: header[0] ?? '', rowLabels: body.map((row) => row[0] ?? ''), values });
     }
   });
   return columns;
