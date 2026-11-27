@@ -7,8 +7,11 @@ records a verdict.
 - `JobList`: every job with its id, title and status. Polls every 30 seconds.
 - `ReviewQueue`: jobs with claims awaiting review, each claim with its evidence, checks and the
   verdict form. Polls every 5 seconds and refetches at once after a verdict.
-- `JobDetail`: one job's spec, agent run, criteria and claims, with the verdict form on claims
-  awaiting review. Polls every 5 seconds until the job is done.
+- `JobDetail`: one job, opening with a summary of where each criterion stands (each linking to its
+  criterion, with the names of the checks that failed), then its agent run, spec, criteria and
+  claims, with the verdict form on claims awaiting review. On a job left running it offers to start
+  a new run, which the server allows only once the run is older than its time limit. Polls every 5
+  seconds until the job is done.
 
 ## Wiring it into an app
 
@@ -48,9 +51,32 @@ const client = createApiClient({ baseUrl: '/api', getActingAs: actingAs.get });
   `JobDetail` when the claim id is not in the URL fragment.
 - Wording comes from `LabelsProvider`. Any key the app leaves out falls back to `DEFAULT_LABELS`.
   Spec fields, checks and evidence kinds can be named with `field.<name>`, `check.<name>` and
-  `evidenceKind.<name>` keys.
-- `styles.css` is plain CSS driven by custom properties (`--marrow-*` and `--focus-ring`). Override
-  them, or leave the file out and style the `marrow-*` classes yourself.
+  `evidenceKind.<name>` keys. The job summary uses `overviewHeading` (default "Where each
+  criterion stands") and `overviewFailedChecks` (default "Failed:", before the failed checks'
+  names). The offer of a new run uses `replaceRunHint` and `replaceRunButton` (default "Start a new
+  run").
+
+## Theming
+
+`styles.css` is plain CSS. Every colour, font and size it uses is a custom property, so an app
+gives the screens its own look by setting them on `:root` and never needs a selector into the
+`marrow-*` classes. The defaults sit in `:where(:root)`, so any app rule wins. Newer tokens fall
+back to older ones (`--marrow-link` to `--marrow-accent`, `--marrow-card-bg` to `--marrow-bg`), so
+an app that sets only the older ones still gets a consistent look. The vetting desk and the
+done-checker each set their own in `src/web/styles.css`.
+
+| Group | Custom properties |
+| --- | --- |
+| Type | `--marrow-font`, `--marrow-mono`, `--marrow-heading-font`, `--marrow-heading-weight`, `--marrow-heading-tracking`, `--marrow-reading-font` (criterion wording and quotes), `--marrow-label-font`, `--marrow-label-size`, `--marrow-label-transform`, `--marrow-label-tracking`, `--marrow-font-size`, `--marrow-line-height`, `--marrow-title-size` |
+| Colour | `--marrow-text`, `--marrow-muted`, `--marrow-bg`, `--marrow-surface`, `--marrow-border`, `--marrow-control-border`, `--marrow-accent`, `--marrow-accent-text`, `--marrow-link`, and a text and background pair for each status: `--marrow-danger`, `--marrow-success`, `--marrow-attention` and `--marrow-neutral`, each with a `-bg` partner |
+| Cards and code | `--marrow-card-bg`, `--marrow-card-shadow`, `--marrow-code-bg`, `--marrow-code-text` |
+| Check reasons | `--marrow-check-reason-font`, `-size`, `-space`, `-bg`, `-text` and `-pad`, for the reason under each check's name. The done-checker sets them to show reasons as code blocks |
+| Demo controls | `--marrow-demo-bg` and `--marrow-demo-border`, for the "Act as" switch, so it stands apart from the product |
+| Shape | `--marrow-radius`, `--marrow-gap`, `--marrow-screen-max`, and `--focus-ring` for the focus outline |
+
+Two more are optional and have no default in `:root`: `--marrow-field-font` and
+`--marrow-field-size`, for the values in the job spec's field list. Leave `styles.css` out to style the
+`marrow-*` classes yourself.
 
 ## Run the checks
 
