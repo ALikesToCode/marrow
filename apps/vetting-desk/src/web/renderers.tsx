@@ -105,9 +105,12 @@ function FigureSum({ evidence }: { evidence: Evidence }) {
   );
 }
 
+/** The date the agent gives, and where the deliverable writes that date, if it does. */
 function DatedPassage({ evidence }: { evidence: Evidence }) {
   const date = textField(evidence, 'date');
-  const quote = textField(evidence, 'quote');
+  const deliverable = textField(evidence, 'deliverable');
+  const text = deliverable === null ? undefined : deliverableText(deliverable);
+  const written = date === null || text === undefined ? null : [longDate(date), date].find((form) => findQuote(text, form) !== null);
   return (
     <div className="vd-evidence">
       <dl className="vd-pairs">
@@ -116,9 +119,12 @@ function DatedPassage({ evidence }: { evidence: Evidence }) {
           <dd>{date === null ? 'none' : longDate(date)}</dd>
         </div>
       </dl>
-      <p className="vd-hint">The checks compare it with the due date in the job spec, not with any date the agent supplies.</p>
-      <Quote quote={quote} />
-      <InDeliverable deliverable={textField(evidence, 'deliverable')} quote={quote} />
+      <p className="vd-hint">
+        The checks do not take this date on trust. They read the date written after the label this item's rule
+        names, such as "Submitted", from the deliverable itself, and compare that date with the due date in the
+        job spec.
+      </p>
+      <InDeliverable deliverable={deliverable} quote={written ?? (date === null ? null : longDate(date))} what="date" />
     </div>
   );
 }
@@ -133,7 +139,8 @@ function Quote({ quote, lead = 'The agent quotes:' }: { quote: string | null; le
 }
 
 /** The deliverable's text around the quote, with the quote highlighted, or a plain notice. */
-function InDeliverable({ deliverable, quote }: { deliverable: string | null; quote: string | null }) {
+function InDeliverable(props: { deliverable: string | null; quote: string | null; what?: 'passage' | 'date' }) {
+  const { deliverable, quote, what = 'passage' } = props;
   const text = deliverable === null ? undefined : deliverableText(deliverable);
   if (text === undefined) {
     return <p className="vd-notice">The deliverable this evidence cites is not on file, so it cannot be shown here.</p>;
@@ -144,7 +151,7 @@ function InDeliverable({ deliverable, quote }: { deliverable: string | null; quo
     return (
       <>
         <p className="vd-notice vd-notice--missing">
-          <strong>Not found.</strong> This passage does not appear anywhere in "{title}".
+          <strong>Not found.</strong> This {what} does not appear anywhere in "{title}".
         </p>
         <WholeDeliverable title={title} text={text} />
       </>
@@ -156,8 +163,8 @@ function InDeliverable({ deliverable, quote }: { deliverable: string | null; quo
   return (
     <figure className="vd-excerpt">
       <figcaption>
-        <strong>Found</strong> in "{title}"{section ? `, under "${section.title}"` : ''}. The quoted passage is
-        highlighted.
+        <strong>Found</strong> in "{title}"{section ? `, under "${section.title}"` : ''}.{' '}
+        {what === 'date' ? 'The date is highlighted.' : 'The quoted passage is highlighted.'}
       </figcaption>
       <Highlighted
         label={`Excerpt from "${title}"`}

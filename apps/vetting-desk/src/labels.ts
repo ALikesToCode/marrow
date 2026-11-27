@@ -44,6 +44,6 @@ export const OFFICER_WORDING: Readonly<Record<string, string>> = {
   'check.figures-match-table': 'Figures are the column the rule names',
   'check.total-is-stated': 'Total is the one the deliverable states',
   'check.figures-add-up': "The deliverable's column adds up to its stated total",
-  'check.date-matches-quote': 'Date is the one quoted',
-  'check.on-or-before-due-date': 'Date is on or before the due date',
+  'check.date-matches-document': 'Date is the one written after the label the rule names',
+  'check.on-or-before-due-date': "The deliverable's date is on or before the due date",
 };

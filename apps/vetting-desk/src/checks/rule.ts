@@ -68,9 +68,29 @@ export function sumRule(criterion: Readonly<Criterion>): Lookup<SumRule> {
   return { ok: true, value: { section, column, total } };
 }
 
+/** Which date a date-not-after item compares with the due date, as the officer set it. */
+export interface DateRule {
+  /** The words written just before the date, such as "Submitted". */
+  label: string;
+}
+
+export function dateRule(criterion: Readonly<Criterion>): Lookup<DateRule> {
+  const params = ruleParams(criterion, 'date-not-after');
+  if (!params.ok) return params;
+  const label = textParam(params.value, 'label');
+  if (label === null) {
+    return {
+      ok: false,
+      reason: 'This item\'s rule does not name the label written just before the date, such as "Submitted" (param "label").',
+    };
+  }
+  return { ok: true, value: { label } };
+}
+
 /** What each evidence kind needs from its rule's params, beyond the kind itself. */
 const READERS: Readonly<Record<string, (criterion: Readonly<Criterion>) => Lookup<unknown>>> = {
   'figure-sum': sumRule,
+  'date-not-after': dateRule,
 };
 
 /**

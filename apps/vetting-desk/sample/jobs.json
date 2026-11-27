@@ -30,7 +30,7 @@
       "createdBy": "officer-1",
       "criteria": [
         { "id": "oct-ontime", "wording": "The report was submitted on or before the due date.",
-          "rule": { "evidenceKind": "date-not-after", "params": {} } },
+          "rule": { "evidenceKind": "date-not-after", "params": { "label": "Submitted" } } },
         { "id": "oct-totals", "wording": "The district figures add up to the stated total of teachers trained.",
           "rule": { "evidenceKind": "figure-sum", "params": { "section": "Training delivered", "column": "Teachers trained", "totalRow": "Total" } } },
         { "id": "oct-target", "wording": "The report compares teachers trained with the monthly target.",

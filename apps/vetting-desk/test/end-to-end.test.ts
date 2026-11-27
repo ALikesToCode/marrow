@@ -177,6 +177,60 @@ describe('the vetting desk API, end to end on memory storage', () => {
     ]);
   });
 
+  it('compares the date the deliverable gives after the label the rule names, not a date the agent picks', async () => {
+    const app = await demoApi();
+    const module3 = SAMPLE_JOBS.find((job) => job.id === 'job-module-3')!;
+    const created = await call(app, 'POST', '/api/jobs', {
+      as: OFFICER,
+      body: {
+        spec: {
+          title: 'Vet Module 3 against a due date of 1 October',
+          fields: { deliverable: module3.deliverable, deliverableCode: module3.deliverableCode, dueDate: '2026-10-01' },
+        },
+        criteria: [
+          {
+            wording: 'The module was submitted on or before the due date.',
+            rule: { evidenceKind: 'date-not-after', params: { label: 'Submitted' } },
+          },
+        ],
+      },
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const job = await getJob(app, created.body.jobId);
+    const ontime = job.criteria[0]!;
+    // The module was submitted on 12 October; 28 September is the field trial.
+    const submitted = await call(app, 'POST', `/api/jobs/${job.id}/claims`, {
+      as: AGENT,
+      body: {
+        criterionId: ontime.id,
+        criterionWording: ontime.wording,
+        evidence: {
+          evidenceKind: 'date-not-after',
+          payload: {
+            deliverable: module3.deliverable,
+            date: '2026-09-28',
+            quote: 'The module was trialled with 42 teachers from 6 schools in Aldermere district on 28 September 2026.',
+          },
+        },
+      },
+    });
+    expect(submitted.status, JSON.stringify(submitted.body)).toBe(201);
+    expect(submitted.body.claimStatus).toBe('rejected_by_check');
+    const claim = latest(criterion(await getJob(app, job.id), ontime.id))!;
+    expect(claim.checkResults.filter((result) => !result.passed)).toEqual([
+      {
+        checkName: 'date-matches-document',
+        passed: false,
+        reason: 'The evidence gives 28 September 2026, but deliverable D-014 gives "Submitted 12 October 2026".',
+      },
+      {
+        checkName: 'on-or-before-due-date',
+        passed: false,
+        reason: '12 October 2026, the date after "Submitted" in deliverable D-014, is after the due date of 1 October 2026 set in the job spec.',
+      },
+    ]);
+  });
+
   it('turns away every claim on a criterion created with no rule', async () => {
     const app = await demoApi();
     const october = SAMPLE_JOBS.find((job) => job.id === 'job-october-report')!;
@@ -352,7 +406,7 @@ describe('the vetting desk API, end to end on memory storage', () => {
     expect(ontime.checkResults.find((result) => !result.passed)).toEqual({
       checkName: 'on-or-before-due-date',
       passed: false,
-      reason: '4 November 2026 is after the due date of 3 November 2026 set in the job spec.',
+      reason: '4 November 2026, the date after "Submitted" in deliverable D-021, is after the due date of 3 November 2026 set in the job spec.',
     });
   });
 

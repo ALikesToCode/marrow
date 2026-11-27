@@ -1,5 +1,5 @@
 import type { AppDefinition } from '@marrow/core';
-import { dateMatchesQuote, onOrBeforeDueDate } from './checks/date-checks';
+import { dateMatchesDocument, onOrBeforeDueDate } from './checks/date-checks';
 import { citesJobDeliverable, quoteInDeliverable } from './checks/deliverable-checks';
 import { figuresAddUp, figuresMatchTable, sectionExists, totalIsStated } from './checks/figure-checks';
 import { criterionHasRule } from './checks/rule';
@@ -31,7 +31,7 @@ export const vettingDesk: AppDefinition = {
   evidenceKinds: {
     'quoted-passage': [criterionHasRule, citesJobDeliverable, quoteInDeliverable],
     'figure-sum': [criterionHasRule, citesJobDeliverable, sectionExists, figuresMatchTable, totalIsStated, figuresAddUp],
-    'date-not-after': [criterionHasRule, citesJobDeliverable, quoteInDeliverable, dateMatchesQuote, onOrBeforeDueDate],
+    'date-not-after': [criterionHasRule, citesJobDeliverable, dateMatchesDocument, onOrBeforeDueDate],
   },
 
   // Only an officer decides, never on their own claim. The agent's identity always acts with the

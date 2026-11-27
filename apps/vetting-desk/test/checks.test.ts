@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Check, CheckResult, Criterion, Evidence, JobState } from '@marrow/core';
-import { dateMatchesQuote, onOrBeforeDueDate } from '../src/checks/date-checks';
+import { dateMatchesDocument, onOrBeforeDueDate } from '../src/checks/date-checks';
 import { citesJobDeliverable, quoteInDeliverable } from '../src/checks/deliverable-checks';
 import { figuresAddUp, figuresMatchTable, sectionExists, totalIsStated } from '../src/checks/figure-checks';
 import { criterionHasRule } from '../src/checks/rule';
@@ -27,6 +27,11 @@ const moduleDuration = { deliverable: MODULE_FILE, parts: [30, 45, 40, 45, 20], 
 /** The sample rules: Teachers trained with its Total row, and Minutes with the total after "The module runs for". */
 const totalsRule = sampleCriterion(OCTOBER, 'oct-totals');
 const durationRule = sampleCriterion(MODULE, 'm3-duration');
+
+/** The October report's "Submitted" date, and the same rule on a Module 3 item. */
+const submitted = { deliverable: OCTOBER_FILE, date: '2026-11-04' };
+const ontimeRule = sampleCriterion(OCTOBER, 'oct-ontime');
+const moduleSubmittedRule = sampleCriterion(MODULE, 'm3-trial', { evidenceKind: 'date-not-after', params: { label: 'Submitted' } });
 
 describe('criterion-has-rule', () => {
   it('passes evidence of the kind the rule names', async () => {
@@ -339,64 +344,88 @@ describe('figures-add-up', () => {
   });
 });
 
-describe('date-matches-quote', () => {
-  const submitted = { deliverable: OCTOBER_FILE, quote: 'Submitted 4 November 2026', date: '2026-11-04' };
+describe('date-not-after rules', () => {
+  it('rejects a rule that names no label for the date', async () => {
+    const criterion = sampleCriterion(OCTOBER, 'oct-ontime', { evidenceKind: 'date-not-after', params: {} });
+    for (const check of [criterionHasRule, dateMatchesDocument, onOrBeforeDueDate]) {
+      const result = await run(check, evidence('date-not-after', submitted), snapshotFor(OCTOBER), criterion);
+      expect([check.name, result.passed]).toEqual([check.name, false]);
+      expect(result.reason, check.name).toMatch(/does not name the label written just before the date/);
+    }
+  });
+});
 
-  it('passes when the quoted passage gives the date', async () => {
-    const result = await run(dateMatchesQuote, evidence('date-not-after', submitted), snapshotFor(OCTOBER));
-    expect(result).toMatchObject({ passed: true, reason: 'The quoted passage gives 4 November 2026.' });
+describe('date-matches-document', () => {
+  it('passes the date the deliverable writes after the label the rule names', async () => {
+    const result = await run(dateMatchesDocument, evidence('date-not-after', submitted), snapshotFor(OCTOBER), ontimeRule);
+    expect(result).toEqual({
+      checkName: 'date-matches-document',
+      passed: true,
+      reason: 'Deliverable D-021 gives "Submitted 4 November 2026", the date the evidence gives.',
+    });
   });
 
-  it('rejects a date the quoted passage does not give, or a passage with no date', async () => {
-    const other = await run(
-      dateMatchesQuote,
-      evidence('date-not-after', { ...submitted, date: '2026-11-03' }),
-      snapshotFor(OCTOBER),
-    );
-    expect(other).toMatchObject({ passed: false, reason: 'The quoted passage gives 4 November 2026, not 3 November 2026.' });
+  it('rejects another date, even one the deliverable writes elsewhere and the evidence quotes', async () => {
+    // Module 3 was submitted on 12 October. 28 September is the field trial, in another section.
+    const trial = evidence('date-not-after', {
+      deliverable: MODULE_FILE,
+      date: '2026-09-28',
+      quote: 'The module was trialled with 42 teachers from 6 schools in Aldermere district on 28 September 2026.',
+    });
+    const result = await run(dateMatchesDocument, trial, snapshotFor(MODULE, { dueDate: '2026-10-01' }), moduleSubmittedRule);
+    expect(result).toMatchObject({
+      passed: false,
+      reason: 'The evidence gives 28 September 2026, but deliverable D-014 gives "Submitted 12 October 2026".',
+    });
+  });
+
+  it('rejects evidence with no date, and a label the deliverable writes no date after', async () => {
     const none = await run(
-      dateMatchesQuote,
-      evidence('date-not-after', { ...submitted, quote: 'Training continued in three districts' }),
+      dateMatchesDocument,
+      evidence('date-not-after', { deliverable: OCTOBER_FILE }),
       snapshotFor(OCTOBER),
+      ontimeRule,
     );
-    expect(none.passed).toBe(false);
-    expect(none.reason).toMatch(/contains no date/);
+    expect(none.reason).toBe('The evidence gives no date in the form YYYY-MM-DD. Deliverable D-021 gives "Submitted 4 November 2026".');
+    const version = sampleCriterion(OCTOBER, 'oct-ontime', { evidenceKind: 'date-not-after', params: { label: 'Deliverable' } });
+    const noDate = await run(dateMatchesDocument, evidence('date-not-after', submitted), snapshotFor(OCTOBER), version);
+    expect(noDate.reason).toBe('Deliverable D-021 has no date written straight after "Deliverable", the label this item\'s rule names.');
   });
 });
 
 describe('on-or-before-due-date', () => {
-  const submitted = { deliverable: OCTOBER_FILE, quote: 'Submitted 4 November 2026', date: '2026-11-04' };
-
-  it('passes a date before or on the due date in the job spec', async () => {
-    const before = await run(onOrBeforeDueDate, evidence('date-not-after', submitted), snapshotFor(OCTOBER));
-    expect(before).toMatchObject({ passed: true, reason: '4 November 2026 is on or before the due date of 5 November 2026.' });
+  it("passes when the deliverable's date is before or on the due date in the job spec", async () => {
+    const before = await run(onOrBeforeDueDate, evidence('date-not-after', submitted), snapshotFor(OCTOBER), ontimeRule);
+    expect(before).toMatchObject({
+      passed: true,
+      reason: '4 November 2026, the date after "Submitted" in deliverable D-021, is on or before the due date of 5 November 2026.',
+    });
     const onTheDay = await run(
       onOrBeforeDueDate,
       evidence('date-not-after', submitted),
       snapshotFor(OCTOBER, { dueDate: '2026-11-04' }),
+      ontimeRule,
     );
     expect(onTheDay.passed).toBe(true);
   });
 
-  it('rejects a date after the due date, whatever limit the evidence names', async () => {
-    const result = await run(
-      onOrBeforeDueDate,
-      evidence('date-not-after', { ...submitted, limit: '2026-12-31' }),
-      snapshotFor(OCTOBER, { dueDate: '2026-11-03' }),
-    );
+  it("compares the deliverable's own date, whatever date or limit the evidence gives", async () => {
+    const early = evidence('date-not-after', { deliverable: MODULE_FILE, date: '2026-09-28', limit: '2026-12-31' });
+    const result = await run(onOrBeforeDueDate, early, snapshotFor(MODULE, { dueDate: '2026-10-01' }), moduleSubmittedRule);
     expect(result).toEqual({
       checkName: 'on-or-before-due-date',
       passed: false,
-      reason: '4 November 2026 is after the due date of 3 November 2026 set in the job spec.',
+      reason: '12 October 2026, the date after "Submitted" in deliverable D-014, is after the due date of 1 October 2026 set in the job spec.',
     });
   });
 
-  it('rejects when the date is not a date', async () => {
+  it('rejects when the job spec has no due date', async () => {
     const result = await run(
       onOrBeforeDueDate,
-      evidence('date-not-after', { ...submitted, date: '4 November' }),
-      snapshotFor(OCTOBER),
+      evidence('date-not-after', submitted),
+      snapshotFor(OCTOBER, { dueDate: 'soon' }),
+      ontimeRule,
     );
-    expect(result.passed).toBe(false);
+    expect(result).toMatchObject({ passed: false, reason: 'The job spec has no due date to compare the date with.' });
   });
 });

@@ -246,19 +246,40 @@ const MONTHS = [
   'december',
 ];
 
-/** Every date written in the passage, as "YYYY-MM-DD": "4 November 2026" or "2026-11-04". */
-export function datesIn(passage: string): string[] {
-  const dates: string[] = [];
-  for (const match of passage.matchAll(/\b(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})\b/g)) {
-    const month = MONTHS.indexOf((match[2] ?? '').toLowerCase());
-    const iso = month < 0 ? null : isoDate(Number(match[3]), month + 1, Number(match[1]));
-    if (iso !== null) dates.push(iso);
+/** A date written in a deliverable, as "YYYY-MM-DD", and where it is written. */
+export interface WrittenDate {
+  date: string;
+  /** The label and the date after it, in the original text. */
+  span: Span;
+}
+
+/**
+ * Every date written straight after the label, such as "Submitted 4 November 2026",
+ * "Submitted: 2026-11-04" or "Submitted on 4 November 2026". The label matches as whole words,
+ * ignoring case and spacing. "Submitted by Larkspur" has no date after the label, so it is not one.
+ */
+export function labelledDates(text: string, label: string): WrittenDate[] {
+  const words = collapseSpaces(label)
+    .split(' ')
+    .filter((word) => word !== '')
+    .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (words.length === 0) return [];
+  const pattern = new RegExp(
+    `(?<![\\p{L}\\p{N}])${words.join('\\s+')}\\s*:?\\s*(?:on\\s+)?` +
+      `(?:(\\d{1,2})\\s+(\\p{L}+)\\s+(\\d{4})|(\\d{4})-(\\d{2})-(\\d{2}))(?![\\p{L}\\p{N}])`,
+    'giu',
+  );
+  const found: WrittenDate[] = [];
+  for (const match of text.matchAll(pattern)) {
+    const [, day, monthName, year, isoYear, isoMonth, isoDay] = match;
+    // An unknown month name gives month 0, which isoDate refuses.
+    const date =
+      monthName === undefined
+        ? isoDate(Number(isoYear), Number(isoMonth), Number(isoDay))
+        : isoDate(Number(year), MONTHS.indexOf(monthName.toLowerCase()) + 1, Number(day));
+    if (date !== null) found.push({ date, span: { start: match.index, end: match.index + match[0].length } });
   }
-  for (const match of passage.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) {
-    const iso = isoDate(Number(match[1]), Number(match[2]), Number(match[3]));
-    if (iso !== null) dates.push(iso);
-  }
-  return dates;
+  return found;
 }
 
 /** "YYYY-MM-DD" for a real calendar date, otherwise null. */

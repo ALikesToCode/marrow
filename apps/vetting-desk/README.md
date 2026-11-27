@@ -87,13 +87,14 @@ claim on it away. The job screen shows each item's rule.
 | --- | --- |
 | `quoted-passage` | the item has a rule for this kind; cites the job's deliverable; the quote is in the deliverable |
 | `figure-sum` | the item has a rule for this kind; cites the job's deliverable; the section the rule names exists; the agent's figures are exactly the column the rule names; the agent's total is the one the deliverable gives where the rule says (a table row, or the first figure after some words); the deliverable's own column adds up to that total |
-| `date-not-after` | the item has a rule for this kind; cites the job's deliverable; the quote is in the deliverable; the date is the one quoted; the date is on or before the due date in the job spec |
+| `date-not-after` | the item has a rule for this kind; cites the job's deliverable; the agent's date is the one the deliverable writes straight after the label the rule names; that date, read from the deliverable, is on or before the due date in the job spec |
 
 The params of each kind's rule:
 
 | Evidence kind | Params |
 | --- | --- |
 | `figure-sum` | `section`, the section that holds the table; `column`, the column to add up; and either `totalRow`, the label of the table's total row, or `totalPhrase`, the words just before the stated total |
+| `date-not-after` | `label`, the words written just before the date that counts, such as `Submitted`. A deliverable that gives more than one date after the label is turned away |
 
 A quote matches when it appears in the deliverable after every run of whitespace is collapsed to
 one space, because the deliverables are hard-wrapped.

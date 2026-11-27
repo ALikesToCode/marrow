@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
-  datesIn,
   documentTitle,
   figureAfter,
   findColumnWithFigures,
   findQuote,
   findQuotes,
   findSection,
+  labelledDates,
   longDate,
   matchingColumn,
   numericColumns,
@@ -105,9 +105,23 @@ describe('figures and dates in a passage', () => {
     expect(after('The total is\n\n40 teachers.', 'The total is')).toBeNull();
   });
 
-  it('reads written and ISO dates, and rejects impossible ones', () => {
-    expect(datesIn('Submitted 4 November 2026 and revised 2026-11-09')).toEqual(['2026-11-04', '2026-11-09']);
-    expect(datesIn('Submitted 31 November 2026')).toEqual([]);
+  it('reads the dates written straight after a label, in words or ISO form, ignoring case', () => {
+    const dates = (text: string, label: string) => labelledDates(text, label).map((found) => found.date);
+    expect(dates(report, 'Submitted')).toEqual(['2026-11-04']);
+    expect(dates(moduleText, 'submitted')).toEqual(['2026-10-12']);
+    expect(dates('Submitted: 2026-11-09. Revised on 10 November 2026.', 'Submitted')).toEqual(['2026-11-09']);
+    expect(dates('Date of  submission\non 3 November 2026', 'date of submission')).toEqual(['2026-11-03']);
+    expect(dates('Submitted 4 November 2026; resubmitted 9 November 2026', 'Submitted')).toEqual(['2026-11-04']);
+    expect(dates('Submitted 4 November 2026, Submitted 9 November 2026', 'Submitted')).toEqual(['2026-11-04', '2026-11-09']);
+  });
+
+  it('does not count a label with no date after it, or an impossible date', () => {
+    expect(labelledDates(report, 'Submitted by')).toEqual([]);
+    expect(labelledDates('Submitted 31 November 2026', 'Submitted')).toEqual([]);
+    expect(labelledDates('Submitted 4 Novembre 2026', 'Submitted')).toEqual([]);
+    expect(labelledDates('Submitted 4 November 2026', ' ')).toEqual([]);
+    const [found] = labelledDates(report, 'Submitted');
+    expect(report.slice(found!.span.start, found!.span.end)).toBe('Submitted 4 November 2026');
     expect(longDate('2026-11-05')).toBe('5 November 2026');
   });
 });

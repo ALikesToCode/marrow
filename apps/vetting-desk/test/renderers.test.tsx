@@ -56,6 +56,14 @@ describe('evidence renderers', () => {
     expect(html).toContain('Figures the agent read: the &quot;Sessions held&quot; column under &quot;Training delivered&quot;');
   });
 
+  it("highlights where the deliverable writes the agent's date, and says the checks read their own", () => {
+    const html = render({ evidenceKind: 'date-not-after', payload: { deliverable: OCTOBER, date: '2026-11-04' } });
+    expect(html).toContain('<dd>4 November 2026</dd>');
+    expect(html).toContain('<mark class="vd-mark">4 November 2026</mark>');
+    expect(html).toContain('The date is highlighted.');
+    expect(html).toContain('The checks do not take this date on trust.');
+  });
+
   it('notes when the cited deliverable is not on file', () => {
     const html = render({ evidenceKind: 'date-not-after', payload: { deliverable: 'deliverables/none.md', quote: 'x', date: '2026-11-04' } });
     expect(html).toContain('4 November 2026');

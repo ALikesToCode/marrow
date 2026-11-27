@@ -7,7 +7,7 @@
     { "criterionId": "m3-languages", "quote": "All materials are provided in English and Hindi.", "expect": "review" },
     { "criterionId": "m3-trial", "quote": "The module was trialled with 42 teachers from 6 schools in Aldermere district", "expect": "review" },
 
-    { "criterionId": "oct-ontime", "quote": "Submitted 4 November 2026", "date": "2026-11-04", "expect": "review" },
+    { "criterionId": "oct-ontime", "date": "2026-11-04", "expect": "review" },
     { "criterionId": "oct-totals", "parts": [148, 86, 121], "statedTotal": 365, "expect": "rejected", "why": "The agent reads the column and its Total row correctly, but 148 + 86 + 121 is 355, not the 365 the table states." },
     { "criterionId": "oct-target", "quote": "A total of 365 teachers were trained in October against a target of 400.", "expect": "review" },
     { "criterionId": "oct-spend", "quote": "Expenditure in October was 92 per cent of the approved monthly budget.", "expect": "rejected", "why": "The report contains no such sentence and no expenditure section." },
