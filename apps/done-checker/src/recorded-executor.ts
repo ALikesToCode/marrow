@@ -9,6 +9,8 @@ export interface Recording {
   command: string;
   exitCode: number | null;
   timedOut: boolean;
+  /** Absent in recordings made before the field existed; read as false. */
+  leftRunning?: boolean;
   output: string;
   truncated: boolean;
   durationMs: number;
@@ -51,6 +53,7 @@ export class RecordedExecutor implements CommandExecutor {
       return {
         exitCode: null,
         timedOut: false,
+        leftRunning: false,
         output: '',
         truncated: false,
         durationMs: 0,
@@ -64,6 +67,7 @@ export class RecordedExecutor implements CommandExecutor {
     return {
       exitCode: recording.exitCode,
       timedOut: recording.timedOut,
+      leftRunning: recording.leftRunning ?? false,
       output: recording.output,
       truncated: recording.truncated,
       durationMs: recording.durationMs,

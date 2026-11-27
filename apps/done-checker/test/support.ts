@@ -88,6 +88,7 @@ export class FakeExecutor implements CommandExecutor {
     return {
       exitCode: 0,
       timedOut: false,
+      leftRunning: false,
       output: '',
       truncated: false,
       durationMs: 1,

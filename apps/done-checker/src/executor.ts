@@ -24,6 +24,11 @@ export interface CommandResult {
   /** Null when the command was stopped (timeout) or never started. */
   exitCode: number | null;
   timedOut: boolean;
+  /**
+   * True when the command was stopped at its timeout but something still held its output open after
+   * its process group was stopped: a process it started had left the group and may still be running.
+   */
+  leftRunning: boolean;
   /** Standard output and standard error interleaved, at most maxOutputBytes, the end kept. */
   output: string;
   truncated: boolean;

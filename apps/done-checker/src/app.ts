@@ -87,7 +87,10 @@ function judgeRun(name: string, command: string, result: CommandResult, timeoutM
   if (result.error !== null) return rejected(name, `\`${command}\` did not run. ${result.error}`);
   const how = describeRun(command, result.source);
   if (result.timedOut) {
-    return rejected(name, `${how}: it did not finish within ${Math.round(timeoutMs / 1000)} seconds and was stopped.${outputTail(result, 30)}`);
+    const stopped = result.leftRunning
+      ? 'Its process group was stopped, but a process it started had left the group and still held its output open, so that process may still be running.'
+      : 'It was stopped, with every process in its process group.';
+    return rejected(name, `${how}: it did not finish within ${Math.round(timeoutMs / 1000)} seconds. ${stopped}${outputTail(result, 30)}`);
   }
   if (result.exitCode !== 0) {
     return rejected(name, `${how}: exit code ${String(result.exitCode)}, so the claim is rejected.${outputTail(result, 30)}`);

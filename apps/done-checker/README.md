@@ -41,8 +41,12 @@ reach it can write a task with any command and have the server run it on your ma
 - Commands come only from the task spec, never from claim evidence. A claim cannot add or change a
   command.
 - Each command runs in the task's repository folder, with a timeout (120 seconds) and an output
-  cap (64 KiB, keeping the tail). A command that times out is stopped together with any processes
-  it started.
+  cap (64 KiB, keeping the tail). Each command runs in its own process group, and at the timeout the
+  whole group is killed. The check then answers within about a second, even if something still holds
+  the command's output open.
+- A process that leaves the group (started with `setsid`, or a daemon that detaches itself) is out
+  of reach. It may keep running after the check has answered, and the reason says so when it still
+  held the output open. The done-checker is not a sandbox.
 - The server listens on 127.0.0.1 only. It refuses requests whose `Host` or `Origin` header is not
   a local address, which blocks DNS-rebinding and cross-site requests from a browser.
 - There is no sign-in. The acting identity and role come from the `X-Acting-Identity` and

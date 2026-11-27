@@ -47,6 +47,7 @@ class RecordingExecutor implements CommandExecutor {
       command: commandKey(request),
       exitCode: result.exitCode,
       timedOut: result.timedOut,
+      leftRunning: result.leftRunning,
       output: this.#scrub(result.output),
       truncated: result.truncated,
       durationMs: result.durationMs,

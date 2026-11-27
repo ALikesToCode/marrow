@@ -3,24 +3,42 @@ import type { ChildProcess } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import type { CommandExecutor, CommandRequest, CommandResult } from './executor.ts';
 
+/** How long a stopped command may take to close its output before the executor answers anyway. */
+export const DEFAULT_GRACE_MS = 1000;
+
+export interface LocalExecutorOptions {
+  /** After a timeout stops the process group, how long to wait for the output to close. */
+  graceMs?: number;
+}
+
 /**
  * Runs commands on this machine with child processes, for the local server.
  *
  * The checks pass only commands written in the task spec (and fixed git commands), never anything
- * from a claim's evidence. Each command runs in the task's repository folder, in its own process
- * group so that a timeout stops everything it started, and only the end of its output is kept.
+ * from a claim's evidence. Each command runs in its own process group, and only the end of its
+ * output is kept. At the timeout the whole group is killed. A process that left the group (with
+ * `setsid`, say) is out of reach and may keep running; it may also hold the output open, so the
+ * executor waits a short grace period for the output to close and then answers anyway.
  */
 export class LocalExecutor implements CommandExecutor {
+  readonly #graceMs: number;
+
+  constructor(options: LocalExecutorOptions = {}) {
+    this.#graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
+  }
+
   async run(request: CommandRequest): Promise<CommandResult> {
     const started = Date.now();
     const folder = await describeFolder(request.cwd);
     if (folder !== null) return notRun(folder, started);
+    const graceMs = this.#graceMs;
 
     return new Promise<CommandResult>((resolve) => {
       const output = new OutputTail(request.maxOutputBytes);
       let timedOut = false;
       let spawnError: string | null = null;
       let settled = false;
+      let graceTimer: ReturnType<typeof setTimeout> | undefined;
       let child: ChildProcess;
 
       try {
@@ -39,9 +57,34 @@ export class LocalExecutor implements CommandExecutor {
         return;
       }
 
+      const finish = (code: number | null, leftRunning: boolean) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        clearTimeout(graceTimer);
+        if (leftRunning) {
+          // Stop reading, so a process that escaped the group cannot hold this request open.
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+        }
+        resolve({
+          exitCode: timedOut || spawnError !== null ? null : code,
+          timedOut,
+          leftRunning,
+          output: output.text(),
+          truncated: output.truncated,
+          durationMs: Date.now() - started,
+          error: spawnError,
+          source: { kind: 'live' },
+        });
+      };
+
       const timer = setTimeout(() => {
         timedOut = true;
         stopGroup(child);
+        // The output closes once every process holding it has ended. One that left the group is not
+        // stopped and can hold it open for as long as it runs, so answer after a short grace period.
+        graceTimer = setTimeout(() => finish(null, true), graceMs);
       }, request.timeoutMs);
 
       child.stdout?.on('data', (chunk: Buffer) => output.push(chunk));
@@ -49,20 +92,7 @@ export class LocalExecutor implements CommandExecutor {
       child.on('error', (error) => {
         spawnError = `The command could not start: ${error.message}`;
       });
-      child.on('close', (code) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve({
-          exitCode: timedOut || spawnError !== null ? null : code,
-          timedOut,
-          output: output.text(),
-          truncated: output.truncated,
-          durationMs: Date.now() - started,
-          error: spawnError,
-          source: { kind: 'live' },
-        });
-      });
+      child.on('close', (code) => finish(code, false));
     });
   }
 }
@@ -82,6 +112,7 @@ function notRun(error: string, started: number): CommandResult {
   return {
     exitCode: null,
     timedOut: false,
+    leftRunning: false,
     output: '',
     truncated: false,
     durationMs: Date.now() - started,

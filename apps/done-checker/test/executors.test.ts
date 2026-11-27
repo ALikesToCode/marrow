@@ -1,9 +1,11 @@
+import { spawnSync } from 'node:child_process';
 import { afterAll, describe, expect, it } from 'vitest';
+import { createDoneCheckerApp } from '../src/app.ts';
 import { commandKey, tailOf } from '../src/executor.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { RecordedExecutor } from '../src/recorded-executor.ts';
 import type { RecordingFile } from '../src/recorded-executor.ts';
-import { cleanUp, tempDir } from './support.ts';
+import { FakeExecutor, cleanUp, snapshotWith, tempDir } from './support.ts';
 
 afterAll(cleanUp);
 
@@ -53,6 +55,35 @@ describe('LocalExecutor', () => {
     expect(result.timedOut).toBe(true);
     expect(result.exitCode).toBeNull();
     expect(Date.now() - started).toBeLessThan(10_000);
+  });
+
+  // Each command prints the pid of a process that leaves the process group and holds the output
+  // open for 6 seconds. Before the fix, the executor waited for it and answered after 6 seconds.
+  const escapes: Array<[string, string]> = [
+    ['setsid', 'setsid sleep 6 & echo "started $!"'],
+    ['a detached child', `node -e "const c = require('node:child_process').spawn('sleep', ['6'], { detached: true, stdio: 'inherit' }); console.log('started ' + c.pid)"`],
+  ];
+  const hasSetsid = spawnSync('setsid', ['--version']).status === 0;
+
+  for (const [how, command] of escapes) {
+    it.skipIf(how === 'setsid' && !hasSetsid)(`answers soon after the timeout when ${how} keeps the output open`, async () => {
+      const started = Date.now();
+      const result = await new LocalExecutor({ graceMs: 200 }).run({ command, cwd: await tempDir(), timeoutMs: 1000, maxOutputBytes: 1024 });
+      const elapsed = Date.now() - started;
+      const pid = Number(/started (\d+)/.exec(result.output)?.[1]);
+      if (pid > 0) process.kill(pid, 'SIGKILL');
+      expect(elapsed).toBeLessThan(3000);
+      expect(result).toMatchObject({ timedOut: true, leftRunning: true, exitCode: null });
+      expect(result.output).toMatch(/started \d+/);
+    });
+  }
+
+  it('says when a process outside the group may still be running', async () => {
+    const executor = new FakeExecutor().on('npm test', { exitCode: null, timedOut: true, leftRunning: true, output: 'started' });
+    const check = createDoneCheckerApp({ executor, sampleRepoRoot: '/unused' }).evidenceKinds['tests-pass']?.[0];
+    const result = await check?.run({ evidenceKind: 'tests-pass', payload: {} }, snapshotWith({ repository: '/work/shop', testCommand: 'npm test' }));
+    expect(result?.passed).toBe(false);
+    expect(result?.reason).toMatch(/did not finish within 120 seconds\. Its process group was stopped, but a process it started had left the group/);
   });
 
   it('does not run anything when the folder does not exist', async () => {
