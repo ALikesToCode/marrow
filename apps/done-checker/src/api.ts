@@ -48,6 +48,10 @@ export const MODE_NOTES: Record<ExecutionMode, string> = {
     'This hosted demo cannot run commands. Its checks replay results recorded by running the local done-checker on the invented sample project. Run it locally to re-run the commands.',
 };
 
+export const HOSTED_TASKS_REFUSAL =
+  "The hosted demo does not take new tasks or changes to a task's criteria. It replays recorded runs of the sample " +
+  "tasks and cannot run a new task's commands. Run the done-checker locally to write your own tasks.";
+
 /**
  * The done-checker's HTTP API: the Marrow server under `/api`, plus `GET /api/about` and two policy
  * guards in front of it. The same app runs on Node (src/server-node.ts) and Workers (src/worker.ts).
@@ -82,6 +86,14 @@ export async function createDoneCheckerApi(options: DoneCheckerApiOptions): Prom
     }
     return next();
   });
+
+  // The hosted demo replays recordings of the sample tasks and cannot run a new task's commands, so
+  // it takes no new task and no criterion change, from anyone. Its screens hide the form too.
+  if (options.mode === 'recorded') {
+    const hostedRefusal = (c: Context) => c.json({ error: { code: 'NOT_IN_HOSTED_DEMO', message: HOSTED_TASKS_REFUSAL } }, 403);
+    app.post('/api/jobs', hostedRefusal);
+    app.post('/api/jobs/:jobId/criteria/:criterionId', hostedRefusal);
+  }
 
   // The checks run the commands a task names, so only a developer writes or rewords a task.
   const developerOnly = async (c: Context, next: Next) => {

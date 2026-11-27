@@ -113,7 +113,8 @@ To run the API alone: `pnpm --filter @marrow/done-checker server` (add `--demo` 
 Acting as the developer, open "Write a task". Give the repository's full path on this machine, an
 optional base commit, the test and build commands, the files the change must touch, and the done
 criteria, one per line. Only the developer role can write a task. The form appears only in the
-local version, since the hosted demo cannot run a new task's commands.
+local version, since the hosted demo cannot run a new task's commands; the hosted API refuses new
+tasks and criterion changes too.
 
 ## The `marrow-done` CLI
 
@@ -235,7 +236,10 @@ done-checker on the sample tasks (`sample/recorded-results.json`), and the scree
 - a banner at the top says the demo replays recorded runs;
 - every check reason starts "Replayed a recorded run of `…` (recorded <date> by the local
   done-checker on the sample repository; the hosted demo does not run commands)";
-- a task with no recording is rejected with a reason saying the demo cannot run commands.
+- it refuses new tasks and changes to a task's criteria, from anyone, with a message saying it cannot
+  run a new task's commands;
+- a claim whose command has no recording is rejected with a reason saying the demo cannot run
+  commands.
 
 The demo stores tasks in D1, serves the built screens as static assets, keeps the API under `/api`,
 and always runs in demo mode: acting as the developer, a visitor can reset the sample tasks.
