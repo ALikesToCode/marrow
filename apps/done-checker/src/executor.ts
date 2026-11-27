@@ -24,7 +24,8 @@ export interface CommandRequest {
 /**
  * A fresh copy of one commit of a task's repository, made for one check and discarded after it. The
  * checks run the task's commands and read the change here, never in the agent's own folder, so
- * uncommitted and ignored files, and the repository's git settings, play no part.
+ * uncommitted and ignored files, and the repository's git settings, play no part. A committed
+ * symlink can still point out of the copy; the checks reject such a commit (claimed-commit.ts).
  */
 export interface Clone {
   /** The folder the copy is in. */

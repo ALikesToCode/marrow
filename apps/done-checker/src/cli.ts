@@ -48,9 +48,10 @@ Claim options:
 
 The server does not use your --exit-code or output: it clones exactly the commit the claim names,
 runs the task's own commands in the clone and reads the change there. Commit before you claim:
-uncommitted changes are not part of a claim. Every live claim of a task must be about the same
-commit: a check rejects a claim about another commit than a claim waiting for review or accepted.
-A claim that passes waits for a developer, who accepts or returns it.
+uncommitted changes are not part of a claim, and a commit that holds a symlink pointing outside the
+repository is rejected. Every live claim of a task must be about the same commit: a check rejects a
+claim about another commit than a claim waiting for review or accepted. A claim that passes waits
+for a developer, who accepts or returns it.
 
 Options:
   --server <url>         the API, default $MARROW_DONE_URL or http://127.0.0.1:8787/api

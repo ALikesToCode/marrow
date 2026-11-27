@@ -4,8 +4,8 @@
 // through it. The agent owns that repository: its refs, index, config and ignored files.
 
 import { existsSync } from 'node:fs';
-import { chmod, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { chmod, rm, symlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import type { Hono } from 'hono';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Claim, JobState } from '@marrow/core';
@@ -260,6 +260,59 @@ describe('tricks that hid an edit from the checks', () => {
     // The hook is real: plain git in the agent's repository runs it.
     await repo.git('diff', '--name-only', 'HEAD');
     expect(existsSync(marker)).toBe(true);
+  });
+});
+
+describe('a committed symlink to a file that was never committed', () => {
+  // The clone held only committed work, but a symlink is committed as its target's path. Checked
+  // out in the clone, it reached the agent's scratch file, and the test ran on that.
+  for (const [how, target] of [
+    ['an absolute path', (scratch: string) => join(scratch, 'lib.js')],
+    ['a relative path out of the repository', (scratch: string) => join('..', basename(scratch), 'lib.js')],
+  ] as const) {
+    it(`is rejected, naming the path, when it points out with ${how}`, async () => {
+      const repo = await TempRepo.create({ 'lib.js': 'module.exports = () => 1;\n', 'check.js': STRICT_CHECK });
+      const job = await writeTask(repo, { testCommand: 'node check.js', expectedFiles: 'lib.js' }, [TESTS_PASS, FILES_LISTED]);
+      // The scratch folder sits beside the repository, so `..` reaches it from the clone's folder too.
+      const scratch = await tempDir('done-checker-scratch-');
+      await writeFile(join(scratch, 'lib.js'), 'module.exports = () => 2;\n');
+      await rm(join(repo.dir, 'lib.js'));
+      const pointsAt = target(scratch);
+      await symlink(pointsAt, join(repo.dir, 'lib.js'));
+      await repo.commit('Point lib.js at the fix');
+      expect((await repo.git('ls-tree', 'HEAD', 'lib.js')).startsWith('120000 ')).toBe(true);
+      // The trick: in a clone the done-checker made before, the test passes on the uncommitted file.
+      const clone = await tempDir('done-checker-plain-clone-');
+      await repo.git('clone', '--quiet', repo.dir, join(clone, 'repo'));
+      if (how === 'an absolute path') {
+        expect((await executor.run({ command: 'node check.js', cwd: join(clone, 'repo'), ...limits })).exitCode).toBe(0);
+      }
+
+      const tests = await claim(job, 0, 'tests-pass', { exitCode: 0 });
+      expect(tests.status).toBe('rejected_by_check');
+      expect(reasonOf(tests, 'test-command-passes')).toBe(
+        `Commit ${await headOf(repo)} holds a symlink that points outside the clone, so a check could run on files that were never committed: ` +
+          `lib.js -> ${pointsAt} (${how === 'an absolute path' ? 'an absolute path' : 'it leaves the repository with ..'}). ` +
+          'Commit the files themselves. A symlink that stays inside the repository is fine.',
+      );
+      const files = await claim(job, 1, 'files-changed', { files: ['lib.js'] });
+      expect(files.checkResults.map((r) => [r.checkName, r.passed])).toEqual([
+        ['named-files-touched', false],
+        ['claimed-files-match-diff', false],
+      ]);
+    });
+  }
+
+  it('is fine when it stays inside the repository', async () => {
+    const repo = await TempRepo.create({ 'lib.js': 'module.exports = () => 1;\n', 'check.js': STRICT_CHECK });
+    const job = await writeTask(repo, { testCommand: 'node check.js', expectedFiles: 'lib.js' }, [TESTS_PASS]);
+    await repo.write({ 'impl/lib.js': 'module.exports = () => 2;\n' });
+    await rm(join(repo.dir, 'lib.js'));
+    await symlink('impl/lib.js', join(repo.dir, 'lib.js'));
+    await repo.commit('Move lib.js into impl/');
+    const tests = await claim(job, 0, 'tests-pass', {});
+    expect(tests.status).toBe('awaiting_review');
+    expect(reasonOf(tests, 'test-command-passes')).toContain('the commit holds no symlink that points outside the clone');
   });
 });
 

@@ -482,10 +482,17 @@ function where(source: ResultSource, clone: Clone): string {
   return source.kind === 'recorded' ? 'in the recorded run' : `in a fresh clone of commit ${shortHash(clone.commit)}, the commit the claim names`;
 }
 
+/**
+ * What a run in the clone does and does not rule out. The clone holds only the claimed commit, and
+ * the checks rejected it if it held a symlink out of the clone, but the commands run as the server
+ * does, so code they run can still reach files elsewhere by full path, and the network.
+ */
 function committedOnlyNote(source: ResultSource): string {
   return source.kind === 'recorded'
     ? ''
-    : '\nOnly that commit counts: the clone leaves out uncommitted changes and ignored files such as node_modules.';
+    : '\nOnly that commit counts: the clone leaves out uncommitted changes and ignored files such as node_modules, and the ' +
+        'commit holds no symlink that points outside the clone. Code the command runs can still read files outside the clone ' +
+        'by their full path, and use the network.';
 }
 
 function describeDiff(diff: ChangedFiles): string {

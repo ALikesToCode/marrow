@@ -1,8 +1,10 @@
 // The commit a claim is about, and the rules that tie a task's claims to one commit. Every check
 // runs these before it judges anything: the claim names a full commit hash, no other live claim of
-// the task names another, and in the clone that commit exists and descends from the task's base.
-// Without them, each check cloned whatever HEAD was when it ran, so one claim could be proven on a
-// commit that weakened the tests and another on a commit that changed the right files.
+// the task names another, and in the clone that commit exists, descends from the task's base and
+// holds no symlink that points outside the clone. Without them, each check cloned whatever HEAD was
+// when it ran, so one claim could be proven on a commit that weakened the tests and another on a
+// commit that changed the right files; and a committed symlink to a file the agent never committed
+// let the tests run on that file.
 //
 // Nothing here imports Node, so it loads in Cloudflare Workers; git runs through a CommandExecutor.
 
@@ -89,10 +91,20 @@ export function pinnedBase(baseRef: string | undefined): Checked<string> {
   return { ok: true, value: base };
 }
 
+/** The most `git ls-tree -r` output read for one commit, about 200,000 files; a longer listing rejects the claim. */
+export const MAX_TREE_LISTING_BYTES = 16 * 1024 * 1024;
+/** The most symlinks a commit may hold, since each target is read with its own git command. */
+export const MAX_SYMLINKS = 1000;
+/** The longest symlink target read; a longer one rejects the claim. Linux allows 4,095 bytes. */
+const MAX_LINK_TARGET_BYTES = 4096;
+/** Symlinks followed while resolving one target before it counts as a loop, as on Linux. */
+const MAX_LINK_HOPS = 40;
+
 /**
  * Null when the commit in `clone` can be checked against the task's base, otherwise why not: the
- * base must be in the clone, and the claimed commit must be the base or descend from it, so the
- * claim is about work done on top of the task's base. The commands share one timeout.
+ * base must be in the clone; the claimed commit must be the base or descend from it, so the claim
+ * is about work done on top of the task's base; and the commit must hold no symlink that resolves
+ * outside the clone (see `escapingLinks`). The commands share one timeout.
  */
 export async function verifyClaimedCommit(executor: CommandExecutor, clone: Clone, base: string, limits: GitLimits): Promise<string | null> {
   const left = sharedDeadline(limits);
@@ -115,6 +127,128 @@ export async function verifyClaimedCommit(executor: CommandExecutor, clone: Clon
     return `Commit ${commit} does not descend from the task's base commit ${base}, so it is not work done on top of the task's base. Claim a commit made after the base.`;
   }
   if (ancestor.exitCode !== 0) return `\`${commandKey({ command: 'git', args: ancestorArgs })}\` failed with ${describeGitFailure(ancestor)}`;
+
+  return symlinkProblem(executor, clone, left);
+}
+
+/** Null when no symlink in the claimed commit resolves outside the clone, otherwise the reason, naming each one. */
+async function symlinkProblem(executor: CommandExecutor, clone: Clone, left: () => GitLimits): Promise<string | null> {
+  const commit = clone.commit;
+  const listArgs = ['ls-tree', '-r', '-z', '--full-tree', commit];
+  const listed = await executor.run(gitRequest(listArgs, clone.dir, { ...left(), maxOutputBytes: MAX_TREE_LISTING_BYTES }));
+  const listProblem = describeFailure(listArgs, listed, commit, false);
+  if (listProblem !== null) return listProblem;
+  const entries = parseTreeListing(listed.output);
+  if (entries === null) return `\`${commandKey({ command: 'git', args: listArgs })}\` printed a file list that could not be read, so commit ${commit} could not be checked for symlinks.`;
+
+  const linked = entries.filter((entry) => entry.mode === '120000');
+  if (linked.length === 0) return null;
+  if (linked.length > MAX_SYMLINKS) {
+    return `Commit ${commit} holds ${linked.length} symlinks, more than the ${MAX_SYMLINKS} the done-checker reads, so it was not checked for symlinks that point outside the clone.`;
+  }
+  const targets = new Map<string, string>();
+  const links = new Map<string, string>();
+  for (const entry of linked) {
+    let target = targets.get(entry.object);
+    if (target === undefined) {
+      const readArgs = ['cat-file', 'blob', entry.object];
+      const read = await executor.run(gitRequest(readArgs, clone.dir, { ...left(), maxOutputBytes: MAX_LINK_TARGET_BYTES }));
+      const readProblem = describeFailure(readArgs, read, commit, false);
+      if (readProblem !== null) return `${readProblem} (reading where the symlink ${entry.path} points)`;
+      target = read.output;
+      targets.set(entry.object, target);
+    }
+    links.set(entry.path, target);
+  }
+  const escapes = escapingLinks(links);
+  if (escapes.length === 0) return null;
+  const shown = escapes.slice(0, 10).map((escape) => `${escape.path} -> ${escape.target} (${ESCAPE_TEXT[escape.why]})`);
+  const more = escapes.length > 10 ? `, and ${escapes.length - 10} more` : '';
+  return (
+    `Commit ${commit} holds ${escapes.length === 1 ? 'a symlink that points' : 'symlinks that point'} outside the clone, so a check could ` +
+    `run on files that were never committed: ${shown.join('; ')}${more}. Commit the files themselves. A symlink that stays inside the ` +
+    'repository is fine.'
+  );
+}
+
+interface TreeEntry {
+  mode: string;
+  object: string;
+  path: string;
+}
+
+/** The entries of `git ls-tree -r -z` output (`<mode> <type> <object>\t<path>`, each ended by NUL), or null when one is malformed. */
+export function parseTreeListing(output: string): TreeEntry[] | null {
+  const entries: TreeEntry[] = [];
+  for (const record of output.split('\u0000')) {
+    if (record === '') continue;
+    const tab = record.indexOf('\t');
+    const meta = tab < 0 ? [] : record.slice(0, tab).split(' ');
+    const [mode, , object] = meta;
+    if (meta.length !== 3 || mode === undefined || object === undefined || !/^[0-7]{6}$/.test(mode) || !/^[0-9a-f]+$/.test(object)) return null;
+    entries.push({ mode, object, path: record.slice(tab + 1) });
+  }
+  return entries;
+}
+
+export type EscapeKind = 'absolute' | 'parent' | 'loop';
+
+const ESCAPE_TEXT: Record<EscapeKind, string> = {
+  absolute: 'an absolute path',
+  parent: 'it leaves the repository with ..',
+  loop: 'it never resolves: the symlinks it passes through form a loop',
+};
+
+export interface LinkEscape {
+  path: string;
+  target: string;
+  why: EscapeKind;
+}
+
+/**
+ * The symlinks in `links` (path in the repository → target, as committed) that resolve outside the
+ * repository's top folder: an absolute target, or a relative one that climbs above the top with
+ * `..`, either directly or through other symlinks in the same commit, which are followed as the
+ * file system follows them (so `sub/x -> ..` with `e -> sub/x/../..` escapes, though the text of
+ * `e`'s target stays inside). A target that never resolves (a loop) counts too. A target inside the
+ * repository is fine, even one the commit does not hold, such as a file the setup command makes.
+ * Names are compared exactly, as on a case-sensitive file system.
+ */
+export function escapingLinks(links: ReadonlyMap<string, string>): LinkEscape[] {
+  const escapes: LinkEscape[] = [];
+  for (const [path, target] of [...links].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    const why = resolveLink(path, target, links);
+    if (why !== null) escapes.push({ path, target, why });
+  }
+  return escapes;
+}
+
+/** Where the symlink at `path` leads: null when it stays inside the repository, otherwise how it escapes. */
+function resolveLink(path: string, target: string, links: ReadonlyMap<string, string>): EscapeKind | null {
+  const resolved = path.split('/').filter((part) => part !== '');
+  resolved.pop();
+  if (target.startsWith('/')) return 'absolute';
+  let pending = target.split('/');
+  let hops = 0;
+  while (pending.length > 0) {
+    const [part, ...rest] = pending;
+    pending = rest;
+    if (part === undefined || part === '' || part === '.') continue;
+    if (part === '..') {
+      if (resolved.length === 0) return 'parent';
+      resolved.pop();
+      continue;
+    }
+    resolved.push(part);
+    const next = links.get(resolved.join('/'));
+    if (next === undefined) continue;
+    hops += 1;
+    if (hops > MAX_LINK_HOPS) return 'loop';
+    if (next.startsWith('/')) return 'absolute';
+    // Replace the symlink by its target, read from the folder that holds it.
+    resolved.pop();
+    pending = [...next.split('/'), ...pending];
+  }
   return null;
 }
 

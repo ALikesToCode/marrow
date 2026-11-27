@@ -59,6 +59,15 @@ repository's own git config and hooks. The checks therefore never run anything i
 - **Uncommitted changes are not part of the claim.** Edited files, new files and anything in an
   ignored folder stay out of the clone, so the tests cannot use them, and a file the agent lists
   but has not committed is rejected as not in the change. Commit before you claim.
+- **No committed symlink may point outside the clone.** Git commits a symlink as the path it points
+  to, so `lib.js` committed as a symlink to a file in the agent's scratch folder would be checked
+  out in the clone and run the tests on a file that was never committed. Every check reads the
+  claimed commit's symlinks (`git ls-tree -r`, then `git cat-file blob` for each target) and
+  rejects the claim, naming each one, when a target is an absolute path or climbs out of the
+  repository with `..`, directly or through other symlinks in the commit, or loops. A symlink that
+  stays inside the repository is fine, even to a file the commit does not hold, such as one the
+  setup command makes. A commit with more than 1,000 symlinks, or a file list over 16 MiB, is
+  rejected unchecked.
 - **"The change" is every file that differs between the task's base commit and the claimed
   commit**, read in the clone with `git diff --no-renames --name-only <base> <commit>`. With
   `--no-renames`, a moved or renamed file counts under both its old and its new path, so a deleted
@@ -101,9 +110,15 @@ reach it can write a task with any command and have the server run it on your ma
   the command's output open.
 - A process that leaves the group (started with `setsid`, or a daemon that detaches itself) is out
   of reach. It may keep running after the check has answered, and the reason says so when it still
-  held the output open. The done-checker is not a sandbox: the commands run as you, and committed
-  code can still read files outside the clone (an absolute path or a committed symlink), so a test
-  can depend on files the change does not show. Read the diff before you accept.
+  held the output open.
+- **The done-checker is not a sandbox.** The commands run as you, with your files and your network.
+  The checks rule out uncommitted work in the clone and committed symlinks that point out of it, but
+  not what the code does when it runs: committed code can still read any file by its full path
+  (say, a file in the agent's scratch folder), make a symlink out of the clone while it runs, or
+  fetch code and answers over the network, so a test can depend on things the change does not show.
+  The symlink check also compares names exactly, as a case-sensitive file system does; on a
+  case-insensitive one (macOS by default), a target that names a symlinked folder in another case
+  is followed by the file system but not by the check. Read the diff before you accept.
 - The server listens on 127.0.0.1 only. It refuses a request unless its `Host` names this machine
   (`127.0.0.1`, `localhost` or `[::1]`) on the API's port or the screens' port (5173), and refuses
   any `Origin` other than the app's own pages on those two ports. That blocks DNS rebinding,
@@ -235,7 +250,7 @@ $ marrow-done claim negative-prices tests --exit-code 0
 Claim 836dcf60-… for criterion tests, about commit b0dd34834fc63a7cc8d668b195d04959ae3901ce: rejected by a check.
 - test-command-passes: FAILED
     Ran `node --test` in a fresh clone of commit b0dd34834fc6, the commit the claim names: exit code 1, so the claim is rejected.
-    Only that commit counts: the clone leaves out uncommitted changes and ignored files such as node_modules.
+    Only that commit counts: the clone leaves out uncommitted changes and ignored files such as node_modules, and the commit holds no symlink that points outside the clone. Code the command runs can still read files outside the clone by their full path, and use the network.
     Last lines of output:
     …
     + '-$-12.50'
@@ -390,7 +405,8 @@ The tests cover:
   `core.fsmonitor` hook, claims proven on different commits), on real repositories through the
   real API (`test/agent-tricks.test.ts`);
 - the rules on a claim's commit: a full hash, the same for every live claim, on a branch or tag,
-  descending from the base, and not swapped for a branch named like it;
+  descending from the base, not swapped for a branch named like it, and holding no symlink out of
+  the clone (including one that escapes only through another symlink);
 - pinning the base when a task is written, and deleting every clone;
 - the local and recorded executors (clones, timeouts including a process that leaves its group,
   output caps, missing recordings);
@@ -412,7 +428,7 @@ The tests cover:
 | `src/local-executor.ts`      | Clones a repository's committed work; runs commands with `child_process`, a timeout and an output cap. |
 | `src/recorded-executor.ts`   | Replays recorded results for the hosted demo.                      |
 | `src/git.ts`                 | The hardened git settings, and pinning a task's base to a hash.    |
-| `src/claimed-commit.ts`      | The rules on a claim's commit: a full hash, one commit for every live claim, descending from the base. |
+| `src/claimed-commit.ts`      | The rules on a claim's commit: a full hash, one commit for every live claim, descending from the base, no symlink out of the clone. |
 | `src/changed-files.ts`       | Reads the change in a clone, from the pinned base to the claimed commit. |
 | `src/local-commit.ts`        | Reads the commit to claim in the task's repository, for the CLI and the MCP server. |
 | `src/api.ts`                 | The marrow server plus the agent and developer guards, under `/api`. |

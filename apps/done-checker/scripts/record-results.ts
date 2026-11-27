@@ -138,8 +138,9 @@ try {
   const file: RecordingFile = {
     note:
       'Results recorded by scripts/record-results.ts, which runs the real checks with the local executor on the invented ' +
-      'sample repositories: each check clones the repository and runs the commands in the clone. /clone stands for that ' +
-      'temporary clone folder. The hosted demo replays these and says so; it never runs commands.',
+      "sample repositories: each check clones the commit the claim names (the sample's agent commit), checks it against " +
+      'the base and for symlinks out of the clone, and runs the commands in the clone. /clone stands for that temporary ' +
+      'clone folder. The hosted demo replays these and says so; it never runs commands.',
     recordedAt: new Date().toISOString(),
     recordedWith: `node ${process.version}, ${execFileSync('git', ['--version'], { encoding: 'utf8' }).trim()}`,
     clones: recorder.clones,

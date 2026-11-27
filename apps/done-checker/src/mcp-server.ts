@@ -33,7 +33,8 @@ export const INSTRUCTIONS =
   'of a task must be about the same commit. ' +
   'The done-checker does not take your word: it clones exactly that commit, runs the task\'s ' +
   "own test and build commands in the clone and reads the change from the task's base commit itself, and " +
-  `rejects a claim they contradict. Uncommitted changes are not part of a claim. ${REVIEW_NOTE}`;
+  'rejects a claim they contradict. Uncommitted changes are not part of a claim, and a commit that holds a ' +
+  `symlink pointing outside the repository is rejected. ${REVIEW_NOTE}`;
 
 type ToolText = { content: Array<{ type: 'text'; text: string }>; structuredContent?: Record<string, unknown>; isError?: boolean };
 
@@ -86,7 +87,10 @@ export function createMcpServer(client: DoneCheckerClient): McpServer {
         'work first. The claim is about one commit: the repository\'s HEAD, or the commit you name. The ' +
         'checks clone exactly that commit, which must be on a branch or tag and descend from the task\'s ' +
         'base, and reject a claim about another commit than a live claim of the same task (one waiting ' +
-        "for review or accepted). The done-checker checks the claim before storing it: for tests-pass and " +
+        'for review or accepted), and a commit that holds a symlink pointing outside the repository (by ' +
+        'an absolute path or with ..), naming it; a symlink inside the repository is fine. The commands ' +
+        'run on this machine, so the code they run could still read files elsewhere by full path or use ' +
+        "the network; the developer reads the diff. The done-checker checks the claim before storing it: for tests-pass and " +
         "build-passes it runs the task's setup command and then its test or build command in the clone and " +
         "rejects the claim on a failing exit code; for files-changed it lists every file that differs between " +
         "the task's base commit and the claimed commit (a moved file counts under both paths) and rejects " +

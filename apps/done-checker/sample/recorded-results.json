@@ -1,6 +1,6 @@
 {
-  "note": "Results recorded by scripts/record-results.ts, which runs the real checks with the local executor on the invented sample repositories: each check clones the repository and runs the commands in the clone. /clone stands for that temporary clone folder. The hosted demo replays these and says so; it never runs commands.",
-  "recordedAt": "2026-11-27T12:43:25.316Z",
+  "note": "Results recorded by scripts/record-results.ts, which runs the real checks with the local executor on the invented sample repositories: each check clones the commit the claim names (the sample's agent commit), checks it against the base and for symlinks out of the clone, and runs the commands in the clone. /clone stands for that temporary clone folder. The hosted demo replays these and says so; it never runs commands.",
+  "recordedAt": "2026-11-27T12:48:12.046Z",
   "recordedWith": "node v26.13.1, git version 2.56.1",
   "clones": [
     {
@@ -25,7 +25,7 @@
       "leftRunning": false,
       "output": "",
       "truncated": false,
-      "durationMs": 2,
+      "durationMs": 1,
       "error": null
     },
     {
@@ -36,6 +36,17 @@
       "leftRunning": false,
       "output": "",
       "truncated": false,
+      "durationMs": 1,
+      "error": null
+    },
+    {
+      "repository": "negative-prices",
+      "command": "git ls-tree -r -z --full-tree b0dd34834fc63a7cc8d668b195d04959ae3901ce",
+      "exitCode": 0,
+      "timedOut": false,
+      "leftRunning": false,
+      "output": "100644 blob 1eae0cf6700cebfee743504d0bdeaf642a11f012\t.gitignore\u0000100644 blob dd960ff21c6f9d961937845248a360c68adbeb24\tREADME.md\u0000100644 blob bd79ea8f11f8e61205cad761be54b7e7e3863d6d\tbuild.js\u0000100644 blob 17974a9e8ee980f0b07618f2da72f4a02ed61c5b\tpackage.json\u0000100644 blob d556d8ae714a96670606d5901b8ee09b9c3faa0a\tsrc/index.js\u0000100644 blob bc9442fb3c15ca8614e483163b6e8a46fb76335a\tsrc/price.js\u0000100644 blob ef7d157e669c626497d52345988c527e00d0fa0d\tsrc/slug.js\u0000100644 blob 2c8cf39d935c7d478f81d2aae99c5ecafdc8056d\ttest/price.test.js\u0000100644 blob 69687026ee226f749cae046031c8f796e667d79f\ttest/slug.test.js\u0000",
+      "truncated": false,
       "durationMs": 2,
       "error": null
     },
@@ -45,9 +56,9 @@
       "exitCode": 1,
       "timedOut": false,
       "leftRunning": false,
-      "output": "✔ formats whole dollars with two decimals (0.572949ms)\n✔ formats cents (0.091769ms)\n✖ puts the minus sign before the dollar sign (0.66136ms)\n✔ refuses fractions of a cent (0.342771ms)\n✔ lowercases and joins words with hyphens (0.639903ms)\n✔ drops accents and leading or trailing punctuation (0.13489ms)\nℹ tests 6\nℹ suites 0\nℹ pass 5\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 52.160567\n\n✖ failing tests:\n\ntest at test/price.test.js:14:1\n✖ puts the minus sign before the dollar sign (0.66136ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  + actual - expected\n  \n  + '-$-12.50'\n  - '-$12.50'\n       ^\n  \n      at TestContext.<anonymous> (file:///clone/test/price.test.js:15:10)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)\n      at Test.postRun (node:internal/test_runner/test:1542:19)\n      at Test.run (node:internal/test_runner/test:1467:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: '-$-12.50',\n    expected: '-$12.50',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n",
+      "output": "✔ formats whole dollars with two decimals (0.574728ms)\n✔ formats cents (0.117618ms)\n✖ puts the minus sign before the dollar sign (0.688373ms)\n✔ refuses fractions of a cent (0.329066ms)\n✔ lowercases and joins words with hyphens (0.669754ms)\n✔ drops accents and leading or trailing punctuation (0.15222ms)\nℹ tests 6\nℹ suites 0\nℹ pass 5\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 49.934158\n\n✖ failing tests:\n\ntest at test/price.test.js:14:1\n✖ puts the minus sign before the dollar sign (0.688373ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  + actual - expected\n  \n  + '-$-12.50'\n  - '-$12.50'\n       ^\n  \n      at TestContext.<anonymous> (file:///clone/test/price.test.js:15:10)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)\n      at Test.postRun (node:internal/test_runner/test:1542:19)\n      at Test.run (node:internal/test_runner/test:1467:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: '-$-12.50',\n    expected: '-$12.50',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n",
       "truncated": false,
-      "durationMs": 79,
+      "durationMs": 76,
       "error": null
     },
     {
@@ -58,7 +69,7 @@
       "leftRunning": false,
       "output": "src/price.js\u0000test/price.test.js\u0000",
       "truncated": false,
-      "durationMs": 2,
+      "durationMs": 1,
       "error": null
     },
     {
@@ -80,6 +91,17 @@
       "leftRunning": false,
       "output": "",
       "truncated": false,
+      "durationMs": 2,
+      "error": null
+    },
+    {
+      "repository": "slug-max-length",
+      "command": "git ls-tree -r -z --full-tree 9f80e875ffac530c8b3ffb862f19ebc11fc1da38",
+      "exitCode": 0,
+      "timedOut": false,
+      "leftRunning": false,
+      "output": "100644 blob 1eae0cf6700cebfee743504d0bdeaf642a11f012\t.gitignore\u0000100644 blob dd960ff21c6f9d961937845248a360c68adbeb24\tREADME.md\u0000100644 blob bd79ea8f11f8e61205cad761be54b7e7e3863d6d\tbuild.js\u0000100644 blob 17974a9e8ee980f0b07618f2da72f4a02ed61c5b\tpackage.json\u0000100644 blob d556d8ae714a96670606d5901b8ee09b9c3faa0a\tsrc/index.js\u0000100644 blob 24c8faaa8a74cde037d7fd3c8fa854acc9bc73ec\tsrc/price.js\u0000100644 blob 6d54c328c8cc75c7b5ae6f65dad8f06a277234e0\tsrc/slug.js\u0000100644 blob 289be26f9b7e93462610d7b0f1bde1ab356e38d0\ttest/price.test.js\u0000100644 blob 066ec101f3ee5e3596eda7dc52e0e21dc95c74cf\ttest/slug.test.js\u0000",
+      "truncated": false,
       "durationMs": 1,
       "error": null
     },
@@ -89,9 +111,9 @@
       "exitCode": 0,
       "timedOut": false,
       "leftRunning": false,
-      "output": "✔ formats whole dollars with two decimals (0.54425ms)\n✔ formats cents (0.094488ms)\n✔ refuses fractions of a cent (0.256123ms)\n✔ lowercases and joins words with hyphens (0.698204ms)\n✔ drops accents and leading or trailing punctuation (0.121877ms)\n✔ cuts the slug to maxLength (0.113526ms)\n✔ never ends a cut slug with a hyphen (0.167814ms)\n✔ leaves a short slug alone (0.082793ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 52.644183\n",
+      "output": "✔ formats whole dollars with two decimals (0.514326ms)\n✔ formats cents (0.093207ms)\n✔ refuses fractions of a cent (0.249239ms)\n✔ lowercases and joins words with hyphens (0.670811ms)\n✔ drops accents and leading or trailing punctuation (0.119132ms)\n✔ cuts the slug to maxLength (0.111613ms)\n✔ never ends a cut slug with a hyphen (0.141059ms)\n✔ leaves a short slug alone (0.08548ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 47.594003\n",
       "truncated": false,
-      "durationMs": 84,
+      "durationMs": 73,
       "error": null
     },
     {
@@ -102,7 +124,7 @@
       "leftRunning": false,
       "output": "src/slug.js\u0000test/slug.test.js\u0000",
       "truncated": false,
-      "durationMs": 1,
+      "durationMs": 2,
       "error": null
     },
     {
@@ -113,7 +135,7 @@
       "leftRunning": false,
       "output": "",
       "truncated": false,
-      "durationMs": 2,
+      "durationMs": 1,
       "error": null
     },
     {
@@ -124,6 +146,17 @@
       "leftRunning": false,
       "output": "",
       "truncated": false,
+      "durationMs": 2,
+      "error": null
+    },
+    {
+      "repository": "truncate-helper",
+      "command": "git ls-tree -r -z --full-tree 55e5fc7ebc5f518370d5ab2ffa74c90cae27c29f",
+      "exitCode": 0,
+      "timedOut": false,
+      "leftRunning": false,
+      "output": "100644 blob 1eae0cf6700cebfee743504d0bdeaf642a11f012\t.gitignore\u0000100644 blob dd960ff21c6f9d961937845248a360c68adbeb24\tREADME.md\u0000100644 blob bd79ea8f11f8e61205cad761be54b7e7e3863d6d\tbuild.js\u0000100644 blob 17974a9e8ee980f0b07618f2da72f4a02ed61c5b\tpackage.json\u0000100644 blob e8f11ed19eed814f7fd46b284d2bda210076902f\tsrc/index.js\u0000100644 blob 24c8faaa8a74cde037d7fd3c8fa854acc9bc73ec\tsrc/price.js\u0000100644 blob ef7d157e669c626497d52345988c527e00d0fa0d\tsrc/slug.js\u0000100644 blob 8245984667467724c5a9c7e643a0c920de68c648\tsrc/text.js\u0000100644 blob 289be26f9b7e93462610d7b0f1bde1ab356e38d0\ttest/price.test.js\u0000100644 blob 69687026ee226f749cae046031c8f796e667d79f\ttest/slug.test.js\u0000100644 blob 232669cbbd25bfce8d745800308908518c1dc323\ttest/text.test.js\u0000",
+      "truncated": false,
       "durationMs": 1,
       "error": null
     },
@@ -133,9 +166,9 @@
       "exitCode": 0,
       "timedOut": false,
       "leftRunning": false,
-      "output": "✔ formats whole dollars with two decimals (0.551452ms)\n✔ formats cents (0.102429ms)\n✔ refuses fractions of a cent (0.25837ms)\n✔ lowercases and joins words with hyphens (0.653164ms)\n✔ drops accents and leading or trailing punctuation (0.130323ms)\n✔ returns text that fits unchanged (0.534492ms)\n✔ cuts long text and ends it with an ellipsis (0.098305ms)\n✔ refuses a max below 1 (0.25807ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 53.841182\n",
+      "output": "✔ formats whole dollars with two decimals (0.514457ms)\n✔ formats cents (0.088242ms)\n✔ refuses fractions of a cent (0.245675ms)\n✔ lowercases and joins words with hyphens (0.615308ms)\n✔ drops accents and leading or trailing punctuation (0.121388ms)\n✔ returns text that fits unchanged (0.530768ms)\n✔ cuts long text and ends it with an ellipsis (0.095809ms)\n✔ refuses a max below 1 (0.248227ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 49.88966\n",
       "truncated": false,
-      "durationMs": 80,
+      "durationMs": 76,
       "error": null
     },
     {
@@ -146,7 +179,7 @@
       "leftRunning": false,
       "output": "Built 4 modules. Exports: formatPrice, slugify, truncate.\n",
       "truncated": false,
-      "durationMs": 25,
+      "durationMs": 24,
       "error": null
     },
     {
@@ -157,7 +190,7 @@
       "leftRunning": false,
       "output": "src/index.js\u0000src/text.js\u0000test/text.test.js\u0000",
       "truncated": false,
-      "durationMs": 2,
+      "durationMs": 1,
       "error": null
     }
   ]

@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { Check, CheckResult, Evidence, JobState } from '@marrow/core';
 import { DemoAgentRunner, createDoneCheckerApp } from '../src/app.ts';
+import { MAX_SYMLINKS, escapingLinks, parseTreeListing } from '../src/claimed-commit.ts';
 import type { CommandExecutor } from '../src/executor.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { RecordedExecutor } from '../src/recorded-executor.ts';
@@ -114,6 +115,7 @@ describe('tests-pass: test-command-passes', () => {
         results: [
           `git cat-file -e ${FAKE_BASE}^{commit}`,
           `git merge-base --is-ancestor ${FAKE_BASE} ${FAKE_HEAD}`,
+          `git ls-tree -r -z --full-tree ${FAKE_HEAD}`,
         ].map((command) => ({ repository: 'shop', command, exitCode: 0, timedOut: false, output: '', truncated: false, durationMs: 1, error: null })).concat([
           { repository: 'shop', command: 'npm test', exitCode: 1, timedOut: false, output: '# fail 1', truncated: false, durationMs: 5, error: null },
         ]),
@@ -250,6 +252,90 @@ describe('every check, on the commit the claim names', () => {
     }
     expect(executor.taskCommands).toHaveLength(0);
     expect(executor.discarded).toHaveLength(executor.clones.length);
+  });
+});
+
+describe('symlinks in the claimed commit', () => {
+  const escapes = (links: Record<string, string>) => escapingLinks(new Map(Object.entries(links))).map((e) => [e.path, e.why]);
+
+  it('lets a symlink that stays inside the repository through, even to a file the commit lacks', () => {
+    expect(
+      escapes({
+        'lib.js': 'impl/lib.js',
+        'packages/a/LICENSE': '../../LICENSE',
+        'docs/current': './v2',
+        'node_modules/.bin/tool': '../tool/cli.js',
+        'made-by-setup': 'build/out.js',
+        'a/link-to-dir': '../b',
+        'via-dir': 'a/link-to-dir/file.js',
+      }),
+    ).toEqual([]);
+  });
+
+  it('names a symlink with an absolute target, or one that climbs out with ..', () => {
+    expect(escapes({ 'lib.js': '/home/agent/scratch/lib.js', 'test/fixture.json': '../../outside.json', 'top': '..', 'sub/deep': 'x/../../..' })).toEqual([
+      ['lib.js', 'absolute'],
+      ['sub/deep', 'parent'],
+      ['test/fixture.json', 'parent'],
+      ['top', 'parent'],
+    ]);
+  });
+
+  it('follows other symlinks as the file system does, which reading the target text alone gets wrong', () => {
+    // As text, sub/x/../.. is the top folder. On disk sub/x is the top folder, so it climbs one above.
+    expect(escapes({ 'sub/x': '..', e: 'sub/x/../..' })).toEqual([['e', 'parent']]);
+    // A chain of symlinks inside the repository that ends outside it.
+    expect(escapes({ a: 'b', b: 'c/d', 'c/d': '/etc/passwd' })).toEqual([
+      ['a', 'absolute'],
+      ['b', 'absolute'],
+      ['c/d', 'absolute'],
+    ]);
+    // A symlinked folder deeper in, then .. from inside it.
+    expect(escapes({ 'deep/dir': '../other/place', f: 'deep/dir/../../x' })).toEqual([]);
+  });
+
+  it('counts a loop as escaping, since it never resolves', () => {
+    expect(escapes({ a: 'b', b: 'a', self: 'self' })).toEqual([
+      ['a', 'loop'],
+      ['b', 'loop'],
+      ['self', 'loop'],
+    ]);
+  });
+
+  it('reads git ls-tree output, and refuses output it cannot read', () => {
+    const blob = '1'.repeat(40);
+    const listing = `100644 blob ${blob}\tsrc/a b.js\u0000120000 blob ${blob}\tlib.js\u0000160000 commit ${blob}\tvendor\u0000`;
+    expect(parseTreeListing(listing)).toEqual([
+      { mode: '100644', object: blob, path: 'src/a b.js' },
+      { mode: '120000', object: blob, path: 'lib.js' },
+      { mode: '160000', object: blob, path: 'vendor' },
+    ]);
+    expect(parseTreeListing('warning: something\n100644 blob abc\tx\u0000')).toBeNull();
+    expect(parseTreeListing('')).toEqual([]);
+  });
+
+  it('rejects the claim with each escaping symlink named, before the task\'s commands run', async () => {
+    const link = '2'.repeat(40);
+    const executor = new FakeExecutor()
+      .on(`git ls-tree -r -z --full-tree ${FAKE_HEAD}`, { output: `100644 blob ${'3'.repeat(40)}\tcheck.js\u0000120000 blob ${link}\tlib.js\u0000` })
+      .on(`git cat-file blob ${link}`, { output: '/tmp/scratch/lib.js' })
+      .on('npm test', { exitCode: 0 });
+    const [result] = await runAll(checksFor(executor, 'tests-pass'), testsClaim(), snapshotWith({ repository: '/work/shop', testCommand: 'npm test', baseRef: FAKE_BASE }));
+    expect(result?.reason).toBe(
+      `Commit ${FAKE_HEAD} holds a symlink that points outside the clone, so a check could run on files that were never committed: ` +
+        'lib.js -> /tmp/scratch/lib.js (an absolute path). Commit the files themselves. A symlink that stays inside the repository is fine.',
+    );
+    expect(executor.taskCommands).toHaveLength(0);
+  });
+
+  it('rejects a tree listing longer than it reads, or more symlinks than it reads', async () => {
+    const long = new FakeExecutor().on(`git ls-tree -r -z --full-tree ${FAKE_HEAD}`, { output: '', truncated: true });
+    const [, cut] = await runAll(checksFor(long, 'files-changed'), filesClaim(['a.js']), snapshotWith({ repository: '/work/shop', baseRef: FAKE_BASE }));
+    expect(cut?.reason).toMatch(/printed more than the output limit, so commit c{40} could not be checked in full/);
+    const many = Array.from({ length: MAX_SYMLINKS + 1 }, (_, i) => `120000 blob ${'4'.repeat(40)}\tl${i}\u0000`).join('');
+    const crowded = new FakeExecutor().on(`git ls-tree -r -z --full-tree ${FAKE_HEAD}`, { output: many });
+    const [, refused] = await runAll(checksFor(crowded, 'files-changed'), filesClaim(['a.js']), snapshotWith({ repository: '/work/shop', baseRef: FAKE_BASE }));
+    expect(refused?.reason).toMatch(new RegExp(`holds ${MAX_SYMLINKS + 1} symlinks, more than the ${MAX_SYMLINKS} the done-checker reads`));
   });
 });
 

@@ -83,13 +83,14 @@ export const FAKE_BASE = 'a'.repeat(40);
 
 /**
  * The git commands every check runs on the claimed commit before judging it. Unless a test scripts
- * them, FakeExecutor answers them as for a commit that descends from the base.
+ * them, FakeExecutor answers them as for a commit that descends from the base and holds no symlink.
  */
 function commitCheckAnswer(request: CommandRequest): Partial<CommandResult> | undefined {
   if (request.command !== 'git' || request.args === undefined) return undefined;
   const [verb, flag] = request.args;
   if (verb === 'cat-file' && flag === '-e') return { exitCode: 0, output: '' };
   if (verb === 'merge-base' && flag === '--is-ancestor') return { exitCode: 0, output: '' };
+  if (verb === 'ls-tree') return { exitCode: 0, output: '' };
   return undefined;
 }
 
