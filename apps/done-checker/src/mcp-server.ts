@@ -7,7 +7,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import * as z from 'zod';
 import { DoneCheckerClient, ServerError, configFromEnv } from './client.ts';
 import { EVIDENCE_KINDS, normalisePath } from './evidence.ts';
-import { claimIsClear, formatClaim, formatTask, formatTaskLine, kindRefusal, taskStatus } from './report.ts';
+import { claimIsClear, formatClaim, formatTask, formatTaskLine, kindRefusal, noKindProblem, taskStatus } from './report.ts';
 
 const REVIEW_NOTE =
   'A developer reviews every claim that passes the checks and accepts or returns it with a reason. ' +
@@ -95,7 +95,7 @@ export function createMcpServer(client: DoneCheckerClient): McpServer {
       guarded(async () => {
         const found = await client.getCriterion(args.taskId, args.criterionId);
         const kind = args.kind ?? found.criterion.rule?.evidenceKind;
-        if (kind === undefined) return failure(`Criterion ${found.criterion.id} names no evidence kind, so give one as kind.`);
+        if (kind === undefined) return failure(noKindProblem(found.criterion));
         const payload: Record<string, unknown> = {};
         if (args.note !== undefined) payload['note'] = args.note;
         if (kind === 'files-changed') {

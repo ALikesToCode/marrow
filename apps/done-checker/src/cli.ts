@@ -17,7 +17,7 @@ import { DoneCheckerClient, ServerError, configFromEnv } from './client.ts';
 import type { ClientConfig } from './client.ts';
 import { EVIDENCE_KINDS, isEvidenceKind, normalisePath } from './evidence.ts';
 import { tailOf } from './executor.ts';
-import { claimIsClear, formatClaim, formatTask, formatTaskLine, kindRefusal, taskStatus } from './report.ts';
+import { claimIsClear, formatClaim, formatTask, formatTaskLine, kindRefusal, noKindProblem, taskStatus } from './report.ts';
 
 export const EXIT_OK = 0;
 export const EXIT_NEEDS_WORK = 1;
@@ -131,7 +131,10 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         if (values.kind !== undefined && !isEvidenceKind(values.kind)) return usage(io, `--kind must be one of: ${EVIDENCE_KINDS.join(', ')}.`);
         const { criterion } = await client.getCriterion(taskId, criterionRef);
         const kind = values.kind ?? criterion.rule?.evidenceKind;
-        if (kind === undefined) return usage(io, `Criterion ${criterion.id} names no evidence kind, so give one with --kind.`);
+        if (kind === undefined) {
+          io.stderr(noKindProblem(criterion));
+          return EXIT_NEEDS_WORK;
+        }
         const evidence = await evidenceFrom(kind, values);
         if (typeof evidence === 'string') return usage(io, evidence);
         let submitted;

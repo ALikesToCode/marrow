@@ -49,6 +49,15 @@ export function kindText(criterion: Criterion): string {
 }
 
 /**
+ * Why a criterion with no rule (in a task stored before each criterion had to name its kind) can
+ * never be claimed: every check rejects a new claim on it, and a claim stored on it earlier may be
+ * of a kind the agent chose.
+ */
+export function noKindProblem(criterion: Criterion): string {
+  return `Criterion ${criterion.id} names no evidence kind, so no claim on it can pass its checks. A developer must write the task again.`;
+}
+
+/**
  * Why the server refused a claim of another kind than the criterion takes
  * (EVIDENCE_KIND_NOT_ALLOWED), with `how` to claim it right.
  */
@@ -67,13 +76,13 @@ export function taskStatus(task: JobState): TaskStatus {
   task.criteria.forEach((criterion, index) => {
     const claim = currentClaim(criterion);
     const label = `${index + 1}. [${criterion.id}] ${criterion.wording}\n   proved by: ${kindText(criterion)}`;
-    if (claim === undefined) {
-      lines.push(`${label}\n   no claim yet`);
+    lines.push(`${label}\n   ${claim === undefined ? 'no claim yet' : claimStatusText(claim.status)}`);
+    // A developer's acceptance stands; until then, a criterion with no kind cannot be met.
+    if (criterion.rule === null && !criterion.satisfied) {
+      problems.push(noKindProblem(criterion));
+    } else if (claim === undefined) {
       problems.push(`Criterion ${criterion.id} has no claim yet.`);
-      return;
-    }
-    lines.push(`${label}\n   ${claimStatusText(claim.status)}`);
-    if (claim.status === 'rejected_by_check') {
+    } else if (claim.status === 'rejected_by_check') {
       problems.push(`Criterion ${criterion.id} was rejected by a check: ${firstLine(failedReasons(claim)[0] ?? 'no reason given')}`);
     } else if (claim.status === 'returned') {
       problems.push(`Criterion ${criterion.id} was returned by ${claim.verdict?.reviewerIdentity ?? 'a developer'}: ${claim.verdict?.reason ?? 'no reason given'}`);

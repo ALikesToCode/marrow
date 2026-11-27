@@ -5,7 +5,7 @@
 
 import type { Hono } from 'hono';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import type { SpecCreatedEvent } from '@marrow/core';
+import type { JobEvent, SpecCreatedEvent } from '@marrow/core';
 import { MemoryAdapter } from '@marrow/server';
 import { SAMPLE_TASKS, sampleSeed } from '../src/app.ts';
 import { createDoneCheckerApi } from '../src/api.ts';
@@ -155,21 +155,30 @@ describe('writing a task', () => {
 });
 
 describe('a task stored before each criterion named its kind', () => {
-  it('lets no claim on it reach review, so the old trick fails there too', async () => {
-    // The log a done-checker of before this change wrote for negative-prices: criteria with no rule.
+  /** The spec event a done-checker of before this change wrote for negative-prices: criteria with no rule. */
+  function oldSpec(jobId: string): SpecCreatedEvent {
     const seeded = sampleSeed(root).jobs.find((job) => job.id === SAMPLE_TASKS[0]?.id);
     if (seeded === undefined) throw new Error('no negative-prices seed');
-    const old: SpecCreatedEvent = {
+    return {
       kind: 'spec-created',
-      id: 'old-spec',
+      id: `${jobId}-spec`,
       occurredAt: '2026-11-20T00:00:00.000Z',
-      jobId: 'old-task',
+      jobId,
       spec: seeded.spec,
       criteria: seeded.criteria.map(({ id, wording }) => ({ id, wording })),
     };
+  }
+
+  async function oldStore(jobId: string, events: JobEvent[]): Promise<void> {
     const storage = new MemoryAdapter();
-    expect((await storage.appendBatch('old-task', [old], 0, null)).ok).toBe(true);
+    expect((await storage.appendBatch(jobId, events, 0, null)).ok).toBe(true);
     app = await createDoneCheckerApi({ storage, executor: new LocalExecutor(), mode: 'local', sampleRepoRoot: root, demo: false });
+  }
+
+  it('lets no claim on it reach review, so the old trick fails there too', async () => {
+    await oldStore('old-task', [oldSpec('old-task')]);
+    const noKind = await cli('claim', 'old-task', 'tests');
+    expect([noKind.code, noKind.err]).toEqual([EXIT_NEEDS_WORK, expect.stringMatching(/^Criterion tests names no evidence kind, so no claim on it can pass its checks\./)]);
 
     const response = await post(app, '/api/jobs/old-task/claims', FILES_FOR_TESTS, AS_AGENT);
     expect(response.status).toBe(201);
@@ -180,5 +189,48 @@ describe('a task stored before each criterion named its kind', () => {
       expect.stringMatching(/^This criterion names no evidence kind/),
     ]);
     expect((await cli('status', 'old-task')).code).toBe(EXIT_NEEDS_WORK);
+  });
+
+  it('keeps status from passing on a wrong-kind claim that already reached review there', async () => {
+    const spec = oldSpec('old-trick');
+    // A files-changed claim that passed both file checks, as the old done-checker stored it.
+    const filesClaim = (claimId: string, criterionId: string): JobEvent[] => {
+      const base = { jobId: 'old-trick', claimId, occurredAt: '2026-11-20T00:01:00.000Z' };
+      const checks = ['named-files-touched', 'claimed-files-match-diff'];
+      return [
+        {
+          kind: 'claim-submitted',
+          id: `${claimId}-submitted`,
+          ...base,
+          criterionId,
+          criterionWording: spec.criteria.find((c) => c.id === criterionId)?.wording ?? '',
+          submitterIdentity: 'coding-agent',
+          evidence: FILES_FOR_TESTS.evidence,
+          expectedChecks: checks,
+        },
+        ...checks.map((checkName): JobEvent => ({ kind: 'check-result-recorded', id: `${claimId}-${checkName}`, ...base, checkResult: { checkName, passed: true, reason: null } })),
+      ];
+    };
+    // The trick on the tests criterion, and an honest claim on the files criterion.
+    await oldStore('old-trick', [spec, ...filesClaim('trick', 'tests'), ...filesClaim('honest', 'files')]);
+    const job = await getJob(app, 'old-trick');
+    expect(job.criteria.map((c) => [c.id, c.rule, c.claims.map((claim) => claim.status)])).toEqual([
+      ['tests', null, ['awaiting_review']],
+      ['files', null, ['awaiting_review']],
+    ]);
+
+    const status = await cli('status', 'old-trick');
+    expect(status.code).toBe(EXIT_NEEDS_WORK);
+    expect(status.err).toMatch(/^Criterion tests names no evidence kind, so no claim on it can pass its checks\. A developer must write the task again\./);
+    expect(status.out).toContain('1. [tests] The tests pass.\n   proved by: no kind named, so every check rejects a claim on it\n   waiting for a developer');
+    expect(status.out).not.toContain('All clear');
+
+    // Once a developer accepts both claims, the developer's decision stands.
+    for (const criterion of job.criteria) {
+      const claimId = criterion.claims[0]?.id ?? '';
+      expect((await post(app, `/api/jobs/old-trick/claims/${claimId}/verdict`, { decision: 'accept', reason: 'Read the diff.' }, AS_DEVELOPER)).status).toBe(200);
+    }
+    const done = await cli('status', 'old-trick');
+    expect([done.code, done.out]).toEqual([EXIT_OK, expect.stringContaining('Done: a developer accepted every criterion.')]);
   });
 });

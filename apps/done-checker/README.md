@@ -124,8 +124,9 @@ gitignored. Then it runs the checks on the sample claims, so you see real result
 
 A `.data/done-checker.db` made before tasks stored their base as a hash, or before each criterion
 named its evidence kind, keeps its old sample tasks. Their file checks reject, and every check
-rejects a claim on a criterion with no kind, since such a criterion would take any kind. Delete
-`.data/` to start again.
+rejects a claim on a criterion with no kind, since such a criterion would take any kind; `status`
+counts such a criterion as needing work until a developer accepts it. Delete `.data/` to start
+again.
 
 Use the "Act as" bar to switch between the developer, the coding agent and a viewer. Acting as the
 agent, try to accept a claim in the review queue: the server refuses it.
@@ -200,7 +201,7 @@ Exit codes:
 | Code | Meaning                                                                                       |
 | ---- | --------------------------------------------------------------------------------------------- |
 | 0    | All clear: every criterion has a claim of the kind it takes that passed its checks and is waiting for review, or was accepted. |
-| 1    | Needs work: a claim was rejected by a check or returned by the developer, or a criterion has no claim. The first reason is printed on stderr. |
+| 1    | Needs work: a claim was rejected by a check or returned by the developer, a criterion has no claim, or a criterion not yet accepted names no evidence kind (a task stored before criteria had to). The first reason is printed on stderr. |
 | 2    | Usage error.                                                                                  |
 | 3    | The server could not be reached or refused the request, such as a claim of another kind than the criterion takes (`EVIDENCE_KIND_NOT_ALLOWED`). |
 

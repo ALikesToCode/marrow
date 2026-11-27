@@ -298,6 +298,9 @@ export const LABELS: Record<string, string> = {
   'check.build-command-passes': 'Build command, run by the checker',
   'check.named-files-touched': 'Files named in the task are touched',
   'check.claimed-files-match-diff': "The agent's file list matches the diff",
+  ruleEvidenceKindLabel: 'Proved by',
+  // A criterion with no rule, in a task stored before each criterion had to name its kind.
+  ruleAnyEvidenceKind: 'No kind named, so every check rejects a claim on it. Write the task again.',
   'evidenceKind.tests-pass': 'Tests pass',
   'evidenceKind.build-passes': 'Build passes',
   'evidenceKind.files-changed': 'Files changed',
