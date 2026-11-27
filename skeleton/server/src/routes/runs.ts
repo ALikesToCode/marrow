@@ -114,14 +114,16 @@ async function callRunner(deps: ServerDeps, state: JobState): Promise<Result<Cla
 }
 
 /**
- * An empty list is fine for the runner when nothing is left to claim, so say so; otherwise a
- * criterion still needs a claim and the runner gave none. Each message carries its own next step.
+ * An empty list is fine for the runner when nothing is left to claim, so say so. Otherwise a
+ * criterion still needs a claim and the runner gave none, either by its script's choice or because
+ * it is broken; the server cannot tell which, so the message names both. Each message carries its
+ * own next step.
  */
 function zeroClaimsMessage(state: JobState): string {
   if (!state.criteria.some(criterionNeedsClaim)) {
     return 'the agent returned no claims because nothing is left to claim: every criterion is accepted or has a claim waiting for review. Review the waiting claims, and start a new run if one is returned';
   }
-  return 'the agent returned no claims; at least one claim is required. Check the agent runner, then start a new run';
+  return 'the agent returned no claims; at least one claim is required. A criterion still needs a claim: it has none, or its latest claim was returned or rejected by a check. If the agent should claim it, check the agent runner or its script, then start a new run';
 }
 
 function agentRunError(message: string): Result<never, AppError> {

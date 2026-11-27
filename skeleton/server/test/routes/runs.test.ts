@@ -123,7 +123,7 @@ describe('POST /jobs/:jobId/runs', () => {
     expect(reply.status).toBe(400);
     expect(reply.body.error.code).toBe('ZERO_CLAIMS');
     expect(reply.body.error.message).toMatch(/at least one claim is required/);
-    expect(reply.body.error.message).toMatch(/Check the agent runner, then start a new run\.$/);
+    expect(reply.body.error.message).toMatch(/check the agent runner or its script, then start a new run\.$/);
     expect(reply.body.jobState.lastRunError).toMatch(/no claims/);
     expect(await kinds(storage, job.id)).toEqual(['spec-created', 'agent-run-started', 'agent-run-completed']);
   });
@@ -143,6 +143,23 @@ describe('POST /jobs/:jobId/runs', () => {
     expect(again.body.jobState.lastRunError).toMatch(/nothing is left to claim/);
     expect(again.body.jobState.criteria.map((c: { claims: unknown[] }) => c.claims.length)).toEqual([1, 1]);
     expect(await kinds(storage, job.id)).toEqual([...before, 'agent-run-started', 'agent-run-completed']);
+  });
+
+  it('responds 400 ZERO_CLAIMS without blaming the runner when its script makes no claim for a criterion', async () => {
+    const agentRunner: AgentRunner = {
+      run: async (s) => new ScriptedRunner({ [s.criteria[0]!.id]: goodEvidence(), [s.criteria[1]!.id]: null }).run(s),
+    };
+    const { app } = await makeServer({ appDef: stubApp({ agentRunner }) });
+    const job = await newJob(app);
+    const first = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    expect(first.status).toBe(200);
+    expect(first.body.criteria.map((c: { claims: unknown[] }) => c.claims.length)).toEqual([1, 0]);
+
+    const again = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    expect([again.status, again.body.error.code]).toEqual([400, 'ZERO_CLAIMS']);
+    expect(again.body.error.message).toBe(
+      'The agent returned no claims; at least one claim is required. A criterion still needs a claim: it has none, or its latest claim was returned or rejected by a check. If the agent should claim it, check the agent runner or its script, then start a new run.',
+    );
   });
 
   it('claims again only the criterion whose claim was returned', async () => {
