@@ -197,11 +197,11 @@ Implementation of the Marrow skeleton across three packages: `@marrow/core` (pur
   - [x] 20.6 — Test `CONFLICT` retry behaviour
   - _Requirements: 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 17, 19, 20_
 
-- [ ] 21. Server checkpoint — full test and typecheck
+- [x] 21. Server checkpoint — full test and typecheck
   - Run `pnpm test` and `pnpm typecheck` from the workspace root. All `@marrow/core` and `@marrow/server` tests must pass before proceeding to `@marrow/ui`.
-  - [~] 21.1 — Run `pnpm --filter @marrow/server test` and confirm all tests pass
-  - [~] 21.2 — Run `pnpm --filter @marrow/server typecheck` and confirm zero type errors
-  - [~] 21.3 — Run `pnpm test` and `pnpm typecheck` from root; confirm both pass
+  - [x] 21.1 — Run `pnpm --filter @marrow/server test` and confirm all tests pass
+  - [x] 21.2 — Run `pnpm --filter @marrow/server typecheck` and confirm zero type errors
+  - [x] 21.3 — Run `pnpm test` and `pnpm typecheck` from root; confirm both pass
   - _Requirements: 12_
 
 - [ ] 22. UI — shared types and API client
