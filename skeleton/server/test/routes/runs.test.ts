@@ -127,6 +127,20 @@ describe('POST /jobs/:jobId/runs', () => {
     expect(await kinds(storage, job.id)).toEqual(['spec-created', 'agent-run-started', 'agent-run-completed']);
   });
 
+  it('claims again only the criterion whose claim was returned', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    const first = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const returned = first.body.criteria[0].claims[0].id;
+    await call(app, 'POST', `/jobs/${job.id}/claims/${returned}/verdict`, { as: REVIEWER, body: { decision: 'return', reason: 'Quote the final report.' } });
+    const second = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    expect(second.status).toBe(200);
+    expect(second.body.criteria.map((c: { claims: { status: string }[] }) => c.claims.map((claim) => claim.status))).toEqual([
+      ['returned', 'awaiting_review'],
+      ['awaiting_review'],
+    ]);
+  });
+
   it('treats a malformed runner result, or a claim the server refuses, as a run error and still completes the run', async () => {
     const cases: AgentRunner[] = [
       { run: async () => ({ ok: true, value: 'not a list' }) as never },
