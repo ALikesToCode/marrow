@@ -418,10 +418,48 @@ describe('applyEvent', () => {
       expect(applyEvent(stateAwaitingReview(), honest).ok).toBe(true);
     });
 
+    it('weighs the self-review flag with the same identity comparison as recordVerdict', () => {
+      // The claim in stateAwaitingReview was submitted by agent@test.
+      for (const reviewerIdentity of [' Agent@test', 'AGENT@TEST', '\u200bagent@test']) {
+        const hidden = makeVerdictRecorded('accept');
+        hidden.verdict = { ...hidden.verdict, reviewerIdentity, selfReviewed: false };
+        expect(applyEvent(stateAwaitingReview(), hidden), reviewerIdentity).toMatchObject({ ok: false, error: { code: 'SELF_REVIEW_FORBIDDEN' } });
+        const honest = makeVerdictRecorded('accept');
+        honest.verdict = { ...honest.verdict, reviewerIdentity, selfReviewed: true };
+        expect(applyEvent(stateAwaitingReview(), honest).ok, reviewerIdentity).toBe(true);
+      }
+    });
+
     it('refuses a verdict with no reviewer identity', () => {
       const anonymous = makeVerdictRecorded('accept');
       anonymous.verdict = { ...anonymous.verdict, reviewerIdentity: '  ' };
       expect(applyEvent(stateAwaitingReview(), anonymous)).toMatchObject({ ok: false, error: { code: 'IDENTITY_MISSING' } });
+    });
+
+    it('refuses a reviewer identity of format characters only, as recordVerdict does', () => {
+      for (const reviewerIdentity of ['\u200b', ' \u2060\ufeff ', '\u200e']) {
+        const invisible = makeVerdictRecorded('accept');
+        invisible.verdict = { ...invisible.verdict, reviewerIdentity };
+        expect(applyEvent(stateAwaitingReview(), invisible), JSON.stringify(reviewerIdentity)).toMatchObject({
+          ok: false,
+          error: { code: 'IDENTITY_MISSING' },
+        });
+      }
+    });
+
+    it('refuses a return whose reason is missing, blank or format characters only, as recordVerdict does', () => {
+      for (const reason of [null, '', '   ', '\u200b', ' \u2060\ufeff ', '\u200e', 'x'.repeat(1001)]) {
+        const returned = makeVerdictRecorded('return');
+        returned.verdict = { ...returned.verdict, reason };
+        expect(applyEvent(stateAwaitingReview(), returned), JSON.stringify(reason)).toMatchObject({
+          ok: false,
+          error: { code: 'VERDICT_REASON_INVALID' },
+        });
+      }
+      expect(applyEvent(stateAwaitingReview(), makeVerdictRecorded('return')).ok).toBe(true);
+      const longAccept = makeVerdictRecorded('accept');
+      longAccept.verdict = { ...longAccept.verdict, reason: 'x'.repeat(1001) };
+      expect(applyEvent(stateAwaitingReview(), longAccept)).toMatchObject({ ok: false, error: { code: 'VERDICT_REASON_INVALID' } });
     });
   });
 

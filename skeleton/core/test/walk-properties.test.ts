@@ -19,6 +19,7 @@ import {
   recordCheckResult,
   recordVerdict,
   replayLog,
+  sameIdentity,
   startRun,
   submitClaim,
 } from '../src/index';
@@ -235,7 +236,8 @@ describe('Property 18 — replay takes only the verdicts recordVerdict could hav
       fc.property(arbWalk, (steps) => {
         walk(steps, ({ after }) => {
           for (const claim of after.criteria.flatMap((criterion) => criterion.claims)) {
-            for (const identity of [claim.submitterIdentity, 'reviewer-1']) {
+            // The submitter, the submitter written another way, and someone else.
+            for (const identity of [claim.submitterIdentity, ` ${claim.submitterIdentity.toUpperCase()}`, 'reviewer-1']) {
               for (const selfReviewed of [true, false]) {
                 const command = recordVerdict(after, permissive, claim.id, { identity, role: 'reviewer' }, 'accept', null, 'evt-forged', NOW);
                 const event: JobEvent = {
@@ -246,7 +248,7 @@ describe('Property 18 — replay takes only the verdicts recordVerdict could hav
                   claimId: claim.id,
                   verdict: { decision: 'accept', reviewerIdentity: identity, reason: null, selfReviewed, recordedAt: NOW },
                 };
-                const honest = selfReviewed === (identity === claim.submitterIdentity);
+                const honest = selfReviewed === sameIdentity(identity, claim.submitterIdentity);
                 expect(applyEvent(after, event).ok).toBe(command.ok && honest);
               }
             }

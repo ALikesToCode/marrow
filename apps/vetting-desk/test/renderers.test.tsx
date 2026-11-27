@@ -41,6 +41,18 @@ describe('evidence renderers', () => {
     expect(html).not.toContain('<mark');
   });
 
+  it('says a quote with table markup is a table row, as the quote check does, and highlights nothing', () => {
+    const html = render({
+      evidenceKind: 'quoted-passage',
+      payload: { deliverable: OCTOBER, quote: '| District | Sessions held | Teachers trained |' },
+    });
+    expect(html).toContain(
+      '<strong>A table row, not text.</strong> This quote has table markup (&quot;|&quot;) in it, so the quote check turns it away. ' +
+        'Figures in a table are claimed with figures and their total, which the checks add up.',
+    );
+    expect(html).not.toContain('<mark');
+  });
+
   it('says plainly when the quoted passage is not in the deliverable', () => {
     const html = render({
       evidenceKind: 'quoted-passage',

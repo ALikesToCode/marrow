@@ -26,6 +26,14 @@ export function wordsIn(passage: string): string[] {
 }
 
 /**
+ * Whether a passage has Markdown table markup in it: the "|" between table cells. A quote with one
+ * is a table row or part of one, not a passage of text.
+ */
+export function hasTableMarkup(passage: string): boolean {
+  return passage.includes('|');
+}
+
+/**
  * Where a quote first appears in the text. The deliverables are hard-wrapped, so the quote matches
  * when it appears after runs of whitespace in both are collapsed to one space. The span is in the
  * original text. Returns null when the quote is blank or not in the text.

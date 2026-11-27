@@ -78,6 +78,44 @@ describe('validateAppDefinition', () => {
     expect(codeOf(appDef)).toBe('APP_DEFINITION_INVALID');
   });
 
+  it('accepts rule params declared for registered evidence kinds, and no declaration at all', () => {
+    const ruleParams = {
+      'test-evidence': [
+        { name: 'section', type: 'string' as const, required: false },
+        { name: 'minimum', type: 'number' as const, required: true },
+      ],
+    };
+    expect(validateAppDefinition(makeAppDef({ ruleParams }))).toEqual(ok(undefined));
+    expect(validateAppDefinition(makeAppDef({ ruleParams: { 'test-evidence': [] } }))).toEqual(ok(undefined));
+    expect(validateAppDefinition(makeAppDef({ ruleParams: {} }))).toEqual(ok(undefined));
+  });
+
+  it('returns APP_DEFINITION_INVALID for rule params that do not describe a registered kind\'s params', () => {
+    const bad: Array<[unknown, RegExp]> = [
+      [{ 'no-such-kind': [] }, /no-such-kind/],
+      [{ toString: [] }, /toString/],
+      [{ 'test-evidence': 'section' }, /list of params/],
+      [{ 'test-evidence': [{ name: '', type: 'string', required: true }] }, /name/],
+      [{ 'test-evidence': [{ name: 'section', type: 'text', required: true }] }, /type/],
+      [{ 'test-evidence': [{ name: 'section', type: 'string' }] }, /required/],
+      [
+        {
+          'test-evidence': [
+            { name: 'section', type: 'string', required: true },
+            { name: 'section', type: 'number', required: false },
+          ],
+        },
+        /twice/,
+      ],
+      [[], /object/],
+    ];
+    for (const [ruleParams, message] of bad) {
+      const result = validateAppDefinition(makeAppDef({ ruleParams: ruleParams as NonNullable<AppDefinition['ruleParams']> }));
+      expect(!result.ok && result.error.code, JSON.stringify(ruleParams)).toBe('APP_DEFINITION_INVALID');
+      expect(!result.ok && result.error.message, JSON.stringify(ruleParams)).toMatch(message);
+    }
+  });
+
   it('returns SEED_INVALID for no seed jobs or more than 20', () => {
     const job = makeAppDef().seedDefinition.jobs[0]!;
     expect(codeOf(makeAppDef({ seedDefinition: { jobs: [] } }))).toBe('SEED_INVALID');

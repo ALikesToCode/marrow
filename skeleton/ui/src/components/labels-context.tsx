@@ -65,6 +65,9 @@ export const DEFAULT_LABELS = {
   lastRunErrorLabel: 'The last agent run failed:',
   startRunButton: 'Start agent run',
   startingRun: 'Starting the agent run…',
+  replaceRunHint:
+    'If the run seems stuck, you can start a new one in its place. The server allows that only once the run has gone on longer than its time limit; until then it refuses and says what the limit is.',
+  replaceRunButton: 'Start a new run',
 
   // Claim row
   claimHeading: 'Claim {id}',

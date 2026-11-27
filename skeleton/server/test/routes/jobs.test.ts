@@ -100,6 +100,50 @@ describe('POST /jobs with criterion rules', () => {
   });
 });
 
+describe('POST /jobs with rule params the app declares', () => {
+  const declaring = () =>
+    stubApp({
+      ruleParams: {
+        'quoted-passage': [
+          { name: 'section', type: 'string', required: true },
+          { name: 'minimumWords', type: 'number', required: false },
+        ],
+      },
+    });
+  const create = (app: Awaited<ReturnType<typeof makeServer>>['app'], params: Record<string, unknown>) =>
+    call(app, 'POST', '/jobs', {
+      as: REVIEWER,
+      body: { spec, criteria: [{ wording: WORDING_1, rule: { evidenceKind: 'quoted-passage', params } }] },
+    });
+
+  it('takes a rule with the declared params, and stores nothing for one that breaks the declaration', async () => {
+    const { app } = await makeServer({ appDef: declaring() });
+    expect((await create(app, { section: 'Summary', minimumWords: 20 })).status).toBe(201);
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ Section: 'Expenditure against budget' }, 'the rule gives the param "Section", which a "quoted-passage" rule does not take (did you mean "section"?); it takes: section, minimumWords.'],
+      [{ minimumWords: 20 }, 'a "quoted-passage" rule needs the param "section", a string with text in it.'],
+      [{ section: 'Summary', minimumWords: '20' }, 'rule param "minimumWords" must be a finite number.'],
+    ];
+    for (const [params, fragment] of cases) {
+      const reply = await create(app, params);
+      expect([reply.status, reply.body.error.code], JSON.stringify(params)).toEqual([400, 'SPEC_SHAPE_INVALID']);
+      expect(reply.body.error.message, JSON.stringify(params)).toContain(fragment);
+    }
+    const listed = await call(app, 'GET', '/jobs');
+    expect(listed.body.jobs).toHaveLength(2);
+  });
+
+  it('refuses to start when a seed rule breaks the declaration, naming the job and the param', async () => {
+    const appDef = declaring();
+    appDef.seedDefinition.jobs[0]!.criteria[1]!.rule = { evidenceKind: 'quoted-passage', params: { Section: 'Summary' } };
+    await expect(makeServer({ appDef })).rejects.toMatchObject({
+      name: 'StartupError',
+      code: 'SEED_INVALID',
+      message: expect.stringMatching(/seed job "seed-report-1".*"Section".*did you mean "section"/),
+    });
+  });
+});
+
 describe('POST /jobs needs a person who may review', () => {
   const body = { spec, criteria: [WORDING_1] };
 

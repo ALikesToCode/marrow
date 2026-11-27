@@ -146,12 +146,33 @@ describe('quote-in-deliverable', () => {
     expect(short.reason).toMatch(/too short/);
   });
 
-  it('counts only words with letters, so table markup and figures are not a quote', async () => {
-    for (const quote of ['--- | ---', '| --- | --- | --- |', '| 6 | 148 |', '| Total | 15 | 365 |', '4 November 2026']) {
+  it('counts only words with letters, so figures and a date are not a quote', async () => {
+    for (const quote of ['4 November 2026', '148 86 121', 'Total 15 365']) {
       const result = await run(quoteInDeliverable, quoted(quote), snapshotFor(OCTOBER));
       expect([quote, result.passed]).toEqual([quote, false]);
       expect(result.reason, quote).toMatch(/is too short to show anything: it has [01] words? with letters in it, and a quote needs at least 3/);
     }
+  });
+
+  it('turns away table markup, a table row with enough words included, and points to figure-sum', async () => {
+    for (const quote of [
+      '| District | Sessions held | Teachers trained |',
+      'Sessions held | Teachers trained',
+      '--- | ---',
+      '| --- | --- | --- |',
+      '| 6 | 148 |',
+      '| Total | 15 | 365 |',
+    ]) {
+      const result = await run(quoteInDeliverable, quoted(quote), snapshotFor(OCTOBER));
+      expect([quote, result.passed]).toEqual([quote, false]);
+      expect(result.reason, quote).toBe(
+        `The quote "${quote}" has table markup in it ("|"), so it is part of a table, not a passage of text. ` +
+          'Quote a sentence from the text. Figures in a table are proved by an item with a figure-sum rule, whose checks read the column and add it up.',
+      );
+    }
+    // Words from one table cell, with no markup, are still a quote.
+    const cell = await run(quoteInDeliverable, quoted('Demonstration of the oral check, then practice in pairs', MODULE_FILE), snapshotFor(MODULE));
+    expect(cell.passed).toBe(true);
   });
 
   it('rejects a quote that runs across a heading, even when every word is in the deliverable', async () => {

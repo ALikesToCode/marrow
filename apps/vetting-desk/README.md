@@ -7,8 +7,8 @@ The officer who writes a checklist gives each item a rule: the kind of evidence 
 in the deliverable the checks look. Every claim on an item with no rule is turned away. An agent
 reads each deliverable and claims each item with the kind of evidence its rule names; the server
 refuses any other kind. The server then checks every
-claim against the deliverable itself. It turns a claim away when the quote is not in the
-deliverable or not in the section the rule names, when the agent's figures are not the column the
+claim against the deliverable itself. It turns a claim away when the quote is a table row, or is
+not in the deliverable or not in the section the rule names, when the agent's figures are not the column the
 rule names or that column does not add up to the total the deliverable states, or when the date the
 rule points to is after the due date. The checks can only turn a claim away; they never accept one.
 The officer reads each claim that is left and accepts it or returns it with a reason. A
@@ -19,8 +19,9 @@ See [`sample/README.md`](sample/README.md).
 
 ## Run it locally
 
-It needs pnpm and Node 22.13 or later, where `node:sqlite` loads without a flag. From the
-repository root:
+It needs pnpm and Node 22.18 or later, the version the repository needs: the done-checker runs
+TypeScript files with plain `node`. This app's local API uses `node:sqlite`, which loads without a
+flag from 22.13. From the repository root:
 
 ```sh
 pnpm install
@@ -122,17 +123,24 @@ wording and its rule:
 
 | Evidence kind | Checks, in order |
 | --- | --- |
-| `quoted-passage` | the item has a rule for this kind; cites the job's deliverable; the quote has at least three words with letters in them, is in the deliverable within one section, not across a heading, and is in the section the rule names if it names one |
+| `quoted-passage` | the item has a rule for this kind; cites the job's deliverable; the quote has no table markup (`\|`), since a table row is not a passage and a table's figures are for a `figure-sum` item; it has at least three words with letters in them, is in the deliverable within one section, not across a heading, and is in the section the rule names if it names one |
 | `figure-sum` | the item has a rule for this kind; cites the job's deliverable; the section the rule names exists; the agent's figures are exactly the column the rule names; the agent's total is the one the deliverable gives where the rule says (a table row, or the first figure after some words); the deliverable's own column adds up to that total |
 | `date-not-after` | the item has a rule for this kind; cites the job's deliverable; the agent's date is the one the deliverable writes straight after the label the rule names; that date, read from the deliverable, is on or before the due date in the job spec |
 
-The params of each kind's rule:
+The params of each kind's rule, declared in `src/checks/rule.ts` as the app's `ruleParams`:
 
 | Evidence kind | Params |
 | --- | --- |
 | `quoted-passage` | `section`, the section the quote must come from. Optional: without it, any one section will do |
-| `figure-sum` | `section`, the section that holds the table; `column`, the column to add up; and either `totalRow`, the label of the table's total row, or `totalPhrase`, the words just before the stated total |
-| `date-not-after` | `label`, the words written just before the date that counts, such as `Submitted`. A deliverable that gives more than one date after the label is turned away |
+| `figure-sum` | `section`, the section that holds the table, and `column`, the column to add up, both required; and either `totalRow`, the label of the table's total row, or `totalPhrase`, the words just before the stated total |
+| `date-not-after` | `label`, required: the words written just before the date that counts, such as `Submitted`. A deliverable that gives more than one date after the label is turned away |
+
+Every param is text. The server refuses a new checklist (`SPEC_SHAPE_INVALID`, nothing stored)
+whose rule gives a param its kind does not take, leaves out a required one, or gives one that is
+not text. Names are matched exactly, so `Section` is refused, with a pointer to `section`, rather
+than ignored by a check that reads `section`. The seed jobs are held to the same list when the
+server starts. A figure-sum rule that names its total both ways, or neither, is the one mistake
+left to the checks: the first check turns every claim on that item away and says why.
 
 A quote matches when it appears in the deliverable after every run of whitespace is collapsed to
 one space, because the deliverables are hard-wrapped.
@@ -141,8 +149,10 @@ one space, because the deliverables are hard-wrapped.
 
 Only the role `officer` may accept or return a claim, and never a claim they submitted themselves.
 Only an officer may write a checklist, reword an item or reset the demo. The skeleton refuses all
-of these to the agent's identity, `vetting-agent`, whatever role a request names, comparing it
-trimmed and ignoring case (`AGENT_IDENTITY_NOT_PERMITTED`). `src/identity.ts` also gives that
+of these to the agent's identity, `vetting-agent`, whatever role a request names
+(`AGENT_IDENTITY_NOT_PERMITTED`). It compares identities trimmed, ignoring case and invisible
+format characters such as the zero-width space, both for the agent's identity and to tell whether
+an officer submitted the claim they are deciding. `src/identity.ts` also gives that
 identity the role `agent`. The acting identity comes from the `X-Acting-Identity` and
 `X-Acting-Role` headers, and every POST must carry `X-Acting-Identity`. That is a demo switcher,
 not a security boundary.

@@ -156,7 +156,8 @@ describe('the vetting desk API, end to end on memory storage', () => {
     const app = await demoApi();
     const risks = criterion(await getJob(app, 'job-october-report'), 'oct-risks');
     const tries: Array<[string, RegExp]> = [
-      ['--- | ---', /is too short to show anything: it has 0 words with letters in it/],
+      ['--- | ---', /has table markup in it \("\|"\), so it is part of a table, not a passage of text/],
+      ['| District | Sessions held | Teachers trained |', /has table markup in it .*an item with a figure-sum rule/],
       ['by 31 October and 241 passed. ## Issues and risks - Road closures in Brackenholt', /runs across a heading/],
       ['Training continued in three districts during October.', /is under "Summary" in deliverable D-021, not under "Issues and risks"/],
     ];
@@ -432,6 +433,39 @@ describe('the vetting desk API, end to end on memory storage', () => {
       passed: false,
       reason: '4 November 2026, the date after "Submitted" in deliverable D-021, is after the due date of 3 November 2026 set in the job spec.',
     });
+  });
+
+  it('refuses at creation a rule whose params are not the ones its kind takes, and stores no job', async () => {
+    const app = await demoApi();
+    const october = SAMPLE_JOBS.find((job) => job.id === 'job-october-report')!;
+    const create = (evidenceKind: string, params: Record<string, unknown>) =>
+      call(app, 'POST', '/api/jobs', {
+        as: OFFICER,
+        body: {
+          spec: {
+            title: 'Vet the October report',
+            fields: { deliverable: october.deliverable, deliverableCode: october.deliverableCode, dueDate: october.dueDate },
+          },
+          criteria: [{ wording: 'The report includes a section on expenditure against budget.', rule: { evidenceKind, params } }],
+        },
+      });
+    const cases: Array<[string, Record<string, unknown>, RegExp]> = [
+      // A capital S: the quote check reads "section", so it would take a quote from any section.
+      ['quoted-passage', { Section: 'Expenditure against budget' }, /the param "Section", which a "quoted-passage" rule does not take \(did you mean "section"\?\)/],
+      ['quoted-passage', { section: '  ' }, /"section" must be a string with text in it/],
+      ['figure-sum', { section: 'Training delivered', totalRow: 'Total' }, /a "figure-sum" rule needs the param "column"/],
+      ['figure-sum', { section: 'Training delivered', column: 7, totalRow: 'Total' }, /"column" must be a string with text in it/],
+      ['figure-sum', { section: 'Training delivered', column: 'Teachers trained', total: 'Total' }, /"total", which a "figure-sum" rule does not take; it takes: section, column, totalRow, totalPhrase/],
+      ['date-not-after', {}, /a "date-not-after" rule needs the param "label"/],
+    ];
+    for (const [kind, params, message] of cases) {
+      const reply = await create(kind, params);
+      expect([reply.status, reply.body.error.code], JSON.stringify(params)).toEqual([400, 'SPEC_SHAPE_INVALID']);
+      expect(reply.body.error.message, JSON.stringify(params)).toMatch(message);
+    }
+    expect((await call(app, 'GET', '/api/jobs')).body.jobs).toHaveLength(SAMPLE_JOBS.length);
+    expect((await create('quoted-passage', { section: 'Expenditure against budget' })).status).toBe(201);
+    expect((await create('quoted-passage', {})).status).toBe(201);
   });
 
   it('resets to the sample jobs in demo mode, reports demo mode, and answers unknown paths in JSON', async () => {

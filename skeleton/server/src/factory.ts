@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { validateAppDefinition } from '@marrow/core';
+import { isBlank, validateAppDefinition } from '@marrow/core';
 import type { AppDefinition, AppError, ErrorCode, IdentityProvider, StorageAdapter } from '@marrow/core';
 import { errorResponse } from './http-errors';
 import { ACTING_IDENTITY_HEADER } from './identity';
@@ -61,7 +61,7 @@ export async function createApp(
 ): Promise<Hono<ServerEnv>> {
   const valid = validateAppDefinition(appDef);
   if (!valid.ok) throw new StartupError(valid.error);
-  if (typeof appDef.agentIdentity !== 'string' || appDef.agentIdentity.trim() === '') {
+  if (typeof appDef.agentIdentity !== 'string' || isBlank(appDef.agentIdentity)) {
     throw new StartupError({ code: 'IDENTITY_MISSING', message: 'the app definition has no agentIdentity' });
   }
 

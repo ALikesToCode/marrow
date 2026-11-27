@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { Check } from '@marrow/core';
+import { MemoryAdapter } from '../../src/adapters/memory';
+import { createApp } from '../../src/factory';
+import { makeStaticIdentityProvider } from '../../src/identity';
 import { WORDING_1, call, makeServer, newJob } from '../support/http';
 import {
   AGENT_IDENTITY,
   OTHER_REVIEWER,
   REVIEWER,
+  SEED_JOB_ID,
   VIEWER,
   falseEvidence,
   goodEvidence,
@@ -185,6 +189,16 @@ describe('POST /jobs/:jobId/claims', () => {
     expect([long.status, long.body.error.code]).toEqual([400, 'IDENTITY_MISSING']);
     const longest = await call(app, 'POST', `/jobs/${job.id}/claims`, { body, as: { identity: 'x'.repeat(256), role: 'agent' } });
     expect(longest.status).toBe(201);
+  });
+
+  it('responds 400 IDENTITY_MISSING to an identity of format characters only, from an identity provider that allows one', async () => {
+    for (const identity of ['\u200b', ' \u2060\ufeff ', '\u200e']) {
+      const app = await createApp(new MemoryAdapter(), stubApp(), makeStaticIdentityProvider(identity, 'agent'));
+      // The seed job, since this provider cannot create one: its second criterion has no claim yet.
+      const body = { criterionId: 'seed-c2', criterionWording: 'The report lists every session.', evidence: goodEvidence() };
+      const reply = await call(app, 'POST', `/jobs/${SEED_JOB_ID}/claims`, { body, as: { identity: 'sent-but-ignored', role: 'agent' } });
+      expect([JSON.stringify(identity), reply.status, reply.body.error.code]).toEqual([JSON.stringify(identity), 400, 'IDENTITY_MISSING']);
+    }
   });
 
   it('responds 409 CLAIM_PENDING while the criterion has a claim awaiting review, and CRITERION_SATISFIED once one is accepted', async () => {

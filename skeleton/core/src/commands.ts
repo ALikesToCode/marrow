@@ -10,6 +10,8 @@ import type {
   AppError,
   CriterionInput,
   CriterionRule,
+  FieldDescriptor,
+  FieldType,
   SeedJob,
 } from './types';
 import type {
@@ -25,7 +27,10 @@ import { ok, err } from './result';
 import type { Result } from './result';
 import { isRetired } from './replay';
 import { criterionNeedsClaim } from './agent-runner';
-import { checkContractAuthor, isAgentIdentity } from './acting-rules';
+import { checkContractAuthor, isAgentIdentity, sameIdentity } from './acting-rules';
+import { isIsoDate } from './dates';
+import { isBlank } from './text';
+import { normaliseVerdictReason } from './verdict-reason';
 
 /**
  * Produce the event that creates a new job, written by `author`.
@@ -36,7 +41,9 @@ import { checkContractAuthor, isAgentIdentity } from './acting-rules';
  * - `appDef.specShape` has at least one field (SPEC_SHAPE_INVALID)
  * - every required field in `specShape` has a value in `spec.fields` (SPEC_SHAPE_INVALID)
  * - each criterion rule names an evidence kind the app registers (UNKNOWN_EVIDENCE_KIND), and its
- *   params are strings, finite numbers or booleans (SPEC_SHAPE_INVALID)
+ *   params are strings, finite numbers or booleans (SPEC_SHAPE_INVALID); when the app declares the
+ *   params of that kind's rules (`AppDefinition.ruleParams`), they are only the declared ones, every
+ *   required one is given, and each is of its declared type (SPEC_SHAPE_INVALID)
  *
  * A criterion is a wording, or `{ wording, rule }`; a plain wording has no rule. The event records
  * `author.identity` as `createdBy`.
@@ -138,7 +145,8 @@ function specCreated(
 
 /**
  * A rule must name an evidence kind the app registers, as an own key (an inherited name such as
- * "toString" is not registered), and its params must be plain values a check can read.
+ * "toString" is not registered), and its params must be plain values a check can read, and fit
+ * the app's declaration of that kind's params when it has one.
  */
 function checkCriterionRule(appDef: AppDefinition, rule: CriterionRule, at: string): AppError | null {
   if (typeof rule.evidenceKind !== 'string' || !Object.hasOwn(appDef.evidenceKinds, rule.evidenceKind)) {
@@ -158,6 +166,76 @@ function checkCriterionRule(appDef: AppDefinition, rule: CriterionRule, at: stri
       return {
         code: 'SPEC_SHAPE_INVALID',
         message: `${at}: rule param "${name}" must be a string, a finite number or true or false`,
+      };
+    }
+  }
+  const declared = declaredRuleParams(appDef, rule.evidenceKind);
+  if (declared === undefined) return null;
+  return checkDeclaredParams(rule.evidenceKind, params as Record<string, unknown>, declared, at);
+}
+
+/** The params the app declares for rules of this kind, or undefined when it declares none. */
+function declaredRuleParams(appDef: AppDefinition, evidenceKind: string): readonly FieldDescriptor[] | undefined {
+  const declared = appDef.ruleParams;
+  return declared !== undefined && Object.hasOwn(declared, evidenceKind) ? declared[evidenceKind] : undefined;
+}
+
+const PARAM_FORMAT: Record<FieldType, string> = {
+  string: 'a string with text in it',
+  number: 'a finite number',
+  boolean: 'true or false',
+  date: 'a date in the form YYYY-MM-DD, optionally followed by an ISO 8601 time',
+};
+
+function fitsParamType(value: unknown, type: FieldType): boolean {
+  switch (type) {
+    case 'string':
+      return typeof value === 'string' && !isBlank(value);
+    case 'number':
+      return typeof value === 'number' && Number.isFinite(value);
+    case 'boolean':
+      return typeof value === 'boolean';
+    case 'date':
+      return typeof value === 'string' && isIsoDate(value);
+  }
+}
+
+/**
+ * A rule's params against the app's declaration for its kind: only declared names, each required
+ * one present, each of its declared type. A name that differs from a declared one only in case is
+ * named in the message, since a check reads params by their exact name.
+ */
+function checkDeclaredParams(
+  evidenceKind: string,
+  params: Record<string, unknown>,
+  declared: readonly FieldDescriptor[],
+  at: string,
+): AppError | null {
+  const names = declared.map((descriptor) => descriptor.name);
+  for (const name of Object.keys(params)) {
+    if (names.includes(name)) continue;
+    if (names.length === 0) {
+      return { code: 'SPEC_SHAPE_INVALID', message: `${at}: the rule gives the param "${name}", but a "${evidenceKind}" rule takes no params` };
+    }
+    const near = names.find((known) => known.trim().toLowerCase() === name.trim().toLowerCase());
+    const hint = near === undefined ? '' : ` (did you mean "${near}"?)`;
+    return {
+      code: 'SPEC_SHAPE_INVALID',
+      message: `${at}: the rule gives the param "${name}", which a "${evidenceKind}" rule does not take${hint}; it takes: ${names.join(', ')}`,
+    };
+  }
+  for (const descriptor of declared) {
+    if (!Object.hasOwn(params, descriptor.name)) {
+      if (!descriptor.required) continue;
+      return {
+        code: 'SPEC_SHAPE_INVALID',
+        message: `${at}: a "${evidenceKind}" rule needs the param "${descriptor.name}", ${PARAM_FORMAT[descriptor.type]}`,
+      };
+    }
+    if (!fitsParamType(params[descriptor.name], descriptor.type)) {
+      return {
+        code: 'SPEC_SHAPE_INVALID',
+        message: `${at}: rule param "${descriptor.name}" must be ${PARAM_FORMAT[descriptor.type]}`,
       };
     }
   }
@@ -493,13 +571,16 @@ export function changeCriterion(
  * 2. Claim exists (CLAIM_NOT_FOUND)
  * 3. Claim has no verdict yet: accepted or returned (CLAIM_ALREADY_DECIDED)
  * 4. Claim status is 'awaiting_review'; submitted, rejected by a check or retired (CLAIM_NOT_AWAITING_REVIEW)
- * 5. actingIdentity.identity is non-empty (IDENTITY_MISSING)
- * 5a. actingIdentity.identity is not the app's agent identity, compared trimmed and
- *     case-insensitively, whatever the role (AGENT_IDENTITY_NOT_PERMITTED)
+ * 5. actingIdentity.identity shows something: not empty, nor only spaces and format characters
+ *    such as the zero-width space (IDENTITY_MISSING)
+ * 5a. actingIdentity.identity is not the app's agent identity, compared as `sameIdentity`
+ *     compares, whatever the role (AGENT_IDENTITY_NOT_PERMITTED)
  * 6. actingIdentity.role is in appDef.gatePolicy.allowedRoles (ROLE_NOT_PERMITTED)
- * 7. Self-review forbidden when allowSelfReview is false (SELF_REVIEW_FORBIDDEN)
- * 8. Reason length rules, after trimming: return requires 1–1000 chars; accept allows null or ≤ 1000 chars
- *    (VERDICT_REASON_INVALID). The reason is recorded trimmed; a blank accept reason is recorded as null.
+ * 7. Self-review forbidden when allowSelfReview is false (SELF_REVIEW_FORBIDDEN). The reviewer is
+ *    the submitter when `sameIdentity` says so, and `selfReviewed` is recorded from the same test.
+ * 8. Reason length rules, once the spaces and format characters at either end are trimmed: return
+ *    requires 1–1000 chars; accept allows null or ≤ 1000 chars (VERDICT_REASON_INVALID). The reason
+ *    is recorded trimmed; a blank accept reason is recorded as null (see `normaliseVerdictReason`).
  */
 export function recordVerdict(
   state: JobState,
@@ -554,8 +635,8 @@ export function recordVerdict(
     });
   }
 
-  // 5. Identity must be non-empty
-  if (actingIdentity.identity.trim() === '') {
+  // 5. Identity must show something: spaces and format characters only are no identity
+  if (isBlank(actingIdentity.identity)) {
     return err({
       code: 'IDENTITY_MISSING',
       message: 'reviewer identity must not be empty',
@@ -578,39 +659,20 @@ export function recordVerdict(
     });
   }
 
-  // 7. Self-review check
-  if (
-    !appDef.gatePolicy.allowSelfReview &&
-    actingIdentity.identity === foundClaim.submitterIdentity
-  ) {
+  // 7. Self-review check, comparing identities as the agent rule does: " Alice" is "alice".
+  const selfReviewed = sameIdentity(actingIdentity.identity, foundClaim.submitterIdentity);
+  if (!appDef.gatePolicy.allowSelfReview && selfReviewed) {
     return err({
       code: 'SELF_REVIEW_FORBIDDEN',
       message: 'reviewer must not be the same person who submitted the claim',
     });
   }
 
-  // 8. Reason validation, on the reason without its surrounding spaces: a reason of spaces only
-  //    is no reason.
-  const trimmed = reason === null ? null : reason.trim();
-  if (decision === 'return') {
-    if (trimmed === null || trimmed.length < 1 || trimmed.length > 1000) {
-      return err({
-        code: 'VERDICT_REASON_INVALID',
-        message: 'a reason between 1 and 1000 characters is required when returning a claim',
-      });
-    }
-  } else {
-    // accept
-    if (trimmed !== null && trimmed.length > 1000) {
-      return err({
-        code: 'VERDICT_REASON_INVALID',
-        message: 'reason must be 1000 characters or fewer',
-      });
-    }
-  }
-  const recordedReason = trimmed === '' ? null : trimmed;
-
-  const selfReviewed = actingIdentity.identity === foundClaim.submitterIdentity;
+  // 8. Reason validation, on the reason without the spaces and format characters around it: a
+  //    reason of only those is no reason.
+  const checkedReason = normaliseVerdictReason(decision, reason);
+  if (!checkedReason.ok) return checkedReason;
+  const recordedReason = checkedReason.value;
 
   const event: VerdictRecordedEvent = {
     kind: 'verdict-recorded',

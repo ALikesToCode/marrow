@@ -629,6 +629,13 @@
   justify-self: start;
 }
 
+/* A job left running: why a new run may be refused, then the button. */
+.marrow-run__replace {
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+}
+
 /* Where each criterion stands: the first thing on a job, so the decision leads. */
 
 .marrow-overview {

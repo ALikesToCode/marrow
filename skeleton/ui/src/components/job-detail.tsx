@@ -306,6 +306,11 @@ function RunPanel({
   const labels = useLabels();
   const [phase, setPhase] = useState<RunPhase>({ kind: 'idle' });
   const canStart = job.status === 'draft' || job.status === 'in_review';
+  // A run whose process died, or whose end could not be stored, leaves the job running. The
+  // server lets a new run replace it only once it is older than the server's limit, which the API
+  // does not expose, so the screen offers the button and shows the server's answer. Not while a
+  // run started from this screen is still going.
+  const canReplace = job.status === 'running' && phase.kind !== 'starting';
 
   async function start() {
     if (phase.kind === 'starting') return;
@@ -366,6 +371,14 @@ function RunPanel({
         >
           {labels.startRunButton}
         </button>
+      )}
+      {canReplace && (
+        <div className="marrow-run__replace">
+          <p className="marrow-hint">{labels.replaceRunHint}</p>
+          <button type="button" className="marrow-button" onClick={() => void start()}>
+            {labels.replaceRunButton}
+          </button>
+        </div>
       )}
       <p className="marrow-run__status" role="status">
         {phase.kind === 'starting' ? labels.startingRun : ''}

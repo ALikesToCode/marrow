@@ -336,8 +336,11 @@ describe('who may write or change the done contract', () => {
     const cases: Array<[{ identity: string; role: string }, string]> = [
       [{ identity: '', role: 'reviewer' }, 'IDENTITY_MISSING'],
       [{ identity: '   ', role: 'reviewer' }, 'IDENTITY_MISSING'],
+      [{ identity: '\u200b', role: 'reviewer' }, 'IDENTITY_MISSING'],
+      [{ identity: ' \u2060\ufeff ', role: 'reviewer' }, 'IDENTITY_MISSING'],
       [{ identity: 'agent@test', role: 'reviewer' }, 'AGENT_IDENTITY_NOT_PERMITTED'],
       [{ identity: ' Agent@Test ', role: 'reviewer' }, 'AGENT_IDENTITY_NOT_PERMITTED'],
+      [{ identity: '\u200bagent@test\u200e', role: 'reviewer' }, 'AGENT_IDENTITY_NOT_PERMITTED'],
       [{ identity: 'agent@test', role: 'agent' }, 'AGENT_IDENTITY_NOT_PERMITTED'],
       [{ identity: 'viewer@test', role: 'viewer' }, 'ROLE_NOT_PERMITTED'],
       [{ identity: 'writer@test', role: '' }, 'ROLE_NOT_PERMITTED'],
@@ -451,6 +454,83 @@ describe('criterion rules', () => {
       NOW,
     );
     expect(!notAnObject.ok && notAnObject.error.code).toBe('SPEC_SHAPE_INVALID');
+  });
+
+  describe('declared rule params', () => {
+    /** test-evidence declares its params; other-evidence declares none, so takes any, as before. */
+    const declaring = (): AppDefinition => ({
+      ...twoKinds(),
+      ruleParams: {
+        'test-evidence': [
+          { name: 'section', type: 'string', required: true },
+          { name: 'minimum', type: 'number', required: false },
+          { name: 'strict', type: 'boolean', required: false },
+          { name: 'due', type: 'date', required: false },
+        ],
+      },
+    });
+    const create = (params: Record<string, string | number | boolean>, evidenceKind = 'test-evidence', appDef = declaring()) =>
+      createJob(appDef, spec, [{ wording: 'C', rule: { evidenceKind, params } }], AUTHOR, ids, NOW);
+
+    it('takes a rule that gives the required params and declared ones of the right type', () => {
+      expect(create({ section: 'Summary' }).ok).toBe(true);
+      expect(create({ section: 'Summary', minimum: 3, strict: false, due: '2026-11-05' }).ok).toBe(true);
+    });
+
+    it('refuses a param the kind does not declare, saying which it does and the near miss', () => {
+      const created = create({ Section: 'Expenditure against budget' });
+      expect(!created.ok && created.error.code).toBe('SPEC_SHAPE_INVALID');
+      expect(!created.ok && created.error.message).toMatch(/"Section"/);
+      expect(!created.ok && created.error.message).toMatch(/did you mean "section"/);
+      expect(!created.ok && created.error.message).toMatch(/section, minimum, strict, due/);
+      const extra = create({ section: 'Summary', column: 'Total' });
+      expect(!extra.ok && extra.error.message).toMatch(/"column"/);
+    });
+
+    it('refuses a rule that leaves out a required param', () => {
+      const created = create({ minimum: 3 });
+      expect(!created.ok && created.error.code).toBe('SPEC_SHAPE_INVALID');
+      expect(!created.ok && created.error.message).toMatch(/needs the param "section"/);
+    });
+
+    it('refuses a param of the wrong type, and a string param with nothing visible in it', () => {
+      const cases: Array<[Record<string, string | number | boolean>, RegExp]> = [
+        [{ section: 3 }, /"section" must be a string with text in it/],
+        [{ section: '   ' }, /"section" must be a string with text in it/],
+        [{ section: '\u200b' }, /"section" must be a string with text in it/],
+        [{ section: 'Summary', minimum: '3' }, /"minimum" must be a finite number/],
+        [{ section: 'Summary', strict: 'yes' }, /"strict" must be true or false/],
+        [{ section: 'Summary', due: '2026-13-01' }, /"due" must be a date/],
+        [{ section: 'Summary', due: 20261105 }, /"due" must be a date/],
+      ];
+      for (const [params, message] of cases) {
+        const created = create(params);
+        expect(!created.ok && created.error.code, JSON.stringify(params)).toBe('SPEC_SHAPE_INVALID');
+        expect(!created.ok && created.error.message, JSON.stringify(params)).toMatch(message);
+      }
+    });
+
+    it('takes no params at all for a kind declared with none', () => {
+      const none: AppDefinition = { ...twoKinds(), ruleParams: { 'test-evidence': [] } };
+      expect(create({}, 'test-evidence', none).ok).toBe(true);
+      const created = create({ file: 'README.md' }, 'test-evidence', none);
+      expect(!created.ok && created.error.message).toMatch(/takes no params/);
+    });
+
+    it('leaves the params of a kind with no declaration as they were: any plain values', () => {
+      expect(create({ anything: 'goes', count: 2, on: true }, 'other-evidence').ok).toBe(true);
+      expect(create({ anything: 'goes' }, 'test-evidence', twoKinds()).ok).toBe(true);
+    });
+
+    it('createSeedJob checks seed rules against the declaration as createJob does', () => {
+      const seeded = (params: Record<string, string | number | boolean>) =>
+        createSeedJob(declaring(), { id: 's1', spec, criteria: [{ id: 'c1', wording: 'C', rule: { evidenceKind: 'test-evidence', params } }] }, 'e1', NOW);
+      expect(seeded({ section: 'Summary' }).ok).toBe(true);
+      for (const params of [{ Section: 'Summary' }, { minimum: 3 }, { section: 'Summary', minimum: 'three' }]) {
+        const result = seeded(params);
+        expect(!result.ok && result.error.code, JSON.stringify(params)).toBe('SPEC_SHAPE_INVALID');
+      }
+    });
   });
 
   it('submitClaim refuses evidence of another kind than the rule names, and takes the named kind', () => {
@@ -1022,6 +1102,26 @@ describe('recordVerdict', () => {
     expect(!agentOwn.ok && agentOwn.error.code).toBe('AGENT_IDENTITY_NOT_PERMITTED');
   });
 
+  it('compares the reviewer with the submitter as the agent rule compares identities: case, spaces and format characters aside', () => {
+    const { state: byAgent } = makeAwaitingReviewState();
+    const state: JobState = {
+      ...byAgent,
+      criteria: byAgent.criteria.map((c) => ({
+        ...c,
+        claims: c.claims.map((claim) => ({ ...claim, submitterIdentity: 'alice' })),
+      })),
+    };
+    const allowing = makeAppDef({ gatePolicy: { allowedRoles: ['reviewer'], allowSelfReview: true } });
+    for (const identity of [' Alice', 'ALICE', 'alice ', '\u200balice', 'Al\u200dice']) {
+      const forbidden = recordVerdict(state, appDef, 'claim-1', { identity, role: 'reviewer' }, 'accept', null, 'evt-v', EVEN_LATER);
+      expect(!forbidden.ok && forbidden.error.code, JSON.stringify(identity)).toBe('SELF_REVIEW_FORBIDDEN');
+      const allowed = recordVerdict(state, allowing, 'claim-1', { identity, role: 'reviewer' }, 'accept', null, 'evt-v', EVEN_LATER);
+      expect(allowed.ok && allowed.value[0].verdict.selfReviewed, JSON.stringify(identity)).toBe(true);
+    }
+    const other = recordVerdict(state, allowing, 'claim-1', { identity: 'alicia', role: 'reviewer' }, 'accept', null, 'evt-v', EVEN_LATER);
+    expect(other.ok && other.value[0].verdict.selfReviewed).toBe(false);
+  });
+
   it('return verdict with no reason → VERDICT_REASON_INVALID', () => {
     const { state } = makeAwaitingReviewState();
     const result = recordVerdict(
@@ -1091,6 +1191,36 @@ describe('recordVerdict reasons', () => {
     for (const reason of [' ', '   ', '\t\n ']) {
       const result = recordVerdict(state, makeAppDef(), claimId, reviewer, 'return', reason, 'evt-v', EVEN_LATER);
       expect(!result.ok && result.error.code).toBe('VERDICT_REASON_INVALID');
+    }
+  });
+
+  // Zero-width space, word joiner, byte-order mark, left-to-right mark, zero-width joiner: format
+  // characters (\p{Cf}) that show nothing on screen.
+  const INVISIBLE = ['\u200b', ' \u200b ', '\u2060\ufeff', '\u200e', '\t\u200d\n'];
+
+  it('refuses a return whose reason is only format characters and spaces', () => {
+    const { state, claimId } = makeAwaitingReviewState();
+    for (const reason of INVISIBLE) {
+      const result = recordVerdict(state, makeAppDef(), claimId, reviewer, 'return', reason, 'evt-v', EVEN_LATER);
+      expect(!result.ok && result.error.code, JSON.stringify(reason)).toBe('VERDICT_REASON_INVALID');
+    }
+  });
+
+  it('stores a reason without surrounding format characters, and an invisible accept reason as none', () => {
+    const { state, claimId } = makeAwaitingReviewState();
+    const returned = recordVerdict(state, makeAppDef(), claimId, reviewer, 'return', '\u200b Quote the final report. \ufeff', 'evt-v', EVEN_LATER);
+    expect(returned.ok && returned.value[0].verdict.reason).toBe('Quote the final report.');
+    for (const reason of INVISIBLE) {
+      const accepted = recordVerdict(state, makeAppDef(), claimId, reviewer, 'accept', reason, 'evt-v', EVEN_LATER);
+      expect(accepted.ok && accepted.value[0].verdict.reason, JSON.stringify(reason)).toBeNull();
+    }
+  });
+
+  it('refuses a reviewer identity of format characters only → IDENTITY_MISSING', () => {
+    const { state, claimId } = makeAwaitingReviewState();
+    for (const identity of INVISIBLE) {
+      const result = recordVerdict(state, makeAppDef(), claimId, { identity, role: 'reviewer' }, 'accept', null, 'evt-v', EVEN_LATER);
+      expect(!result.ok && result.error.code, JSON.stringify(identity)).toBe('IDENTITY_MISSING');
     }
   });
 

@@ -1,6 +1,15 @@
 import type { ReactNode } from 'react';
 import type { Evidence, EvidenceRenderers } from '@marrow/ui';
-import { describeRegion, documentTitle, findColumnWithFigures, findQuote, findQuotes, longDate, regionOf } from '../document';
+import {
+  describeRegion,
+  documentTitle,
+  findColumnWithFigures,
+  findQuote,
+  findQuotes,
+  hasTableMarkup,
+  longDate,
+  regionOf,
+} from '../document';
 import { deliverableText } from '../sample';
 
 /**
@@ -31,11 +40,30 @@ function textField(evidence: Evidence, name: string): string | null {
 
 function QuotedPassage({ evidence }: { evidence: Evidence }) {
   const quote = textField(evidence, 'quote');
+  const deliverable = textField(evidence, 'deliverable');
   return (
     <div className="vd-evidence">
       <Quote quote={quote} />
-      <InDeliverable deliverable={textField(evidence, 'deliverable')} quote={quote} />
+      {quote !== null && hasTableMarkup(quote) ? (
+        <TableRowNotice deliverable={deliverable} />
+      ) : (
+        <InDeliverable deliverable={deliverable} quote={quote} />
+      )}
     </div>
+  );
+}
+
+/** A quote with table markup is turned away by the quote check, so it is not shown as found. */
+function TableRowNotice({ deliverable }: { deliverable: string | null }) {
+  const text = deliverable === null ? undefined : deliverableText(deliverable);
+  return (
+    <>
+      <p className="vd-notice vd-notice--missing">
+        <strong>A table row, not text.</strong> This quote has table markup ("|") in it, so the quote check turns
+        it away. Figures in a table are claimed with figures and their total, which the checks add up.
+      </p>
+      {text !== undefined && <WholeDeliverable title={documentTitle(text) ?? deliverable ?? 'the deliverable'} text={text} />}
+    </>
   );
 }
 
