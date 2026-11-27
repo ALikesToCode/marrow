@@ -133,10 +133,13 @@ describe('POST /jobs/:jobId/claims/:claimId/verdict', () => {
     const { app } = await makeServer();
     const job = await newJob(app);
     const claimId = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1);
-    for (const as of [undefined, { identity: '', role: 'reviewer' }, { identity: 'r'.repeat(257), role: 'reviewer' }]) {
+    for (const as of [{ identity: '', role: 'reviewer' }, { identity: 'r'.repeat(257), role: 'reviewer' }]) {
       const reply = await call(app, 'POST', `/jobs/${job.id}/claims/${claimId}/verdict`, { as, body: { decision: 'accept' } });
       expect([reply.status, reply.body.error.code]).toEqual([400, 'IDENTITY_MISSING']);
     }
+    // With no header at all, the cross-site guard refuses the write first.
+    const headerless = await call(app, 'POST', `/jobs/${job.id}/claims/${claimId}/verdict`, { body: { decision: 'accept' } });
+    expect([headerless.status, headerless.body.error.code]).toEqual([400, 'IDENTITY_HEADER_MISSING']);
   });
 
   it.each([

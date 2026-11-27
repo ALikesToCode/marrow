@@ -24,6 +24,13 @@ describe('makeHeaderIdentityProvider', () => {
     expect(makeHeaderIdentityProvider()(requestWith({}))).toEqual({ identity: '', role: '' });
   });
 
+  it('treats a blank header, which the client sends when no one is chosen, as absent', () => {
+    expect(makeHeaderIdentityProvider('guest', 'viewer')(requestWith({ 'X-Acting-Identity': '', 'X-Acting-Role': ' ' }))).toEqual({
+      identity: 'guest',
+      role: 'viewer',
+    });
+  });
+
   it('re-exports the static provider from core', () => {
     expect(makeStaticIdentityProvider('tester', 'reviewer')(requestWith({}))).toEqual({
       identity: 'tester',

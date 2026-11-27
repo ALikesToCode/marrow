@@ -92,7 +92,7 @@ describe('CONFLICT retry', () => {
         }),
       () => call(app, 'POST', `/jobs/${job.id}/claims/${claimed.body.claimId}/verdict`, { as: REVIEWER, body: { decision: 'accept' } }),
       () => call(app, 'POST', `/jobs/${job.id}/criteria/${job.criteria[0]!.id}`, { as: REVIEWER, body: { newWording: 'New.' } }),
-      () => call(app, 'POST', `/jobs/${job.id}/runs`),
+      () => call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER }),
     ];
     for (const write of writes) {
       storage.appendCalls = 0;

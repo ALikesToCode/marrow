@@ -63,7 +63,7 @@ async function getJob(app: Hono, jobId: string): Promise<JobState> {
 }
 
 async function runAgent(app: Hono, jobId: string): Promise<JobState> {
-  const reply = await call(app, 'POST', `/api/jobs/${jobId}/runs`);
+  const reply = await call(app, 'POST', `/api/jobs/${jobId}/runs`, { as: OFFICER });
   expect(reply.status, JSON.stringify(reply.body)).toBe(200);
   return reply.body as JobState;
 }
@@ -171,7 +171,7 @@ describe('the vetting desk API, end to end on memory storage', () => {
     expect(criterion(visit, 'vis-recs').satisfied).toBe(false);
 
     // A done job is closed.
-    const rerunDone = await call(app, 'POST', '/api/jobs/job-module-3/runs');
+    const rerunDone = await call(app, 'POST', '/api/jobs/job-module-3/runs', { as: OFFICER });
     expect(rerunDone.status).toBe(409);
     expect(rerunDone.body.error.code).toBe('JOB_DONE');
 
@@ -270,6 +270,6 @@ describe('the vetting desk API, end to end on memory storage', () => {
     expect(missing.body.error.code).toBe('NOT_FOUND');
 
     const noDemo = await createVettingApi(new MemoryAdapter(), { demo: false });
-    expect((await call(noDemo, 'POST', '/api/reset')).status).toBe(404);
+    expect((await call(noDemo, 'POST', '/api/reset', { as: OFFICER })).status).toBe(404);
   });
 });

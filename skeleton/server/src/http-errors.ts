@@ -3,10 +3,16 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { AppError, ErrorCode } from '@marrow/core';
 
 /**
- * Codes the HTTP layer adds to core's catalogue: a body that is not the expected shape, a path
- * with no route, and an unexpected failure inside the server.
+ * Codes the HTTP layer adds to core's catalogue: a body that is not the expected shape, a write
+ * without the acting-identity header, a path with no route, and an unexpected failure inside the
+ * server.
  */
-export type ServerErrorCode = ErrorCode | 'INVALID_REQUEST' | 'NOT_FOUND' | 'INTERNAL_ERROR';
+export type ServerErrorCode =
+  | ErrorCode
+  | 'INVALID_REQUEST'
+  | 'IDENTITY_HEADER_MISSING'
+  | 'NOT_FOUND'
+  | 'INTERNAL_ERROR';
 
 export interface HttpError {
   code: ServerErrorCode;
@@ -44,6 +50,7 @@ export const HTTP_STATUS: Record<ServerErrorCode, ContentfulStatusCode> = {
   UNKNOWN_EVIDENCE_KIND: 400,
   EVIDENCE_KIND_NOT_ALLOWED: 400,
   INVALID_REQUEST: 400,
+  IDENTITY_HEADER_MISSING: 400,
   UNKNOWN_EVENT_KIND: 500,
   REPLAY_ERROR: 500,
   STORAGE_ERROR: 500,
@@ -82,6 +89,8 @@ const NEXT_STEP: Partial<Record<ServerErrorCode, string>> = {
   UNKNOWN_EVIDENCE_KIND: 'Use one of the evidence kinds this app accepts.',
   EVIDENCE_KIND_NOT_ALLOWED: "Read the criterion's rule and submit evidence of the kind it names.",
   INVALID_REQUEST: 'Correct the request body and try again.',
+  IDENTITY_HEADER_MISSING:
+    'Send every write with an X-Acting-Identity header. A page on another site cannot add it, so the server refuses writes without it.',
   UNKNOWN_EVENT_KIND: "The job's stored record is damaged. Ask the operator to check storage.",
   REPLAY_ERROR: "The job's stored record is damaged. Ask the operator to check storage.",
   STORAGE_ERROR: 'Try again shortly. If it keeps failing, ask the operator to check storage.',

@@ -40,7 +40,8 @@ describe('POST /reset', () => {
   });
 
   it.each([
-    ['no acting identity', undefined, 400, 'IDENTITY_MISSING'],
+    ['no acting-identity header', undefined, 400, 'IDENTITY_HEADER_MISSING'],
+    ['a blank acting identity', { identity: '', role: 'reviewer' }, 400, 'IDENTITY_MISSING'],
     ['the agent identity', { identity: AGENT_IDENTITY, role: 'reviewer' }, 403, 'AGENT_IDENTITY_NOT_PERMITTED'],
     ['a role the gate policy does not allow', VIEWER, 403, 'ROLE_NOT_PERMITTED'],
   ])('with demo: true, refuses a reset from %s and keeps every job', async (_label, as, status, code) => {

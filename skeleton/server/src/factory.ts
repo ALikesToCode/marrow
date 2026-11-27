@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { validateAppDefinition } from '@marrow/core';
 import type { AppDefinition, AppError, ErrorCode, IdentityProvider, StorageAdapter } from '@marrow/core';
 import { errorResponse } from './http-errors';
+import { ACTING_IDENTITY_HEADER } from './identity';
 import { newId, nowIso } from './ids';
 import type { ServerDeps, ServerEnv } from './job-store';
 import { hasMetaStore } from './meta-store';
@@ -19,6 +20,9 @@ export interface CreateAppOptions {
   /** Registers POST /reset. Without it, that path does not exist and returns 404. */
   demo?: boolean;
 }
+
+/** Methods that change nothing, so they need no cross-site defence. */
+const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /** Thrown by `createApp` when the app definition, seed data or storage cannot be used. */
 export class StartupError extends Error {
@@ -68,6 +72,21 @@ export async function createApp(
 
   const deps: ServerDeps = { storage, appDef, newId, now: nowIso };
   const app = new Hono<ServerEnv>();
+
+  // Cross-site request defence. A page on another site can make a browser send a form or a simple
+  // POST, but a request with a custom header only after a CORS preflight, and this server answers
+  // none and sends no CORS headers. So every write must carry X-Acting-Identity, even under an
+  // identity provider that does not read it; an empty value passes here and is refused later by
+  // any route that needs an identity.
+  app.use('*', async (c, next) => {
+    if (!READ_METHODS.has(c.req.method) && c.req.header(ACTING_IDENTITY_HEADER) === undefined) {
+      return errorResponse(c, {
+        code: 'IDENTITY_HEADER_MISSING',
+        message: `this ${c.req.method} request has no ${ACTING_IDENTITY_HEADER} header`,
+      });
+    }
+    await next();
+  });
 
   app.use('*', async (c, next) => {
     const acting = identityProvider({ header: (name) => c.req.header(name) });
