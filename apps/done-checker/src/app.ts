@@ -73,7 +73,9 @@ function commandCheck(
 ): Check {
   return {
     name,
-    async run(_evidence, snapshot) {
+    async run(evidence, snapshot, criterion) {
+      const notTaken = kindNotTaken(name, evidence, criterion);
+      if (notTaken !== null) return notTaken;
       const command = specField(snapshot, field);
       if (command === undefined) {
         return rejected(name, `The task names no ${what} command, so this claim cannot be checked. Add a ${what} command to the task.`);
@@ -136,7 +138,9 @@ function namedFilesCheck(deps: CheckDeps): Check {
   const name = 'named-files-touched';
   return {
     name,
-    async run(_evidence, snapshot) {
+    async run(evidence, snapshot, criterion) {
+      const notTaken = kindNotTaken(name, evidence, criterion);
+      if (notTaken !== null) return notTaken;
       const named = parseFileList(specField(snapshot, 'expectedFiles'));
       if (named.length === 0) {
         return passed(name, 'The task names no files the change must touch, so there was nothing to compare here.');
@@ -160,7 +164,9 @@ function claimedFilesCheck(deps: CheckDeps): Check {
   const name = 'claimed-files-match-diff';
   return {
     name,
-    async run(evidence, snapshot) {
+    async run(evidence, snapshot, criterion) {
+      const notTaken = kindNotTaken(name, evidence, criterion);
+      if (notTaken !== null) return notTaken;
       const claimed = claimedFiles(evidence);
       if (claimed === null) {
         return rejected(name, 'The claim does not list the files the agent changed. Send them as "files": a list of paths relative to the repository.');
@@ -183,6 +189,23 @@ function claimedFilesCheck(deps: CheckDeps): Check {
   };
 }
 
+/**
+ * Rejects unless the criterion's rule names the claim's evidence kind. Marrow already refuses a
+ * claim of another kind than the rule names. A criterion with no rule, in a task stored before
+ * criteria had rules, would take any kind, so the agent could choose which checks prove it.
+ */
+function kindNotTaken(name: string, evidence: Evidence, criterion: Readonly<Criterion>): CheckResult | null {
+  if (criterion.rule?.evidenceKind === evidence.evidenceKind) return null;
+  if (criterion.rule === null) {
+    return rejected(
+      name,
+      'This criterion names no evidence kind, so the agent could choose which checks prove it. The task was stored ' +
+        'before each criterion had to name its kind: a developer must write it again and choose what proves each criterion.',
+    );
+  }
+  return rejected(name, `This criterion takes ${criterion.rule.evidenceKind} evidence only, not ${evidence.evidenceKind}.`);
+}
+
 function diffOf(snapshot: Readonly<JobState>, deps: CheckDeps) {
   return readChangedFiles(deps.executor, specField(snapshot, 'repository') ?? '', specField(snapshot, 'baseRef'), deps);
 }
@@ -199,6 +222,7 @@ function claimedFiles(evidence: Evidence): string[] | null {
 // A real coding agent claims through the marrow-done CLI or the MCP server. This runner is only for
 // the "Run the demo agent" button on the sample tasks: it claims again, with its scripted evidence,
 // each criterion whose latest claim was rejected, returned or retired, or that has no claim yet.
+// The evidence is of the kind the criterion's rule names: the developer chose it, not the agent.
 
 export class DemoAgentRunner implements AgentRunner {
   readonly #script: ReadonlyMap<string, ReadonlyMap<string, Evidence>>;
@@ -217,9 +241,10 @@ export class DemoAgentRunner implements AgentRunner {
     }
     const claims: ClaimInput[] = [];
     for (const criterion of snapshot.criteria) {
-      const evidence = plan.get(criterion.id);
-      if (evidence !== undefined && needsClaim(criterion)) {
-        claims.push({ criterionId: criterion.id, criterionWording: criterion.wording, evidence });
+      const scripted = plan.get(criterion.id);
+      if (scripted !== undefined && needsClaim(criterion)) {
+        const evidenceKind = criterion.rule?.evidenceKind ?? scripted.evidenceKind;
+        claims.push({ criterionId: criterion.id, criterionWording: criterion.wording, evidence: { ...scripted, evidenceKind } });
       }
     }
     if (claims.length === 0) {
@@ -273,6 +298,9 @@ export const LABELS: Record<string, string> = {
   'check.build-command-passes': 'Build command, run by the checker',
   'check.named-files-touched': 'Files named in the task are touched',
   'check.claimed-files-match-diff': "The agent's file list matches the diff",
+  ruleEvidenceKindLabel: 'Proved by',
+  // A criterion with no rule, in a task stored before each criterion had to name its kind.
+  ruleAnyEvidenceKind: 'No kind named, so every check rejects a claim on it. Write the task again.',
   'evidenceKind.tests-pass': 'Tests pass',
   'evidenceKind.build-passes': 'Build passes',
   'evidenceKind.files-changed': 'Files changed',
@@ -282,7 +310,7 @@ export const LABELS: Record<string, string> = {
 
 interface SampleClaim {
   criterionId: string;
-  evidenceKind: EvidenceKind;
+  /** Claimed as evidence of the kind the criterion takes. */
   payload: Record<string, unknown>;
   expect: 'review' | 'rejected';
   why?: string;
@@ -291,6 +319,8 @@ interface SampleClaim {
 export interface SampleTask {
   id: string;
   title: string;
+  /** The invented developer who wrote the task; never the agent. */
+  createdBy: string;
   change: string;
   testCommand?: string;
   buildCommand?: string;
@@ -298,7 +328,8 @@ export interface SampleTask {
   /** A full commit hash: the sample repositories are built the same way every time. */
   baseRef?: string;
   setupCommand?: string;
-  criteria: Array<{ id: string; wording: string }>;
+  /** Each criterion with the one evidence kind that proves it, as the developer set it. */
+  criteria: Array<{ id: string; wording: string; evidenceKind: EvidenceKind }>;
   claims: SampleClaim[];
 }
 
@@ -310,12 +341,13 @@ export function sampleSeed(repoRoot: string): SeedDefinition {
     jobs: SAMPLE_TASKS.map((task) => ({
       id: task.id,
       spec: { title: task.title, fields: sampleFields(task, repoRoot) },
-      criteria: task.criteria,
+      createdBy: task.createdBy,
+      criteria: task.criteria.map(({ id, wording, evidenceKind }) => ({ id, wording, rule: { evidenceKind, params: {} } })),
       claims: task.claims.map((claim) => ({
         criterionId: claim.criterionId,
         criterionWording: task.criteria.find((criterion) => criterion.id === claim.criterionId)?.wording ?? '',
         submitterIdentity: AGENT_IDENTITY,
-        evidence: { evidenceKind: claim.evidenceKind, payload: claim.payload },
+        evidence: sampleEvidence(task, claim),
       })),
     })),
   };
@@ -334,12 +366,16 @@ function sampleFields(task: SampleTask, repoRoot: string): Record<string, string
   return fields;
 }
 
+/** A sample claim's payload, as evidence of the kind its criterion takes. */
+function sampleEvidence(task: SampleTask, claim: SampleClaim): Evidence {
+  const criterion = task.criteria.find((c) => c.id === claim.criterionId);
+  if (criterion === undefined) throw new Error(`Sample task ${task.id} claims criterion ${claim.criterionId}, which it does not have.`);
+  return { evidenceKind: criterion.evidenceKind, payload: claim.payload };
+}
+
 function demoScript(): Record<string, Record<string, Evidence>> {
   return Object.fromEntries(
-    SAMPLE_TASKS.map((task) => [
-      task.id,
-      Object.fromEntries(task.claims.map((claim) => [claim.criterionId, { evidenceKind: claim.evidenceKind, payload: claim.payload }])),
-    ]),
+    SAMPLE_TASKS.map((task) => [task.id, Object.fromEntries(task.claims.map((claim) => [claim.criterionId, sampleEvidence(task, claim)]))]),
   );
 }
 

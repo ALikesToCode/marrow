@@ -204,6 +204,7 @@ body {
 }
 
 .dc-form input,
+.dc-form select,
 .dc-form textarea {
   width: 100%;
   box-sizing: border-box;
@@ -213,7 +214,7 @@ body {
   border-radius: var(--marrow-radius);
 }
 
-.dc-form button {
+.dc-form button[type='submit'] {
   justify-self: start;
   font: inherit;
   font-weight: 600;
@@ -222,6 +223,41 @@ body {
   background: var(--marrow-accent);
   border: 0;
   border-radius: var(--marrow-radius);
+}
+
+.dc-criteria {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0.75rem 1rem 1rem;
+  border: 1px solid var(--marrow-control-border);
+  border-radius: var(--marrow-radius);
+}
+
+.dc-criteria legend {
+  font-weight: 600;
+  padding: 0 0.25rem;
+}
+
+.dc-criteria > .marrow-button {
+  justify-self: start;
+}
+
+.dc-criterion {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  align-items: end;
+}
+
+@media (max-width: 40rem) {
+  .dc-criterion {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dc-criterion__remove {
+    justify-self: start;
+  }
 }
 
 .dc-hint {

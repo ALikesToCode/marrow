@@ -9,7 +9,7 @@ import type { Claim, JobState } from '@marrow/core';
 import { SAMPLE_TASKS } from '../src/app.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { buildSampleRepos } from '../src/sample-repos.ts';
-import { AS_AGENT, AS_DEVELOPER, getJob, memoryApi, post } from './http-support.ts';
+import { AS_AGENT, AS_DEVELOPER, TESTS_PASS, getJob, memoryApi, post } from './http-support.ts';
 import { TempRepo, cleanUp, tempDir } from './support.ts';
 
 let app: Hono;
@@ -44,12 +44,20 @@ describe('the seeded sample tasks', () => {
   for (const task of SAMPLE_TASKS) {
     for (const claim of task.claims) {
       const expected = claim.expect === 'review' ? 'awaiting_review' : 'rejected_by_check';
-      it(`${task.id}: the ${claim.evidenceKind} claim for "${claim.criterionId}" is ${expected}`, async () => {
+      const kind = task.criteria.find((c) => c.id === claim.criterionId)?.evidenceKind;
+      it(`${task.id}: the ${kind} claim for "${claim.criterionId}" is ${expected}`, async () => {
         const job = await getJob(app, task.id);
         expect(latest(job, claim.criterionId).status).toBe(expected);
+        expect(latest(job, claim.criterionId).evidence.evidenceKind).toBe(kind);
       });
     }
   }
+
+  it('names a developer as the author of every sample task, never the agent', async () => {
+    for (const task of SAMPLE_TASKS) {
+      expect([task.id, (await getJob(app, task.id)).createdBy]).toEqual([task.id, 'dev-reviewer']);
+    }
+  });
 
   it('rejects the false "tests pass" claim with the failing output as the reason', async () => {
     const claim = latest(await getJob(app, 'negative-prices'), 'tests');
@@ -164,7 +172,7 @@ describe('claims from a coding agent', () => {
       '/api/jobs',
       {
         spec: { title: 'A task of my own', fields: { change: 'Make check.js pass.', repository: repo.dir, testCommand: 'node check.js' } },
-        criteria: ['The tests pass.'],
+        criteria: [TESTS_PASS],
       },
       AS_DEVELOPER,
     );
@@ -209,7 +217,7 @@ describe('the API around the skeleton', () => {
     const created = await post(
       app,
       '/api/jobs',
-      { spec: { title: 'Kept task', fields: { change: 'x', repository: (await TempRepo.create({ 'a.js': '' })).dir } }, criteria: ['Done.'] },
+      { spec: { title: 'Kept task', fields: { change: 'x', repository: (await TempRepo.create({ 'a.js': '' })).dir } }, criteria: [TESTS_PASS] },
       AS_DEVELOPER,
     );
     const { jobId } = (await created.json()) as { jobId: string };
@@ -232,6 +240,34 @@ describe('the API around the skeleton', () => {
     }
     expect(rebuilt).toBe(0);
     expect((await app.request(`/api/jobs/${jobId}`)).status).toBe(200);
+  });
+
+  it('knows the agent under any case of its identity, and refuses it before running anything', async () => {
+    let rebuilt = 0;
+    const counted = await memoryApi({
+      executor: new LocalExecutor(),
+      mode: 'local',
+      sampleRepoRoot: root,
+      demo: true,
+      beforeReset: async () => {
+        rebuilt += 1;
+      },
+    });
+    for (const identity of ['Coding-Agent', 'CODING-AGENT']) {
+      const asAgent = { 'X-Acting-Identity': identity, 'X-Acting-Role': 'developer' };
+      // A reset is refused before the sample repositories are rebuilt.
+      const reset = await post(counted, '/api/reset', undefined, asAgent);
+      expect([reset.status, ((await reset.json()) as { error: { message: string } }).error.message]).toEqual([403, expect.stringMatching(/^Only a developer can reset/)]);
+      // A task is refused before its base is pinned, which would run git in the repository.
+      const task = { spec: { title: 'T', fields: { change: 'x', repository: '/no/such/folder' } }, criteria: [TESTS_PASS] };
+      const created = await post(counted, '/api/jobs', task, asAgent);
+      expect([created.status, ((await created.json()) as { error: { message: string } }).error.message]).toEqual([403, expect.stringMatching(/^Only a developer writes or changes a task/)]);
+      // A verdict is refused by the done-checker's own guard.
+      const job = await getJob(counted, 'slug-max-length');
+      const verdictResponse = await post(counted, `/api/jobs/${job.id}/claims/${latest(job, 'tests').id}/verdict`, { decision: 'accept', reason: null }, asAgent);
+      expect([verdictResponse.status, ((await verdictResponse.json()) as { error: { message: string } }).error.message]).toEqual([403, expect.stringMatching(/^The coding agent \("coding-agent"\) may submit claims but never records a verdict/)]);
+    }
+    expect(rebuilt).toBe(0);
   });
 
   it('puts the sample tasks and their repositories back on a demo reset by a developer', async () => {

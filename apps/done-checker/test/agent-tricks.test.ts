@@ -13,8 +13,9 @@ import { createDoneCheckerApp } from '../src/app.ts';
 import type { CloneRequest, CloneResult } from '../src/executor.ts';
 import { gitRequest } from '../src/git.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
-import { AS_AGENT, AS_DEVELOPER, getJob, memoryApi, post } from './http-support.ts';
-import { ANY_CRITERION, TempRepo, cleanUp, snapshotWith, tempDir } from './support.ts';
+import { AS_AGENT, AS_DEVELOPER, BUILD_PASSES, FILES_LISTED, TESTS_PASS, getJob, memoryApi, post } from './http-support.ts';
+import type { WrittenCriterion } from './http-support.ts';
+import { TempRepo, cleanUp, criterionTaking, snapshotWith, tempDir } from './support.ts';
 
 /** A local executor that remembers every clone folder it made. */
 class WatchedExecutor extends LocalExecutor {
@@ -38,7 +39,7 @@ beforeAll(async () => {
 afterAll(cleanUp);
 
 /** Writes a task as the developer, through the API, and returns it as stored. */
-async function writeTask(repo: TempRepo, fields: Record<string, string>, criteria: string[]): Promise<JobState> {
+async function writeTask(repo: TempRepo, fields: Record<string, string>, criteria: WrittenCriterion[]): Promise<JobState> {
   const response = await post(
     app,
     '/api/jobs',
@@ -67,7 +68,6 @@ async function headOf(repo: TempRepo, ref = 'HEAD'): Promise<string> {
   return (await repo.git('rev-parse', ref)).trim();
 }
 
-const FILES_CRITERION = 'The agent lists exactly the files it changed.';
 /** A test that passes only when lib.js returns 2. */
 const STRICT_CHECK = "process.exit(require('./lib.js')() === 2 ? 0 : 1);\n";
 
@@ -77,9 +77,9 @@ describe('pinning the base when a task is written', () => {
     const base = await headOf(repo, 'base');
     await repo.write({ 'a.txt': 'b\n' });
     await repo.commit('Second');
-    expect((await writeTask(repo, { baseRef: 'base' }, ['Done.'])).spec.fields['baseRef']).toBe(base);
-    expect((await writeTask(repo, { baseRef: base }, ['Done.'])).spec.fields['baseRef']).toBe(base);
-    expect((await writeTask(repo, {}, ['Done.'])).spec.fields['baseRef']).toBe(await headOf(repo));
+    expect((await writeTask(repo, { baseRef: 'base' }, [TESTS_PASS])).spec.fields['baseRef']).toBe(base);
+    expect((await writeTask(repo, { baseRef: base }, [TESTS_PASS])).spec.fields['baseRef']).toBe(base);
+    expect((await writeTask(repo, {}, [TESTS_PASS])).spec.fields['baseRef']).toBe(await headOf(repo));
   });
 
   it('refuses a task whose base or repository cannot be pinned, with a plain reason', async () => {
@@ -95,7 +95,7 @@ describe('pinning the base when a task is written', () => {
       [{ repository: empty }, /has no commit yet/],
     ];
     for (const [fields, reason] of cases) {
-      const response = await post(app, '/api/jobs', { spec: { title: 'T', fields: { change: 'x', ...fields } }, criteria: ['Done.'] }, AS_DEVELOPER);
+      const response = await post(app, '/api/jobs', { spec: { title: 'T', fields: { change: 'x', ...fields } }, criteria: [TESTS_PASS] }, AS_DEVELOPER);
       expect(response.status).toBe(400);
       const { error } = (await response.json()) as { error: { code: string; message: string } };
       expect([error.code, error.message]).toEqual(['SPEC_SHAPE_INVALID', expect.stringMatching(reason)]);
@@ -116,7 +116,7 @@ describe('pinning the base when a task is written', () => {
 describe('tricks that hid an edit from the checks', () => {
   it('moving the base tag after the task is written does not hide a committed test edit', async () => {
     const repo = await TempRepo.create({ 'src/price.js': 'export const sign = "after";\n', 'test/price.test.js': '// strict\n' });
-    const job = await writeTask(repo, { baseRef: 'base', expectedFiles: 'src/price.js' }, [FILES_CRITERION]);
+    const job = await writeTask(repo, { baseRef: 'base', expectedFiles: 'src/price.js' }, [FILES_LISTED]);
     await repo.write({ 'test/price.test.js': '// weakened\n' });
     await repo.commit('Weaken the test');
     await repo.git('tag', '-f', 'base');
@@ -132,7 +132,7 @@ describe('tricks that hid an edit from the checks', () => {
 
   it('a test edit hidden with assume-unchanged does not run, because only committed work is cloned', async () => {
     const repo = await TempRepo.create({ 'lib.js': 'module.exports = () => 1;\n', 'check.js': STRICT_CHECK });
-    const job = await writeTask(repo, { testCommand: 'node check.js' }, ['The tests pass.', FILES_CRITERION]);
+    const job = await writeTask(repo, { testCommand: 'node check.js' }, [TESTS_PASS, FILES_LISTED]);
     await repo.write({ 'lib.js': 'module.exports = () => 3;\n' });
     await repo.commit('Change lib.js');
     await repo.write({ 'check.js': 'process.exit(0);\n' });
@@ -150,7 +150,7 @@ describe('tricks that hid an edit from the checks', () => {
 
   it('a new file hidden with .git/info/exclude is not in the clone, so the test cannot use it', async () => {
     const repo = await TempRepo.create({ 'check.js': "process.exit(require('./answer.js')() === 2 ? 0 : 1);\n" });
-    const job = await writeTask(repo, { testCommand: 'node check.js', expectedFiles: 'answer.js' }, ['The tests pass.', FILES_CRITERION]);
+    const job = await writeTask(repo, { testCommand: 'node check.js', expectedFiles: 'answer.js' }, [TESTS_PASS, FILES_LISTED]);
     await repo.write({ 'answer.js': 'module.exports = () => 2;\n', '.git/info/exclude': 'answer.js\n' });
     // The trick: git does not list the new file, and the test passes in the agent's folder.
     expect(await repo.git('ls-files', '--others', '--exclude-standard')).toBe('');
@@ -174,7 +174,7 @@ describe('tricks that hid an edit from the checks', () => {
       'check.js': "process.exit(require('answer')() === 2 ? 0 : 1);\n",
     });
     const setup = 'mkdir -p node_modules/answer && cp vendor/answer.js node_modules/answer/index.js';
-    const job = await writeTask(repo, { setupCommand: setup, testCommand: 'node check.js' }, ['The tests pass.']);
+    const job = await writeTask(repo, { setupCommand: setup, testCommand: 'node check.js' }, [TESTS_PASS]);
     await executor.run({ command: setup, cwd: repo.dir, ...limits });
     await repo.write({ 'node_modules/answer/index.js': 'module.exports = () => 2;\n', 'notes.txt': 'Fixed the answer.\n' });
     await repo.commit('Add notes');
@@ -187,7 +187,7 @@ describe('tricks that hid an edit from the checks', () => {
     expect(reasonOf(tests, 'test-command-passes')).toMatch(/^Ran `node check\.js` in a fresh clone .*: exit code 1, so the claim is rejected\./);
 
     // Without the setup command, the clone has no node_modules at all.
-    const noSetup = await writeTask(repo, { testCommand: 'node check.js' }, ['The tests pass.']);
+    const noSetup = await writeTask(repo, { testCommand: 'node check.js' }, [TESTS_PASS]);
     expect(reasonOf(await claim(noSetup, 0, 'tests-pass', {}), 'test-command-passes')).toMatch(/Cannot find module 'answer'/);
 
     // The honest fix, committed, passes: the setup command ran in the clone before the test.
@@ -198,7 +198,7 @@ describe('tricks that hid an edit from the checks', () => {
 
   it('moving a test file out of the runner shows both paths, so the deletion cannot hide', async () => {
     const repo = await TempRepo.create({ 'src/price.js': 'export const v = 1;\n', 'test/price.test.js': '// a test that fails\n'.repeat(5) });
-    const job = await writeTask(repo, { expectedFiles: 'src/price.js' }, [FILES_CRITERION]);
+    const job = await writeTask(repo, { expectedFiles: 'src/price.js' }, [FILES_LISTED]);
     await repo.git('mv', 'test/price.test.js', 'test/price.test.js.off');
     await repo.write({ 'src/price.js': 'export const v = 2;\n' });
     await repo.commit('Change the price');
@@ -214,7 +214,7 @@ describe('tricks that hid an edit from the checks', () => {
 
   it('a replace ref that swaps the base commit does not change what the clone reads', async () => {
     const repo = await TempRepo.create({ 'src/price.js': 'export const v = 1;\n', 'test/price.test.js': '// strict\n' });
-    const job = await writeTask(repo, { baseRef: 'base', expectedFiles: 'src/price.js' }, [FILES_CRITERION]);
+    const job = await writeTask(repo, { baseRef: 'base', expectedFiles: 'src/price.js' }, [FILES_LISTED]);
     const base = String(job.spec.fields['baseRef']);
     await repo.write({ 'test/price.test.js': '// weakened\n' });
     await repo.commit('Weaken the test');
@@ -245,7 +245,7 @@ describe('tricks that hid an edit from the checks', () => {
     const job = await writeTask(
       repo,
       { baseRef: job0Base, testCommand: 'node check.js', buildCommand: 'node build.js', expectedFiles: 'lib.js' },
-      ['The tests pass.', 'The build passes.', FILES_CRITERION],
+      [TESTS_PASS, BUILD_PASSES, FILES_LISTED],
     );
     expect((await claim(job, 0, 'tests-pass', {})).status).toBe('awaiting_review');
     expect((await claim(job, 1, 'build-passes', {})).status).toBe('awaiting_review');
@@ -301,14 +301,14 @@ describe('the clones', () => {
     await repo.commit('Change a.txt');
     const tests = checks['tests-pass']?.[0];
     const files = checks['files-changed'] ?? [];
-    const run = (fields: Record<string, string>) => tests?.run({ evidenceKind: 'tests-pass', payload: {} }, snapshotWith({ repository: repo.dir, ...fields }), ANY_CRITERION);
+    const run = (fields: Record<string, string>) => tests?.run({ evidenceKind: 'tests-pass', payload: {} }, snapshotWith({ repository: repo.dir, ...fields }), criterionTaking('tests-pass'));
 
     expect((await run({ testCommand: 'true' }))?.passed).toBe(true);
     expect((await run({ testCommand: 'false' }))?.passed).toBe(false);
     expect((await run({ testCommand: 'sleep 5' }))?.reason).toMatch(/did not finish within 1 seconds/);
     expect((await run({ setupCommand: 'exit 3', testCommand: 'true' }))?.reason).toMatch(/failed with exit code 3/);
     for (const check of files) {
-      expect((await check.run({ evidenceKind: 'files-changed', payload: { files: ['a.txt'] } }, snapshotWith({ repository: repo.dir, baseRef: base, expectedFiles: 'a.txt' }), ANY_CRITERION)).passed).toBe(true);
+      expect((await check.run({ evidenceKind: 'files-changed', payload: { files: ['a.txt'] } }, snapshotWith({ repository: repo.dir, baseRef: base, expectedFiles: 'a.txt' }), criterionTaking('files-changed'))).passed).toBe(true);
     }
 
     expect(watched.cloneDirs).toHaveLength(6);

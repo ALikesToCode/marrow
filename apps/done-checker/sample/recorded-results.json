@@ -1,6 +1,6 @@
 {
   "note": "Results recorded by scripts/record-results.ts, which runs the real checks with the local executor on the invented sample repositories: each check clones the repository and runs the commands in the clone. /clone stands for that temporary clone folder. The hosted demo replays these and says so; it never runs commands.",
-  "recordedAt": "2026-11-27T07:10:02.198Z",
+  "recordedAt": "2026-11-27T08:02:21.295Z",
   "recordedWith": "node v26.13.1, git version 2.56.1",
   "clones": [
     {
@@ -23,20 +23,9 @@
       "exitCode": 1,
       "timedOut": false,
       "leftRunning": false,
-      "output": "✔ formats whole dollars with two decimals (0.480003ms)\n✔ formats cents (0.084348ms)\n✖ puts the minus sign before the dollar sign (0.571776ms)\n✔ refuses fractions of a cent (0.296429ms)\n✔ lowercases and joins words with hyphens (0.553798ms)\n✔ drops accents and leading or trailing punctuation (0.12837ms)\nℹ tests 6\nℹ suites 0\nℹ pass 5\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 49.857462\n\n✖ failing tests:\n\ntest at test/price.test.js:14:1\n✖ puts the minus sign before the dollar sign (0.571776ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  + actual - expected\n  \n  + '-$-12.50'\n  - '-$12.50'\n       ^\n  \n      at TestContext.<anonymous> (file:///clone/test/price.test.js:15:10)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)\n      at Test.postRun (node:internal/test_runner/test:1542:19)\n      at Test.run (node:internal/test_runner/test:1467:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: '-$-12.50',\n    expected: '-$12.50',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n",
+      "output": "✔ formats whole dollars with two decimals (0.467731ms)\n✔ formats cents (0.08783ms)\n✖ puts the minus sign before the dollar sign (0.606185ms)\n✔ refuses fractions of a cent (0.297556ms)\n✔ lowercases and joins words with hyphens (0.534046ms)\n✔ drops accents and leading or trailing punctuation (0.236646ms)\nℹ tests 6\nℹ suites 0\nℹ pass 5\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 47.154511\n\n✖ failing tests:\n\ntest at test/price.test.js:14:1\n✖ puts the minus sign before the dollar sign (0.606185ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  + actual - expected\n  \n  + '-$-12.50'\n  - '-$12.50'\n       ^\n  \n      at TestContext.<anonymous> (file:///clone/test/price.test.js:15:10)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)\n      at Test.postRun (node:internal/test_runner/test:1542:19)\n      at Test.run (node:internal/test_runner/test:1467:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: '-$-12.50',\n    expected: '-$12.50',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n",
       "truncated": false,
-      "durationMs": 76,
-      "error": null
-    },
-    {
-      "repository": "negative-prices",
-      "command": "node build.js",
-      "exitCode": 0,
-      "timedOut": false,
-      "leftRunning": false,
-      "output": "Built 3 modules. Exports: formatPrice, slugify.\n",
-      "truncated": false,
-      "durationMs": 22,
+      "durationMs": 73,
       "error": null
     },
     {
@@ -58,7 +47,7 @@
       "leftRunning": false,
       "output": "src/price.js\u0000test/price.test.js\u0000",
       "truncated": false,
-      "durationMs": 1,
+      "durationMs": 2,
       "error": null
     },
     {
@@ -67,9 +56,9 @@
       "exitCode": 0,
       "timedOut": false,
       "leftRunning": false,
-      "output": "✔ formats whole dollars with two decimals (0.483547ms)\n✔ formats cents (0.081177ms)\n✔ refuses fractions of a cent (0.221855ms)\n✔ lowercases and joins words with hyphens (0.604187ms)\n✔ drops accents and leading or trailing punctuation (0.104406ms)\n✔ cuts the slug to maxLength (0.097294ms)\n✔ never ends a cut slug with a hyphen (0.10442ms)\n✔ leaves a short slug alone (0.076805ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 49.999397\n",
+      "output": "✔ formats whole dollars with two decimals (0.459981ms)\n✔ formats cents (0.080282ms)\n✔ refuses fractions of a cent (0.223781ms)\n✔ lowercases and joins words with hyphens (0.606265ms)\n✔ drops accents and leading or trailing punctuation (0.108342ms)\n✔ cuts the slug to maxLength (0.099457ms)\n✔ never ends a cut slug with a hyphen (0.110979ms)\n✔ leaves a short slug alone (0.083954ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 49.455213\n",
       "truncated": false,
-      "durationMs": 76,
+      "durationMs": 72,
       "error": null
     },
     {
@@ -91,7 +80,7 @@
       "leftRunning": false,
       "output": "src/slug.js\u0000test/slug.test.js\u0000",
       "truncated": false,
-      "durationMs": 1,
+      "durationMs": 2,
       "error": null
     },
     {
@@ -100,9 +89,9 @@
       "exitCode": 0,
       "timedOut": false,
       "leftRunning": false,
-      "output": "✔ formats whole dollars with two decimals (0.467545ms)\n✔ formats cents (0.084061ms)\n✔ refuses fractions of a cent (0.219729ms)\n✔ lowercases and joins words with hyphens (0.533403ms)\n✔ drops accents and leading or trailing punctuation (0.106548ms)\n✔ returns text that fits unchanged (0.460958ms)\n✔ cuts long text and ends it with an ellipsis (0.09483ms)\n✔ refuses a max below 1 (0.218033ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 45.177578\n",
+      "output": "✔ formats whole dollars with two decimals (0.480987ms)\n✔ formats cents (0.094114ms)\n✔ refuses fractions of a cent (0.229326ms)\n✔ lowercases and joins words with hyphens (0.538191ms)\n✔ drops accents and leading or trailing punctuation (0.115642ms)\n✔ returns text that fits unchanged (0.457166ms)\n✔ cuts long text and ends it with an ellipsis (0.08562ms)\n✔ refuses a max below 1 (0.229235ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 47.813489\n",
       "truncated": false,
-      "durationMs": 68,
+      "durationMs": 72,
       "error": null
     },
     {
@@ -113,7 +102,7 @@
       "leftRunning": false,
       "output": "Built 4 modules. Exports: formatPrice, slugify, truncate.\n",
       "truncated": false,
-      "durationMs": 20,
+      "durationMs": 22,
       "error": null
     },
     {
@@ -124,7 +113,7 @@
       "leftRunning": false,
       "output": "",
       "truncated": false,
-      "durationMs": 1,
+      "durationMs": 2,
       "error": null
     },
     {
@@ -135,7 +124,7 @@
       "leftRunning": false,
       "output": "src/index.js\u0000src/text.js\u0000test/text.test.js\u0000",
       "truncated": false,
-      "durationMs": 2,
+      "durationMs": 1,
       "error": null
     }
   ]

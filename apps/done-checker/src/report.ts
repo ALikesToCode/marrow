@@ -43,19 +43,46 @@ export interface TaskStatus {
   problems: string[];
 }
 
+/** The evidence kind a criterion takes, as its rule names it. */
+export function kindText(criterion: Criterion): string {
+  return criterion.rule?.evidenceKind ?? 'no kind named, so every check rejects a claim on it';
+}
+
+/**
+ * Why a criterion with no rule (in a task stored before each criterion had to name its kind) can
+ * never be claimed: every check rejects a new claim on it, and a claim stored on it earlier may be
+ * of a kind the agent chose.
+ */
+export function noKindProblem(criterion: Criterion): string {
+  return `Criterion ${criterion.id} names no evidence kind, so no claim on it can pass its checks. A developer must write the task again.`;
+}
+
+/**
+ * Why the server refused a claim of another kind than the criterion takes
+ * (EVIDENCE_KIND_NOT_ALLOWED), with `how` to claim it right.
+ */
+export function kindRefusal(criterion: Criterion, given: string, how: (kind: string) => string): string {
+  const takes = criterion.rule?.evidenceKind;
+  const fix = takes === undefined ? '' : ` ${how(takes)}`;
+  return (
+    `Refused: criterion ${criterion.id} ("${criterion.wording}") takes ${takes ?? 'another'} evidence only, not ${given}. ` +
+    `The developer chose what proves it, so no claim of another kind is stored or checked.${fix} (EVIDENCE_KIND_NOT_ALLOWED)`
+  );
+}
+
 export function taskStatus(task: JobState): TaskStatus {
   const lines: string[] = [];
   const problems: string[] = [];
   task.criteria.forEach((criterion, index) => {
     const claim = currentClaim(criterion);
-    const label = `${index + 1}. [${criterion.id}] ${criterion.wording}`;
-    if (claim === undefined) {
-      lines.push(`${label}\n   no claim yet`);
+    const label = `${index + 1}. [${criterion.id}] ${criterion.wording}\n   proved by: ${kindText(criterion)}`;
+    lines.push(`${label}\n   ${claim === undefined ? 'no claim yet' : claimStatusText(claim.status)}`);
+    // A developer's acceptance stands; until then, a criterion with no kind cannot be met.
+    if (criterion.rule === null && !criterion.satisfied) {
+      problems.push(noKindProblem(criterion));
+    } else if (claim === undefined) {
       problems.push(`Criterion ${criterion.id} has no claim yet.`);
-      return;
-    }
-    lines.push(`${label}\n   ${claimStatusText(claim.status)}`);
-    if (claim.status === 'rejected_by_check') {
+    } else if (claim.status === 'rejected_by_check') {
       problems.push(`Criterion ${criterion.id} was rejected by a check: ${firstLine(failedReasons(claim)[0] ?? 'no reason given')}`);
     } else if (claim.status === 'returned') {
       problems.push(`Criterion ${criterion.id} was returned by ${claim.verdict?.reviewerIdentity ?? 'a developer'}: ${claim.verdict?.reason ?? 'no reason given'}`);

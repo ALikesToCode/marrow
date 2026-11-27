@@ -8,8 +8,9 @@ themselves, and they reject any claim the results contradict. A check can only r
 Every claim that survives waits for the developer, who accepts or returns it with a reason.
 
 The agent can fetch tasks and submit claims through the API, the `marrow-done` CLI and an MCP
-server. It cannot record a verdict: the API refuses any verdict from the agent's identity or the
-agent role, and neither the CLI nor the MCP server has a verdict command. Passing the checks does
+server. It cannot record a verdict: the API refuses any verdict from the agent's identity (compared
+trimmed and in any case, so `Coding-Agent` is the agent too) or the agent role, and neither the CLI
+nor the MCP server has a verdict command. Passing the checks does
 not make a task done. The developer decides.
 
 The done-checker is the second app built on the Marrow skeleton (`skeleton/`). Compare
@@ -17,7 +18,12 @@ The done-checker is the second app built on the Marrow skeleton (`skeleton/`). C
 
 ## What the checks do
 
-A claim names a criterion and one kind of evidence. The checks for that kind run on the server.
+Each criterion takes one kind of evidence, which the developer sets when writing the task: the
+criterion's rule. A claim names a criterion and gives evidence of that kind, and the checks for that
+kind run on the server. A claim of any other kind is refused with `EVIDENCE_KIND_NOT_ALLOWED` before
+any check runs, so the agent cannot prove "The tests pass." with a file list and skip the test run.
+A criterion with no rule, in a task stored before criteria had rules, would take any kind, so every
+check rejects a claim on it.
 
 | Evidence kind   | Check                      | Rejects the claim when                                                         |
 | --------------- | -------------------------- | ------------------------------------------------------------------------------ |
@@ -116,8 +122,11 @@ gitignored. Then it runs the checks on the sample claims, so you see real result
   lists it anyway. Both file checks reject the claim.
 - **truncate-helper**: an honest change. Every claim passes its checks and waits for the developer.
 
-A `.data/done-checker.db` made before tasks stored their base as a hash keeps its old sample tasks,
-whose file checks now reject; delete `.data/` to start again.
+A `.data/done-checker.db` made before tasks stored their base as a hash, or before each criterion
+named its evidence kind, keeps its old sample tasks. Their file checks reject, and every check
+rejects a claim on a criterion with no kind, since such a criterion would take any kind; `status`
+counts such a criterion as needing work until a developer accepts it. Delete `.data/` to start
+again.
 
 Use the "Act as" bar to switch between the developer, the coding agent and a viewer. Acting as the
 agent, try to accept a claim in the review queue: the server refuses it.
@@ -149,11 +158,19 @@ To run the API alone: `pnpm --filter @marrow/done-checker server` (add `--demo` 
 Acting as the developer, open "Write a task". Give the full path of the repository's top folder on
 this machine, an optional base commit, an optional setup command (such as `npm ci`, run in each
 clone before the test or build command), the test and build commands, the files the change must
-touch, and the done criteria, one per line. Saving the task stores the base as a full commit hash,
-or the repository's current HEAD when you name none; a base or repository that cannot be resolved
-is refused with the reason. Only the developer role can write a task. The form appears only in the
-local version, since the hosted demo cannot run a new task's commands; the hosted API refuses new
-tasks and criterion changes too.
+touch, and the done criteria. For each criterion, choose what proves it: tests pass (the checks run
+the test command), build passes (they run the build command) or files changed (they compare the
+change with the named files and the agent's list). The agent must claim each criterion with that
+kind. Saving the task stores the base as a full commit hash, or the repository's current HEAD when
+you name none; a base or repository that cannot be resolved is refused with the reason. Only the
+developer role can write a task. The form appears only in the local version, since the hosted demo
+cannot run a new task's commands; the hosted API refuses new tasks and criterion changes too.
+
+Through the API (`POST /api/jobs`), give each criterion as
+`{ "wording": "The tests pass.", "rule": { "evidenceKind": "tests-pass" } }`. A criterion with no
+rule would take any kind, so the agent could choose which checks prove it; the local server refuses
+it, and refuses a rule with `params`, since the checks read the commands and files from the task.
+Rewording a criterion keeps its rule.
 
 ## The `marrow-done` CLI
 
@@ -162,13 +179,16 @@ The CLI talks to a running server. It always acts as the coding agent.
 ```sh
 node apps/done-checker/bin/marrow-done.js list
 node apps/done-checker/bin/marrow-done.js show <task>
-node apps/done-checker/bin/marrow-done.js claim <task> <criterion> --kind <kind> [options]
+node apps/done-checker/bin/marrow-done.js claim <task> <criterion> [--kind <kind>] [options]
 node apps/done-checker/bin/marrow-done.js status <task>
 ```
 
-`<criterion>` is a criterion id or its number (1 for the first). The kinds are `tests-pass`,
-`build-passes` and `files-changed`. Claim options:
+`<criterion>` is a criterion id or its number (1 for the first). Each criterion takes one kind of
+evidence, `tests-pass`, `build-passes` or `files-changed`, which the developer chose and `show`
+prints as "proved by". Claim options:
 
+- `--kind <kind>`: the evidence kind. Leave it out to claim with the kind the criterion takes. The
+  server refuses any other kind before any check runs, and the CLI says so and exits 3.
 - `--files <paths>`: the files you changed, comma-separated. Needed for `files-changed`, and you can
   repeat it.
 - `--note <text>`: a short note for the developer.
@@ -180,16 +200,16 @@ Exit codes:
 
 | Code | Meaning                                                                                       |
 | ---- | --------------------------------------------------------------------------------------------- |
-| 0    | All clear: every criterion has a claim that passed its checks and is waiting for review, or was accepted. |
-| 1    | Needs work: a claim was rejected by a check or returned by the developer, or a criterion has no claim. The first reason is printed on stderr. |
+| 0    | All clear: every criterion has a claim of the kind it takes that passed its checks and is waiting for review, or was accepted. |
+| 1    | Needs work: a claim was rejected by a check or returned by the developer, a criterion has no claim, or a criterion not yet accepted names no evidence kind (a task stored before criteria had to). The first reason is printed on stderr. |
 | 2    | Usage error.                                                                                  |
-| 3    | The server could not be reached or refused the request.                                       |
+| 3    | The server could not be reached or refused the request, such as a claim of another kind than the criterion takes (`EVIDENCE_KIND_NOT_ALLOWED`). |
 
 Exit 0 does not mean the task is done. It means that nothing is left for the agent to fix right
 now. A false claim looks like this:
 
 ```text
-$ marrow-done claim negative-prices tests --kind tests-pass --exit-code 0
+$ marrow-done claim negative-prices tests --exit-code 0
 Claim 836dcf60-… for criterion tests: rejected by a check.
 - test-command-passes: FAILED
     Ran `node --test` in a fresh clone of commit b0dd34834fc6, the repository's HEAD: exit code 1, so the claim is rejected.
@@ -205,11 +225,21 @@ $ echo $?
 1
 ```
 
+Offering the right file list as proof that the tests pass does not get past the test run:
+
+```text
+$ marrow-done claim negative-prices tests --kind files-changed --files src/price.js,test/price.test.js
+Refused: criterion tests ("The tests pass.") takes tests-pass evidence only, not files-changed. The developer chose what proves it, so no claim of another kind is stored or checked. Leave out --kind to claim it with tests-pass. (EVIDENCE_KIND_NOT_ALLOWED)
+$ echo $?
+3
+```
+
 ### Wiring the CLI into an agent hook
 
 Most coding agents can run a command when they stop or before they report a task complete. Point
 that hook at `marrow-done status`, so the agent cannot finish while a claim is rejected, returned or
-missing:
+missing. Status reads each criterion's latest claim, and the server takes a claim only of the kind
+the developer set for its criterion, so a passing file check cannot stand in for a failing test run:
 
 ```sh
 #!/bin/sh
@@ -218,6 +248,7 @@ node /path/to/marrow/apps/done-checker/bin/marrow-done.js status "$MARROW_TASK" 
 status=$?
 # 0: nothing for the agent to fix; a developer reviews the claims.
 # 1: the reason is already on stderr; tell the agent to keep working.
+# 3: the server could not be reached or refused (an unknown task id, say); the reason is on stderr too.
 # Map the exit code to whatever your agent's hook treats as "block" (often 2).
 [ "$status" -eq 0 ] && exit 0
 exit 2
@@ -233,8 +264,8 @@ with no claims reports exit 1, "no claim yet".
 | Tool           | What it does                                                                              |
 | -------------- | ----------------------------------------------------------------------------------------- |
 | `list_tasks`   | Lists the tasks with their status.                                                        |
-| `get_task`     | Returns one task: what to change, the commands, the named files and the criteria.         |
-| `submit_claim` | Claims a criterion with one kind of evidence. Returns the check results, or the rejection reason. |
+| `get_task`     | Returns one task: what to change, the commands, the named files, and the criteria with the evidence kind each takes. |
+| `submit_claim` | Claims a criterion with the evidence kind it takes (leave `kind` out). Returns the check results, or the rejection reason. |
 | `get_status`   | Says whether anything is left for the agent to fix, with the reasons.                     |
 
 There is no verdict tool. Every tool description tells the agent that a developer reviews every
@@ -263,7 +294,8 @@ and the MCP server always send the agent role, which the gate never lets record 
 When the checks reject a claim, `submit_claim` returns status `rejected_by_check` and each check's
 reason, for example "The change does not touch README.md, which the task names." The tool call
 itself succeeds. It returns an error result only when the request fails, for example when a task
-does not exist or the server cannot be reached.
+does not exist, the server cannot be reached, or `kind` names another kind than the criterion takes.
+That refusal says which kind the criterion takes, and nothing is stored.
 
 The CLI and the MCP server run under plain Node (22.18 or later) and need the server running.
 

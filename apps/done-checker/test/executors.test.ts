@@ -8,7 +8,7 @@ import { commandKey, tailOf } from '../src/executor.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { RecordedExecutor } from '../src/recorded-executor.ts';
 import type { RecordingFile } from '../src/recorded-executor.ts';
-import { ANY_CRITERION, FakeExecutor, TempRepo, cleanUp, snapshotWith, tempDir } from './support.ts';
+import { FakeExecutor, TempRepo, cleanUp, criterionTaking, snapshotWith, tempDir } from './support.ts';
 
 afterAll(cleanUp);
 
@@ -84,7 +84,7 @@ describe('LocalExecutor', () => {
   it('says when a process outside the group may still be running', async () => {
     const executor = new FakeExecutor().on('npm test', { exitCode: null, timedOut: true, leftRunning: true, output: 'started' });
     const check = createDoneCheckerApp({ executor, sampleRepoRoot: '/unused' }).evidenceKinds['tests-pass']?.[0];
-    const result = await check?.run({ evidenceKind: 'tests-pass', payload: {} }, snapshotWith({ repository: '/work/shop', testCommand: 'npm test' }), ANY_CRITERION);
+    const result = await check?.run({ evidenceKind: 'tests-pass', payload: {} }, snapshotWith({ repository: '/work/shop', testCommand: 'npm test' }), criterionTaking('tests-pass'));
     expect(result?.passed).toBe(false);
     expect(result?.reason).toMatch(/did not finish within 120 seconds\. Its process group was stopped, but a process it started had left the group/);
   });

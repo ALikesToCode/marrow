@@ -6,6 +6,21 @@ import type { Hono } from 'hono';
 import { createDoneCheckerApi } from '../src/api.ts';
 import type { DoneCheckerApiOptions } from '../src/api.ts';
 import { AGENT_IDENTITY, AGENT_ROLE, REVIEWER_ROLE } from '../src/evidence.ts';
+import type { EvidenceKind } from '../src/evidence.ts';
+
+/** A criterion as a developer writes it: its wording and the one evidence kind that proves it. */
+export interface WrittenCriterion {
+  wording: string;
+  rule: { evidenceKind: EvidenceKind };
+}
+
+export function criterion(wording: string, evidenceKind: EvidenceKind): WrittenCriterion {
+  return { wording, rule: { evidenceKind } };
+}
+
+export const TESTS_PASS = criterion('The tests pass.', 'tests-pass');
+export const BUILD_PASSES = criterion('The build passes.', 'build-passes');
+export const FILES_LISTED = criterion('The agent lists exactly the files it changed.', 'files-changed');
 
 export const AS_DEVELOPER = { 'X-Acting-Identity': 'dev-reviewer', 'X-Acting-Role': REVIEWER_ROLE };
 export const AS_AGENT = { 'X-Acting-Identity': AGENT_IDENTITY, 'X-Acting-Role': AGENT_ROLE };
