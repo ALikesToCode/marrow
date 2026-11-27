@@ -5,6 +5,10 @@
 
 import type { Hono } from 'hono';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { SpecCreatedEvent } from '@marrow/core';
+import { MemoryAdapter } from '@marrow/server';
+import { SAMPLE_TASKS, sampleSeed } from '../src/app.ts';
+import { createDoneCheckerApi } from '../src/api.ts';
 import { EXIT_NEEDS_WORK, EXIT_OK, EXIT_SERVER, runCli } from '../src/cli.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { buildSampleRepos } from '../src/sample-repos.ts';
@@ -141,5 +145,34 @@ describe('writing a task', () => {
     );
     expect(response.status).toBe(400);
     expect(((await response.json()) as { error: { code: string } }).error.code).toBe('UNKNOWN_EVIDENCE_KIND');
+  });
+});
+
+describe('a task stored before each criterion named its kind', () => {
+  it('lets no claim on it reach review, so the old trick fails there too', async () => {
+    // The log a done-checker of before this change wrote for negative-prices: criteria with no rule.
+    const seeded = sampleSeed(root).jobs.find((job) => job.id === SAMPLE_TASKS[0]?.id);
+    if (seeded === undefined) throw new Error('no negative-prices seed');
+    const old: SpecCreatedEvent = {
+      kind: 'spec-created',
+      id: 'old-spec',
+      occurredAt: '2026-11-20T00:00:00.000Z',
+      jobId: 'old-task',
+      spec: seeded.spec,
+      criteria: seeded.criteria.map(({ id, wording }) => ({ id, wording })),
+    };
+    const storage = new MemoryAdapter();
+    expect((await storage.appendBatch('old-task', [old], 0, null)).ok).toBe(true);
+    app = await createDoneCheckerApi({ storage, executor: new LocalExecutor(), mode: 'local', sampleRepoRoot: root, demo: false });
+
+    const response = await post(app, '/api/jobs/old-task/claims', FILES_FOR_TESTS, AS_AGENT);
+    expect(response.status).toBe(201);
+    expect(((await response.json()) as { claimStatus: string }).claimStatus).toBe('rejected_by_check');
+    const claim = (await getJob(app, 'old-task')).criteria.find((c) => c.id === 'tests')?.claims.at(-1);
+    expect(claim?.checkResults.map((r) => r.reason)).toEqual([
+      expect.stringMatching(/^This criterion names no evidence kind, so the agent could choose which checks prove it\./),
+      expect.stringMatching(/^This criterion names no evidence kind/),
+    ]);
+    expect((await cli('status', 'old-task')).code).toBe(EXIT_NEEDS_WORK);
   });
 });

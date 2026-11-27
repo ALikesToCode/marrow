@@ -4,7 +4,7 @@ import { DemoAgentRunner, createDoneCheckerApp } from '../src/app.ts';
 import type { CommandExecutor } from '../src/executor.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { RecordedExecutor } from '../src/recorded-executor.ts';
-import { FAKE_HEAD, FakeExecutor, TempRepo, cleanUp, snapshotWith, tempDir } from './support.ts';
+import { FAKE_HEAD, FakeExecutor, TempRepo, cleanUp, criterionTaking, snapshotWith, tempDir } from './support.ts';
 
 afterAll(cleanUp);
 
@@ -14,8 +14,8 @@ function checksFor(executor: CommandExecutor, kind: string): Check[] {
   return checks;
 }
 
-async function runAll(checks: Check[], evidence: Evidence, snapshot: JobState): Promise<CheckResult[]> {
-  const criterion = { id: 'c1', wording: 'A criterion.', rule: null, claims: [], satisfied: false, changedBy: null };
+/** Runs the checks on a claim whose criterion takes the claim's own kind, unless another criterion is given. */
+async function runAll(checks: Check[], evidence: Evidence, snapshot: JobState, criterion = criterionTaking(evidence.evidenceKind)): Promise<CheckResult[]> {
   return Promise.all(checks.map((check) => check.run(evidence, snapshot, criterion)));
 }
 
@@ -119,6 +119,27 @@ describe('tests-pass: test-command-passes', () => {
     expect(result?.passed).toBe(false);
     expect(result?.reason).toMatch(/^Replayed a recorded run of `npm test` \(recorded 2026-11-27 .*the hosted demo does not run commands\)/);
     expect(result?.reason).not.toMatch(/^Ran /);
+  });
+});
+
+describe('every check, on a criterion that does not take its kind', () => {
+  it('rejects without cloning or running anything, whatever the evidence', async () => {
+    const executor = new FakeExecutor().on('npm test', { exitCode: 0 });
+    const spec = snapshotWith({ repository: '/work/shop', testCommand: 'npm test', buildCommand: 'npm test', baseRef: 'a'.repeat(40) });
+    for (const kind of ['tests-pass', 'build-passes', 'files-changed']) {
+      const evidence = { evidenceKind: kind, payload: { files: ['a.js'] } };
+      // A task stored before criteria named their kind: the criterion takes any kind.
+      for (const result of await runAll(checksFor(executor, kind), evidence, spec, criterionTaking(null))) {
+        expect(result.passed).toBe(false);
+        expect(result.reason).toMatch(/^This criterion names no evidence kind, so the agent could choose which checks prove it\./);
+      }
+      const other = kind === 'files-changed' ? 'tests-pass' : 'files-changed';
+      for (const result of await runAll(checksFor(executor, kind), evidence, spec, criterionTaking(other))) {
+        expect(result.reason).toBe(`This criterion takes ${other} evidence only, not ${kind}.`);
+      }
+    }
+    expect(executor.clones).toHaveLength(0);
+    expect(executor.requests).toHaveLength(0);
   });
 });
 

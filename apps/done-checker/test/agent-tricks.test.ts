@@ -15,7 +15,7 @@ import { gitRequest } from '../src/git.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { AS_AGENT, AS_DEVELOPER, BUILD_PASSES, FILES_LISTED, TESTS_PASS, getJob, memoryApi, post } from './http-support.ts';
 import type { WrittenCriterion } from './http-support.ts';
-import { ANY_CRITERION, TempRepo, cleanUp, snapshotWith, tempDir } from './support.ts';
+import { TempRepo, cleanUp, criterionTaking, snapshotWith, tempDir } from './support.ts';
 
 /** A local executor that remembers every clone folder it made. */
 class WatchedExecutor extends LocalExecutor {
@@ -301,14 +301,14 @@ describe('the clones', () => {
     await repo.commit('Change a.txt');
     const tests = checks['tests-pass']?.[0];
     const files = checks['files-changed'] ?? [];
-    const run = (fields: Record<string, string>) => tests?.run({ evidenceKind: 'tests-pass', payload: {} }, snapshotWith({ repository: repo.dir, ...fields }), ANY_CRITERION);
+    const run = (fields: Record<string, string>) => tests?.run({ evidenceKind: 'tests-pass', payload: {} }, snapshotWith({ repository: repo.dir, ...fields }), criterionTaking('tests-pass'));
 
     expect((await run({ testCommand: 'true' }))?.passed).toBe(true);
     expect((await run({ testCommand: 'false' }))?.passed).toBe(false);
     expect((await run({ testCommand: 'sleep 5' }))?.reason).toMatch(/did not finish within 1 seconds/);
     expect((await run({ setupCommand: 'exit 3', testCommand: 'true' }))?.reason).toMatch(/failed with exit code 3/);
     for (const check of files) {
-      expect((await check.run({ evidenceKind: 'files-changed', payload: { files: ['a.txt'] } }, snapshotWith({ repository: repo.dir, baseRef: base, expectedFiles: 'a.txt' }), ANY_CRITERION)).passed).toBe(true);
+      expect((await check.run({ evidenceKind: 'files-changed', payload: { files: ['a.txt'] } }, snapshotWith({ repository: repo.dir, baseRef: base, expectedFiles: 'a.txt' }), criterionTaking('files-changed'))).passed).toBe(true);
     }
 
     expect(watched.cloneDirs).toHaveLength(6);

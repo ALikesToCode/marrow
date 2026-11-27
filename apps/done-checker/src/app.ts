@@ -73,7 +73,9 @@ function commandCheck(
 ): Check {
   return {
     name,
-    async run(_evidence, snapshot) {
+    async run(evidence, snapshot, criterion) {
+      const notTaken = kindNotTaken(name, evidence, criterion);
+      if (notTaken !== null) return notTaken;
       const command = specField(snapshot, field);
       if (command === undefined) {
         return rejected(name, `The task names no ${what} command, so this claim cannot be checked. Add a ${what} command to the task.`);
@@ -136,7 +138,9 @@ function namedFilesCheck(deps: CheckDeps): Check {
   const name = 'named-files-touched';
   return {
     name,
-    async run(_evidence, snapshot) {
+    async run(evidence, snapshot, criterion) {
+      const notTaken = kindNotTaken(name, evidence, criterion);
+      if (notTaken !== null) return notTaken;
       const named = parseFileList(specField(snapshot, 'expectedFiles'));
       if (named.length === 0) {
         return passed(name, 'The task names no files the change must touch, so there was nothing to compare here.');
@@ -160,7 +164,9 @@ function claimedFilesCheck(deps: CheckDeps): Check {
   const name = 'claimed-files-match-diff';
   return {
     name,
-    async run(evidence, snapshot) {
+    async run(evidence, snapshot, criterion) {
+      const notTaken = kindNotTaken(name, evidence, criterion);
+      if (notTaken !== null) return notTaken;
       const claimed = claimedFiles(evidence);
       if (claimed === null) {
         return rejected(name, 'The claim does not list the files the agent changed. Send them as "files": a list of paths relative to the repository.');
@@ -181,6 +187,23 @@ function claimedFilesCheck(deps: CheckDeps): Check {
       return passed(name, ["The agent's list matches the change.", ...lines].join('\n'));
     },
   };
+}
+
+/**
+ * Rejects unless the criterion's rule names the claim's evidence kind. Marrow already refuses a
+ * claim of another kind than the rule names. A criterion with no rule, in a task stored before
+ * criteria had rules, would take any kind, so the agent could choose which checks prove it.
+ */
+function kindNotTaken(name: string, evidence: Evidence, criterion: Readonly<Criterion>): CheckResult | null {
+  if (criterion.rule?.evidenceKind === evidence.evidenceKind) return null;
+  if (criterion.rule === null) {
+    return rejected(
+      name,
+      'This criterion names no evidence kind, so the agent could choose which checks prove it. The task was stored ' +
+        'before each criterion had to name its kind: a developer must write it again and choose what proves each criterion.',
+    );
+  }
+  return rejected(name, `This criterion takes ${criterion.rule.evidenceKind} evidence only, not ${evidence.evidenceKind}.`);
 }
 
 function diffOf(snapshot: Readonly<JobState>, deps: CheckDeps) {

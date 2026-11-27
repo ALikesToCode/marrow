@@ -121,10 +121,16 @@ export class FakeExecutor implements CommandExecutor {
   }
 }
 
-/** A job snapshot with the given spec fields, as a check receives it. */
-/** A criterion for calling a check directly; the done-checker's checks do not read it. */
-export const ANY_CRITERION: Criterion = { id: 'c1', wording: 'A criterion.', rule: null, claims: [], satisfied: false, changedBy: null };
+/**
+ * A criterion that takes `evidenceKind`, for calling a check directly. The checks reject a claim
+ * whose kind the criterion's rule does not name.
+ */
+export function criterionTaking(evidenceKind: string | null): Criterion {
+  const rule = evidenceKind === null ? null : { evidenceKind, params: {} };
+  return { id: 'c1', wording: 'A criterion.', rule, claims: [], satisfied: false, changedBy: null };
+}
 
+/** A job snapshot with the given spec fields, as a check receives it. */
 export function snapshotWith(fields: Record<string, string>): JobState {
   return {
     id: 'job-1',

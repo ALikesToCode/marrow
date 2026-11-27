@@ -21,6 +21,8 @@ Each criterion takes one kind of evidence, which the developer sets when writing
 criterion's rule. A claim names a criterion and gives evidence of that kind, and the checks for that
 kind run on the server. A claim of any other kind is refused with `EVIDENCE_KIND_NOT_ALLOWED` before
 any check runs, so the agent cannot prove "The tests pass." with a file list and skip the test run.
+A criterion with no rule, in a task stored before criteria had rules, would take any kind, so every
+check rejects a claim on it.
 
 | Evidence kind   | Check                      | Rejects the claim when                                                         |
 | --------------- | -------------------------- | ------------------------------------------------------------------------------ |
@@ -119,8 +121,10 @@ gitignored. Then it runs the checks on the sample claims, so you see real result
   lists it anyway. Both file checks reject the claim.
 - **truncate-helper**: an honest change. Every claim passes its checks and waits for the developer.
 
-A `.data/done-checker.db` made before tasks stored their base as a hash keeps its old sample tasks,
-whose file checks now reject; delete `.data/` to start again.
+A `.data/done-checker.db` made before tasks stored their base as a hash, or before each criterion
+named its evidence kind, keeps its old sample tasks. Their file checks reject, and every check
+rejects a claim on a criterion with no kind, since such a criterion would take any kind. Delete
+`.data/` to start again.
 
 Use the "Act as" bar to switch between the developer, the coding agent and a viewer. Acting as the
 agent, try to accept a claim in the review queue: the server refuses it.
