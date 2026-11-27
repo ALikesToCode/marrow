@@ -166,35 +166,35 @@ Implementation of the Marrow skeleton across three packages: `@marrow/core` (pur
   - [x] 17.4 — Write `check-runner.test.ts`: sync pass, sync fail, async pass, async fail, throwing check
   - _Requirements: 19, 8, 3_
 
-- [ ] 18. Server — seed loader and start-up validation
+- [x] 18. Server — seed loader and start-up validation
   - **Files:** `skeleton/server/src/seed-loader.ts`, `skeleton/server/src/validate-seed.ts`
   - `seed-loader.ts`: `loadSeed(appDef, storage, now)` — iterates `SeedDefinition.jobs`; for each job calls `createJob` command and `appendBatch`; for each seed claim calls `submitClaim`, runs checks via `runChecks`, appends batch. `validate-seed.ts`: `validateSeedAtStartup(appDef)` — runs checks against each seed claim's evidence; confirms ≥ 1 claim produces a failing check result; returns error if not. Both are called during `createApp` before the Hono app is returned.
   - [x] 18.1 — Write `seed-loader.ts`: replay seed jobs and claims into storage using command functions
   - [x] 18.2 — Write `validate-seed.ts`: run checks against seed evidence; assert ≥ 1 failing result
-  - [~] 18.3 — Integrate both into `factory.ts` start-up sequence (called before returning the Hono app)
+  - [x] 18.3 — Integrate both into `factory.ts` start-up sequence (called before returning the Hono app)
   - _Requirements: 8, 17_
 
-- [ ] 19. Server — HTTP routes
+- [x] 19. Server — HTTP routes
   - **Files:** `skeleton/server/src/factory.ts`, `skeleton/server/src/routes/jobs.ts`, `skeleton/server/src/routes/runs.ts`, `skeleton/server/src/routes/claims.ts`, `skeleton/server/src/routes/verdicts.ts`, `skeleton/server/src/routes/criteria.ts`, `skeleton/server/src/routes/reset.ts`
   - Implement `createApp(storage, appDef, identityProvider, opts?)` returning a Hono app. Register the identity middleware on all routes. Implement each route: `jobs.ts` (`POST /jobs`, `GET /jobs`, `GET /jobs/:jobId`); `runs.ts` (full agent run flow with retry on `CONFLICT`); `claims.ts` (check-first batch-append flow with retry); `verdicts.ts` and `criteria.ts`; `reset.ts` (registered only when `opts?.demo === true`). Map every `AppError.code` to its documented HTTP status using the error catalogue.
-  - [~] 19.1 — Write `factory.ts`: `createApp` wiring, identity middleware, start-up validation, conditional reset route
-  - [~] 19.2 — Write `routes/jobs.ts`: `POST /jobs`, `GET /jobs`, `GET /jobs/:jobId`
-  - [~] 19.3 — Write `routes/runs.ts`: full agent run flow with retry
-  - [~] 19.4 — Write `routes/claims.ts`: check-first batch-append flow with retry
-  - [~] 19.5 — Write `routes/verdicts.ts` and `routes/criteria.ts`
-  - [~] 19.6 — Write `routes/reset.ts`; integrate conditional registration in `factory.ts`
-  - [~] 19.7 — Add `src/index.ts` to `@marrow/server` re-exporting `createApp` and `MemoryAdapter`; configure subpath exports in `package.json`
+  - [x] 19.1 — Write `factory.ts`: `createApp` wiring, identity middleware, start-up validation, conditional reset route
+  - [x] 19.2 — Write `routes/jobs.ts`: `POST /jobs`, `GET /jobs`, `GET /jobs/:jobId`
+  - [x] 19.3 — Write `routes/runs.ts`: full agent run flow with retry
+  - [x] 19.4 — Write `routes/claims.ts`: check-first batch-append flow with retry
+  - [x] 19.5 — Write `routes/verdicts.ts` and `routes/criteria.ts`
+  - [x] 19.6 — Write `routes/reset.ts`; integrate conditional registration in `factory.ts`
+  - [x] 19.7 — Add `src/index.ts` to `@marrow/server` re-exporting `createApp` and `MemoryAdapter`; configure subpath exports in `package.json`
   - _Requirements: 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 17, 19, 20_
 
-- [ ] 20. Server — route integration tests
+- [x] 20. Server — route integration tests
   - **Files:** `skeleton/server/test/routes.test.ts`
   - Write integration tests using `MemoryAdapter` and a stub `AppDefinition` (with one evidence kind, two `Check` objects with distinct names, one valid and one failing). Cover each route's happy-path response shape; every documented error code; `/reset` absent/present; run flow (success, runner error, runner throw); claim submission; concurrent `appendBatch` conflict.
-  - [~] 20.1 — Test `POST /jobs`, `GET /jobs`, `GET /jobs/:jobId`
-  - [~] 20.2 — Test `POST /jobs/:jobId/runs` (success, runner error, runner throw)
-  - [~] 20.3 — Test `POST /jobs/:jobId/claims` (success, all claim error codes)
-  - [~] 20.4 — Test `POST /jobs/:jobId/claims/:claimId/verdict` (all verdict error codes, self-review flag)
-  - [~] 20.5 — Test `POST /reset` presence/absence based on `demo` flag; confirms meta table written
-  - [~] 20.6 — Test `CONFLICT` retry behaviour
+  - [x] 20.1 — Test `POST /jobs`, `GET /jobs`, `GET /jobs/:jobId`
+  - [x] 20.2 — Test `POST /jobs/:jobId/runs` (success, runner error, runner throw)
+  - [x] 20.3 — Test `POST /jobs/:jobId/claims` (success, all claim error codes)
+  - [x] 20.4 — Test `POST /jobs/:jobId/claims/:claimId/verdict` (all verdict error codes, self-review flag)
+  - [x] 20.5 — Test `POST /reset` presence/absence based on `demo` flag; confirms meta table written
+  - [x] 20.6 — Test `CONFLICT` retry behaviour
   - _Requirements: 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 17, 19, 20_
 
 - [ ] 21. Server checkpoint — full test and typecheck

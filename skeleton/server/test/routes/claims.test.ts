@@ -1,0 +1,258 @@
+import { describe, expect, it } from 'vitest';
+import type { Check } from '@marrow/core';
+import { WORDING_1, call, makeServer, newJob } from '../support/http';
+import {
+  AGENT_IDENTITY,
+  OTHER_REVIEWER,
+  REVIEWER,
+  falseEvidence,
+  goodEvidence,
+  quotePresent,
+  stubApp,
+} from '../support/stub-app';
+
+const agent = { identity: 'outside-agent', role: 'agent' };
+
+describe('POST /jobs/:jobId/claims', () => {
+  it('runs the checks first and stores a passing claim as awaiting_review', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    const criterion = job.criteria[0]!;
+    const reply = await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: { criterionId: criterion.id, criterionWording: criterion.wording, evidence: goodEvidence() },
+    });
+    expect(reply.status).toBe(201);
+    expect(reply.body).toEqual({ claimId: expect.any(String), claimStatus: 'awaiting_review' });
+
+    const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    const claim = state.criteria[0].claims[0];
+    expect(claim).toMatchObject({
+      id: reply.body.claimId,
+      submitterIdentity: 'outside-agent',
+      evidence: goodEvidence(),
+      expectedChecks: ['quote-present', 'quote-not-flagged'],
+      checkResults: [
+        { checkName: 'quote-present', passed: true, reason: null },
+        { checkName: 'quote-not-flagged', passed: true, reason: null },
+      ],
+    });
+    expect(state.status).toBe('in_review');
+  });
+
+  it('stores a claim whose evidence fails a check as rejected_by_check, with the reason', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    const reply = await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: falseEvidence() },
+    });
+    expect(reply.status).toBe(201);
+    expect(reply.body.claimStatus).toBe('rejected_by_check');
+    const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    expect(state.criteria[0].claims[0].checkResults[1]).toEqual({
+      checkName: 'quote-not-flagged',
+      passed: false,
+      reason: 'The quote is not in the document.',
+    });
+  });
+
+  it('ignores check results sent by the client', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    const forged = [
+      { checkName: 'quote-present', passed: true, reason: null },
+      { checkName: 'quote-not-flagged', passed: true, reason: null },
+    ];
+    const reply = await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: {
+        criterionId: job.criteria[0]!.id,
+        criterionWording: WORDING_1,
+        evidence: { ...falseEvidence(), checkResults: forged },
+        checkResults: forged,
+        status: 'accepted',
+      },
+    });
+    expect(reply.body.claimStatus).toBe('rejected_by_check');
+  });
+
+  it('has no route that accepts check results, events or edits', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    const claimed = await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: falseEvidence() },
+    });
+    const claimPath = `/jobs/${job.id}/claims/${claimed.body.claimId}`;
+    const result = { checkName: 'quote-not-flagged', passed: true, reason: null };
+    for (const [method, path] of [
+      ['POST', `${claimPath}/checks`],
+      ['POST', `${claimPath}/check-results`],
+      ['POST', `/jobs/${job.id}/check-results`],
+      ['POST', `/jobs/${job.id}/events`],
+      ['PUT', claimPath],
+      ['PATCH', claimPath],
+      ['DELETE', claimPath],
+      ['DELETE', `/jobs/${job.id}`],
+    ] as const) {
+      const reply = await call(app, method, path, { as: REVIEWER, body: result });
+      expect(reply.status, `${method} ${path}`).toBe(404);
+    }
+    const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    expect(state.criteria[0].claims[0].status).toBe('rejected_by_check');
+  });
+
+  it('records a check that throws as a failure', async () => {
+    const crashing: Check = {
+      name: 'crashes',
+      run: () => {
+        throw new Error('parser crashed');
+      },
+    };
+    const { app } = await makeServer({ appDef: stubApp({ evidenceKinds: { 'quoted-passage': [quotePresent, crashing] } }) });
+    const job = await newJob(app);
+    const reply = await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: goodEvidence() },
+    });
+    expect(reply.body.claimStatus).toBe('rejected_by_check');
+    const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    expect(state.criteria[0].claims[0].checkResults[1].reason).toContain('parser crashed');
+  });
+
+  it('responds 409 WORDING_MISMATCH when the claim quotes other wording', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    const reply = await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: { criterionId: job.criteria[0]!.id, criterionWording: 'Something else.', evidence: goodEvidence() },
+    });
+    expect(reply.status).toBe(409);
+    expect(reply.body.error.code).toBe('WORDING_MISMATCH');
+    expect(reply.body.error.message).toMatch(/current wording/);
+  });
+
+  it('responds 404 for an unknown job or criterion', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    const unknownJob = await call(app, 'POST', '/jobs/missing/claims', {
+      as: agent,
+      body: { criterionId: 'c', criterionWording: WORDING_1, evidence: goodEvidence() },
+    });
+    expect([unknownJob.status, unknownJob.body.error.code]).toEqual([404, 'JOB_NOT_FOUND']);
+    const unknownCriterion = await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: { criterionId: 'missing-criterion', criterionWording: WORDING_1, evidence: goodEvidence() },
+    });
+    expect([unknownCriterion.status, unknownCriterion.body.error.code]).toEqual([404, 'CRITERION_NOT_FOUND']);
+    expect(unknownCriterion.body.error.message).toContain('missing-criterion');
+  });
+
+  it('responds 400 UNKNOWN_EVIDENCE_KIND, including for inherited names such as toString', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    for (const kind of ['screenshot', 'toString', '__proto__']) {
+      const reply = await call(app, 'POST', `/jobs/${job.id}/claims`, {
+        as: agent,
+        body: { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: { evidenceKind: kind, payload: {} } },
+      });
+      expect([reply.status, reply.body.error.code]).toEqual([400, 'UNKNOWN_EVIDENCE_KIND']);
+    }
+  });
+
+  it('responds 400 INVALID_REQUEST to a malformed body', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    for (const body of [null, {}, { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1 }, { criterionId: 7 }]) {
+      const reply = await call(app, 'POST', `/jobs/${job.id}/claims`, { as: agent, body });
+      expect([reply.status, reply.body.error.code]).toEqual([400, 'INVALID_REQUEST']);
+    }
+  });
+
+  it('responds 400 IDENTITY_MISSING when no identity is acting, or it is too long', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    const body = { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: goodEvidence() };
+    const none = await call(app, 'POST', `/jobs/${job.id}/claims`, { body });
+    expect([none.status, none.body.error.code]).toEqual([400, 'IDENTITY_MISSING']);
+    const long = await call(app, 'POST', `/jobs/${job.id}/claims`, { body, as: { identity: 'x'.repeat(257), role: 'agent' } });
+    expect([long.status, long.body.error.code]).toEqual([400, 'IDENTITY_MISSING']);
+    const longest = await call(app, 'POST', `/jobs/${job.id}/claims`, { body, as: { identity: 'x'.repeat(256), role: 'agent' } });
+    expect(longest.status).toBe(201);
+  });
+
+  it('responds 409 JOB_DONE once every criterion is accepted', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app, [WORDING_1]);
+    const claimed = await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: { identity: AGENT_IDENTITY, role: 'agent' },
+      body: { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: goodEvidence() },
+    });
+    const accepted = await call(app, 'POST', `/jobs/${job.id}/claims/${claimed.body.claimId}/verdict`, {
+      as: OTHER_REVIEWER,
+      body: { decision: 'accept' },
+    });
+    expect(accepted.body.status).toBe('done');
+    const late = await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: goodEvidence() },
+    });
+    expect([late.status, late.body.error.code]).toEqual([409, 'JOB_DONE']);
+  });
+});
+
+describe('POST /jobs/:jobId/criteria/:criterionId', () => {
+  it('changes the wording, retires earlier claims, and requires the new wording from then on', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    const criterion = job.criteria[0]!;
+    await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: { criterionId: criterion.id, criterionWording: WORDING_1, evidence: goodEvidence() },
+    });
+    const changed = await call(app, 'POST', `/jobs/${job.id}/criteria/${criterion.id}`, {
+      as: REVIEWER,
+      body: { newWording: 'The report has an executive summary.' },
+    });
+    expect(changed).toEqual({ status: 200, body: { criterionId: criterion.id } });
+
+    const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    expect(state.criteria[0].wording).toBe('The report has an executive summary.');
+    expect(state.criteria[0].claims[0].status).toBe('retired');
+
+    const old = await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: { criterionId: criterion.id, criterionWording: WORDING_1, evidence: goodEvidence() },
+    });
+    expect([old.status, old.body.error.code]).toEqual([409, 'WORDING_MISMATCH']);
+    const fresh = await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: { criterionId: criterion.id, criterionWording: 'The report has an executive summary.', evidence: goodEvidence() },
+    });
+    expect(fresh.body.claimStatus).toBe('awaiting_review');
+  });
+
+  it('responds 404 for an unknown job or criterion, and 400 for a blank wording', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    const missingJob = await call(app, 'POST', '/jobs/missing/criteria/c1', { body: { newWording: 'New.' } });
+    expect([missingJob.status, missingJob.body.error.code]).toEqual([404, 'JOB_NOT_FOUND']);
+    const missingCriterion = await call(app, 'POST', `/jobs/${job.id}/criteria/nope`, { body: { newWording: 'New.' } });
+    expect([missingCriterion.status, missingCriterion.body.error.code]).toEqual([404, 'CRITERION_NOT_FOUND']);
+    const blank = await call(app, 'POST', `/jobs/${job.id}/criteria/${job.criteria[0]!.id}`, { body: { newWording: ' ' } });
+    expect([blank.status, blank.body.error.code]).toEqual([400, 'INVALID_REQUEST']);
+  });
+
+  it('responds 409 JOB_DONE on a done job', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app, [WORDING_1]);
+    const claimed = await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: goodEvidence() },
+    });
+    await call(app, 'POST', `/jobs/${job.id}/claims/${claimed.body.claimId}/verdict`, { as: REVIEWER, body: { decision: 'accept' } });
+    const reply = await call(app, 'POST', `/jobs/${job.id}/criteria/${job.criteria[0]!.id}`, { body: { newWording: 'New.' } });
+    expect([reply.status, reply.body.error.code]).toEqual([409, 'JOB_DONE']);
+  });
+});

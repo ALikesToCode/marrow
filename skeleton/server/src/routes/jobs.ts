@@ -1,0 +1,47 @@
+import type { Hono } from 'hono';
+import { createJob } from '@marrow/core';
+import { errorResponse } from '../http-errors';
+import { loadJob, withConflictRetry } from '../job-store';
+import type { ServerDeps, ServerEnv } from '../job-store';
+import { parseCreateJobBody } from '../request-validation';
+import { readJsonBody } from './read-body';
+
+/** POST /jobs, GET /jobs, GET /jobs/:jobId */
+export function registerJobRoutes(app: Hono<ServerEnv>, deps: ServerDeps): void {
+  app.post('/jobs', async (c) => {
+    const body = await readJsonBody(c);
+    if (!body.ok) return errorResponse(c, body.error);
+    const parsed = parseCreateJobBody(body.value, deps.appDef.specShape);
+    if (!parsed.ok) return errorResponse(c, { code: 'SPEC_SHAPE_INVALID', message: parsed.error });
+    const { spec, criteria } = parsed.value;
+
+    const created = await withConflictRetry(async () => {
+      const jobId = deps.newId();
+      const command = createJob(
+        deps.appDef,
+        spec,
+        criteria,
+        { jobId, criterionIds: criteria.map(() => deps.newId()), eventId: deps.newId() },
+        deps.now(),
+      );
+      if (!command.ok) return command;
+      const appended = await deps.storage.appendBatch(jobId, command.value, 0);
+      if (!appended.ok) return appended;
+      return { ok: true as const, value: jobId };
+    });
+    if (!created.ok) return errorResponse(c, created.error);
+    return c.json({ jobId: created.value, status: 'draft' as const }, 201);
+  });
+
+  app.get('/jobs', async (c) => {
+    const listed = await deps.storage.listJobs();
+    if (!listed.ok) return errorResponse(c, listed.error);
+    return c.json({ jobs: listed.value }, 200);
+  });
+
+  app.get('/jobs/:jobId', async (c) => {
+    const loaded = await loadJob(deps.storage, c.req.param('jobId'));
+    if (!loaded.ok) return errorResponse(c, loaded.error);
+    return c.json(loaded.value.state, 200);
+  });
+}

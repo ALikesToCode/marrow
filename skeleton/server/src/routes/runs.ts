@@ -1,0 +1,118 @@
+import type { Hono } from 'hono';
+import { applyEvent, completeRun, err, ok, startRun } from '@marrow/core';
+import type { AppError, ClaimInput, Id, JobState, Result } from '@marrow/core';
+import { submitClaimWithChecks } from '../claim-intake';
+import { errorResponse } from '../http-errors';
+import { loadJob, withConflictRetry } from '../job-store';
+import type { ServerDeps, ServerEnv } from '../job-store';
+import { describeThrown, readOnlyCopy } from '../plain-data';
+import { parseClaimInput } from '../request-validation';
+
+/**
+ * POST /jobs/:jobId/runs — the built-in agent run.
+ *
+ * 1. Append agent-run-started (refused with 409 when the job is done or already running).
+ * 2. Call the app's runner with a frozen snapshot.
+ * 3. Submit each returned claim through the normal claim path, under `appDef.agentIdentity`.
+ * 4. Append agent-run-completed, with the error text when the run failed.
+ *
+ * A runner that returns an error, throws, returns no claims, or returns a claim the server refuses
+ * still ends with agent-run-completed, so the job never stays running. Claims already stored stay
+ * stored: the record is append-only.
+ */
+export function registerRunRoutes(app: Hono<ServerEnv>, deps: ServerDeps): void {
+  app.post('/jobs/:jobId/runs', async (c) => {
+    const outcome = await runAgent(deps, c.req.param('jobId'));
+    if (outcome.kind === 'not-started') return errorResponse(c, outcome.error);
+    if (outcome.error === null) return c.json(outcome.state, 200);
+    return errorResponse(c, outcome.error, { jobState: outcome.state });
+  });
+}
+
+export type RunOutcome =
+  | { kind: 'not-started'; error: AppError }
+  | { kind: 'finished'; state: JobState; error: AppError | null };
+
+export async function runAgent(deps: ServerDeps, jobId: Id): Promise<RunOutcome> {
+  const started = await withConflictRetry(async (): Promise<Result<JobState, AppError>> => {
+    const loaded = await loadJob(deps.storage, jobId);
+    if (!loaded.ok) return loaded;
+    const command = startRun(loaded.value.state, deps.newId(), deps.now());
+    if (!command.ok) return command;
+    const appended = await deps.storage.appendBatch(jobId, command.value, loaded.value.seq);
+    if (!appended.ok) return appended;
+    return applyEvent(loaded.value.state, command.value[0]);
+  });
+  if (!started.ok) return { kind: 'not-started', error: started.error };
+
+  let failure: AppError | null = null;
+  let latest = started.value;
+  const claims = await callRunner(deps, started.value);
+  if (!claims.ok) {
+    failure = claims.error;
+  } else {
+    for (const [i, input] of claims.value.entries()) {
+      const intake = await submitClaimWithChecks(deps, jobId, input, deps.appDef.agentIdentity);
+      if (!intake.ok) {
+        failure = {
+          code: 'AGENT_RUN_ERROR',
+          message: `the agent's claim ${i + 1} of ${claims.value.length} (criterion "${input.criterionId}") was refused: ${intake.error.code}: ${intake.error.message}`,
+        };
+        break;
+      }
+      latest = intake.value.state;
+    }
+  }
+
+  const completed = await withConflictRetry(async (): Promise<Result<JobState, AppError>> => {
+    const loaded = await loadJob(deps.storage, jobId);
+    if (!loaded.ok) return loaded;
+    // Done is terminal: if reviewers finished the job during the run, record nothing more.
+    if (loaded.value.state.status === 'done') return ok(loaded.value.state);
+    const command = completeRun(loaded.value.state, failure?.message ?? null, deps.newId(), deps.now());
+    if (!command.ok) return command;
+    const appended = await deps.storage.appendBatch(jobId, command.value, loaded.value.seq);
+    if (!appended.ok) return appended;
+    return applyEvent(loaded.value.state, command.value[0]);
+  });
+  if (!completed.ok) {
+    const message = `the run could not be recorded as finished: ${completed.error.message}`;
+    return { kind: 'finished', state: latest, error: { code: completed.error.code, message } };
+  }
+  return { kind: 'finished', state: completed.value, error: failure };
+}
+
+/** Calls the runner and checks what it returned. Never throws. */
+async function callRunner(deps: ServerDeps, state: JobState): Promise<Result<ClaimInput[], AppError>> {
+  let returned: unknown;
+  try {
+    returned = await deps.appDef.agentRunner.run(readOnlyCopy(state));
+  } catch (thrown: unknown) {
+    return agentRunError(`the agent runner stopped with an error: ${describeThrown(thrown)}`);
+  }
+  if (returned === null || typeof returned !== 'object' || !('ok' in returned)) {
+    return agentRunError('the agent runner returned something other than a result');
+  }
+  const result = returned as Result<unknown, Partial<AppError>>;
+  if (!result.ok) {
+    const code = typeof result.error?.code === 'string' ? `${result.error.code}: ` : '';
+    return agentRunError(`the agent runner reported an error: ${code}${String(result.error?.message ?? 'no message')}`);
+  }
+  if (!Array.isArray(result.value)) {
+    return agentRunError('the agent runner returned something other than a list of claims');
+  }
+  if (result.value.length === 0) {
+    return err({ code: 'ZERO_CLAIMS', message: 'the agent returned no claims; at least one claim is required' });
+  }
+  const claims: ClaimInput[] = [];
+  for (const [i, value] of result.value.entries()) {
+    const parsed = parseClaimInput(value, `claims[${i}]`);
+    if (!parsed.ok) return agentRunError(`the agent returned a malformed claim. ${parsed.error}`);
+    claims.push(parsed.value);
+  }
+  return ok(claims);
+}
+
+function agentRunError(message: string): Result<never, AppError> {
+  return err({ code: 'AGENT_RUN_ERROR', message });
+}

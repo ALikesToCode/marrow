@@ -1,0 +1,61 @@
+import { err, ok } from '@marrow/core';
+import type { ActingIdentity, AppError, ClaimInput, ClaimStatus, Id, JobState, Result } from '@marrow/core';
+import { buildClaimBatch, findClaim } from './claim-batch';
+import { loadJob, withConflictRetry } from './job-store';
+import type { ServerDeps } from './job-store';
+
+export const MAX_IDENTITY_LENGTH = 256;
+
+/** The acting identity recorded on claims and verdicts must be 1 to 256 characters. */
+export function checkActingIdentity(acting: ActingIdentity): AppError | null {
+  if (acting.identity.trim() === '') {
+    return { code: 'IDENTITY_MISSING', message: 'no acting identity was given' };
+  }
+  if (acting.identity.length > MAX_IDENTITY_LENGTH) {
+    return {
+      code: 'IDENTITY_MISSING',
+      message: `the acting identity is ${acting.identity.length} characters long; the limit is ${MAX_IDENTITY_LENGTH}`,
+    };
+  }
+  return null;
+}
+
+export interface ClaimIntake {
+  claimId: Id;
+  claimStatus: ClaimStatus;
+  state: JobState;
+}
+
+/**
+ * The claim-submission flow used by POST /jobs/:jobId/claims and by the built-in agent run:
+ * read and replay the job, run the checks, then append the claim and its check results as one
+ * atomic batch at the sequence number that was read. On CONFLICT the whole cycle runs again,
+ * checks included, against the newer state.
+ */
+export async function submitClaimWithChecks(
+  deps: ServerDeps,
+  jobId: Id,
+  input: ClaimInput,
+  submitterIdentity: string,
+): Promise<Result<ClaimIntake, AppError>> {
+  return withConflictRetry(async () => {
+    const loaded = await loadJob(deps.storage, jobId);
+    if (!loaded.ok) return loaded;
+    const batch = await buildClaimBatch(
+      loaded.value.state,
+      deps.appDef,
+      input,
+      submitterIdentity,
+      deps.newId,
+      deps.now(),
+    );
+    if (!batch.ok) return batch;
+    const appended = await deps.storage.appendBatch(jobId, batch.value.events, loaded.value.seq);
+    if (!appended.ok) return appended;
+    const claim = findClaim(batch.value.state, batch.value.claimId);
+    if (claim === undefined) {
+      return err({ code: 'CLAIM_NOT_FOUND', message: `claim ${batch.value.claimId} is missing after it was saved` });
+    }
+    return ok({ claimId: claim.id, claimStatus: claim.status, state: batch.value.state });
+  });
+}
