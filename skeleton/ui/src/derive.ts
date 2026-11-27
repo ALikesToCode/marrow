@@ -4,11 +4,13 @@ import type { ClaimStatus, Criterion, JobState, ReviewQueueEntry } from './types
 export type CriterionStatus = Exclude<ClaimStatus, 'retired'> | 'no_claim';
 
 /**
- * The status of the most recent claim for the criterion's current wording.
- * Retired claims stay on screen but do not set the criterion's status; a
- * criterion whose claims are all retired shows `no_claim`.
+ * A satisfied criterion shows `accepted`: it has an accepted claim, and a later claim cannot undo
+ * that. Otherwise, the status of the most recent claim for the criterion's current wording.
+ * Retired claims stay on screen but do not set the criterion's status; a criterion whose claims
+ * are all retired shows `no_claim`.
  */
 export function criterionStatus(criterion: Criterion): CriterionStatus {
+  if (criterion.satisfied) return 'accepted';
   for (let i = criterion.claims.length - 1; i >= 0; i--) {
     const claim = criterion.claims[i];
     if (claim && claim.status !== 'retired') return claim.status;

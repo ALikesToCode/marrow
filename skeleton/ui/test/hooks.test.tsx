@@ -7,6 +7,8 @@ import { useJobs } from '../src/hooks/use-jobs';
 import { useReviewQueue } from '../src/hooks/use-review-queue';
 import type { JobState } from '../src/types';
 import {
+  claim,
+  criterion,
   doneJob,
   draftJob,
   errorResponse,
@@ -198,6 +200,19 @@ describe('derived status', () => {
     expect(dates && criterionStatus(dates)).toBe('returned');
     const draft = draftJob().criteria[0];
     expect(draft && criterionStatus(draft)).toBe('no_claim');
+  });
+
+  it('shows a satisfied criterion as accepted, whatever claim came after the accepted one', () => {
+    const accepted = claim({ id: 'clm-ok', criterionId: 'crit-x', criterionWording: 'X.', status: 'accepted' });
+    for (const later of ['awaiting_review', 'returned', 'rejected_by_check', 'submitted'] as const) {
+      const satisfied = criterion({
+        id: 'crit-x',
+        wording: 'X.',
+        satisfied: true,
+        claims: [accepted, claim({ id: 'clm-later', criterionId: 'crit-x', criterionWording: 'X.', status: later })],
+      });
+      expect(criterionStatus(satisfied), later).toBe('accepted');
+    }
   });
 
   it('shows no claim when every claim was retired', () => {
