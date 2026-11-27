@@ -31,16 +31,19 @@ export const OFFICER_WORDING: Readonly<Record<string, string>> = {
   'field.deliverableCode': 'Deliverable code',
   'field.dueDate': 'Due date',
 
+  ruleAnyEvidenceKind: 'None, so every claim on this item is turned away',
+
   'evidenceKind.quoted-passage': 'Quoted passage',
   'evidenceKind.figure-sum': 'Figures and their total',
   'evidenceKind.date-not-after': 'Date against the due date',
 
+  'check.criterion-has-rule': 'The item has a rule for this evidence',
   'check.cites-job-deliverable': 'Cites the deliverable in the job spec',
-  'check.quote-in-deliverable': 'Quote is in the deliverable',
-  'check.section-exists': 'Section exists',
-  'check.figures-match-table': 'Figures match the table',
-  'check.total-is-quoted': 'Total is the one quoted',
-  'check.figures-add-up': 'Figures add up to the total',
-  'check.date-matches-quote': 'Date is the one quoted',
-  'check.on-or-before-due-date': 'Date is on or before the due date',
+  'check.quote-in-deliverable': 'Quote is in the deliverable, within one section',
+  'check.section-exists': 'The section the rule names exists',
+  'check.figures-match-table': 'Figures are the column the rule names',
+  'check.total-is-stated': 'Total is the one the deliverable states',
+  'check.figures-add-up': "The deliverable's column adds up to its stated total",
+  'check.date-matches-document': 'Date is the one written after the label the rule names',
+  'check.on-or-before-due-date': "The deliverable's date is on or before the due date",
 };

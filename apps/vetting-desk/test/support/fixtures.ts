@@ -1,4 +1,4 @@
-import type { Claim, ClaimStatus, Criterion, Evidence, JobState } from '@marrow/core';
+import type { Claim, ClaimStatus, Criterion, CriterionRule, Evidence, JobState } from '@marrow/core';
 import { SAMPLE_JOBS } from '../../src/sample';
 import type { SampleJob } from '../../src/sample';
 
@@ -6,6 +6,13 @@ export function sampleJob(id: string): SampleJob {
   const job = SAMPLE_JOBS.find((candidate) => candidate.id === id);
   if (job === undefined) throw new Error(`no sample job ${id}`);
   return job;
+}
+
+/** A sample criterion with its rule, as a check receives it, with no claims yet. */
+export function sampleCriterion(jobId: string, criterionId: string, rule?: CriterionRule | null): Criterion {
+  const criterion = sampleJob(jobId).criteria.find((candidate) => candidate.id === criterionId);
+  if (criterion === undefined) throw new Error(`sample job ${jobId} has no criterion ${criterionId}`);
+  return { ...criterion, rule: rule === undefined ? criterion.rule : rule, claims: [], satisfied: false, changedBy: null };
 }
 
 /** A job snapshot for a sample job, as a check receives it, with optional spec overrides. */

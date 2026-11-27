@@ -1,8 +1,12 @@
 import type { Check } from '@marrow/core';
-import { collapseSpaces, findQuote, sectionAt } from '../document';
+import { collapseSpaces, describeRegion, findQuotes, findSection, regionOf, sectionTitles, wordsIn } from '../document';
 import { fail, jobDeliverable, pass, specField, textField } from './evidence';
+import { quoteRule } from './rule';
 
-/** The fewest words a quote may have. A two-word quote is found almost anywhere and proves nothing. */
+/**
+ * The fewest words a quote may have, counting only words with letters in them. A two-word quote is
+ * found almost anywhere and proves nothing, and table markup such as "| --- | --- |" is no text.
+ */
 export const MIN_QUOTE_WORDS = 3;
 
 /** The evidence names the deliverable from the job spec, so the screen shows the right document. */
@@ -22,24 +26,60 @@ export const citesJobDeliverable: Check = {
   },
 };
 
-/** The quoted passage appears in the deliverable the job spec names. */
+/**
+ * The quoted passage appears in the deliverable the job spec names, within one section: not across
+ * a heading. When the item's rule names a section, the passage must be in that one.
+ */
 export const quoteInDeliverable: Check = {
   name: 'quote-in-deliverable',
-  run(evidence, snapshot) {
+  run(evidence, snapshot, criterion) {
     const name = 'quote-in-deliverable';
     const deliverable = jobDeliverable(snapshot);
     if (!deliverable.ok) return fail(name, deliverable.reason);
     const { code, text } = deliverable.value;
     const quote = textField(evidence, 'quote');
     if (quote === null) return fail(name, 'The evidence has no quoted passage.');
-    if (collapseSpaces(quote).split(' ').length < MIN_QUOTE_WORDS) {
-      return fail(name, `The quote "${collapseSpaces(quote)}" is too short to show anything. Quote the whole sentence.`);
+    const words = wordsIn(quote).length;
+    if (words < MIN_QUOTE_WORDS) {
+      return fail(
+        name,
+        `The quote "${collapseSpaces(quote)}" is too short to show anything: it has ${words === 1 ? '1 word' : `${words} words`} ` +
+          `with letters in it, and a quote needs at least ${MIN_QUOTE_WORDS}. Quote the whole sentence.`,
+      );
     }
-    const found = findQuote(text, quote);
-    if (found === null) {
+    const matches = findQuotes(text, quote);
+    if (matches.length === 0) {
       return fail(name, `The quoted passage is not in deliverable ${code}, even allowing for line breaks.`);
     }
-    const section = sectionAt(text, found.start);
-    return pass(name, section ? `Found in deliverable ${code}, under "${section.title}".` : `Found in deliverable ${code}.`);
+    const placed = matches.flatMap((span) => {
+      const region = regionOf(text, span);
+      return region === null ? [] : [{ span, region }];
+    });
+    const first = placed[0];
+    if (first === undefined) {
+      return fail(name, `The quoted passage runs across a heading in deliverable ${code}, so it is not from one section. Quote one section only.`);
+    }
+    const rule = quoteRule(criterion);
+    const wanted = rule.ok ? rule.value.section : null;
+    if (wanted === null) return pass(name, `Found in deliverable ${code}, ${describeRegion(first.region)}.`);
+
+    const section = findSection(text, wanted);
+    if (section === undefined) {
+      return fail(
+        name,
+        `The quoted passage is ${describeRegion(first.region)} in deliverable ${code}, which has no section headed "${wanted}", ` +
+          `the section this item's rule takes its quote from. Its sections are: ${sectionTitles(text).join(', ')}.`,
+      );
+    }
+    const inside = placed.find(({ span }) => span.start >= section.bodyStart && span.end <= section.end);
+    if (inside === undefined) {
+      return fail(
+        name,
+        `The quoted passage is ${describeRegion(first.region)} in deliverable ${code}, not under "${section.title}", ` +
+          `the section this item's rule takes its quote from.`,
+      );
+    }
+    const within = inside.region.section?.start === section.start ? '' : `, within "${section.title}"`;
+    return pass(name, `Found in deliverable ${code}, ${describeRegion(inside.region)}${within}, the section this item's rule names.`);
   },
 };

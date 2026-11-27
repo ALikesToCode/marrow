@@ -3,8 +3,8 @@ import { deliverableText } from '../sample';
 
 /**
  * What every check needs: the deliverable the job spec names, and the fields of the evidence.
- * The document, its code and the due date always come from the job spec the officer set,
- * never from what the agent supplies.
+ * The document, its code and the due date always come from the job spec the officer set, and
+ * where to look in the document from the item's rule (rule.ts), never from what the agent supplies.
  */
 
 export interface JobDeliverable {

@@ -8,9 +8,9 @@ export const AGENT_ROLE = 'agent';
  * Who is acting, from the X-Acting-Identity and X-Acting-Role headers. This is a demo switcher,
  * not a security boundary: any caller can send any header.
  *
- * One rule on top of the skeleton's header provider: the agent's identity always acts with the
- * role "agent", whatever role the request names. Officers are the only role that may record a
- * verdict, so the agent can never decide a claim, its own or anyone else's.
+ * The skeleton itself refuses the agent's identity a verdict, a new job, a change of wording and a
+ * demo reset, whatever role the request names. On top of that, this provider gives the agent's
+ * identity the role "agent", whatever role the request names, so it never holds the officer role.
  */
 export const vettingIdentityProvider: IdentityProvider = (request) => {
   const identity = (request.header(ACTING_IDENTITY_HEADER) ?? '').trim();

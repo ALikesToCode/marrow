@@ -7,14 +7,14 @@ import { claimWith, sampleJob, snapshotFor } from './support/fixtures';
 const agent = new ScriptedVettingAgent(AGENT_SCRIPT, SAMPLE_JOBS);
 
 function criteriaOf(jobId: string, claims: Record<string, ClaimStatus[]> = {}): Criterion[] {
-  return sampleJob(jobId).criteria.map(({ id, wording }) => {
+  return sampleJob(jobId).criteria.map(({ id, wording, rule }) => {
     const statuses = claims[id] ?? [];
     return {
       id,
       wording,
       claims: statuses.map((status, i) => claimWith(status, wording, `${id}-${i}`)),
       satisfied: statuses.includes('accepted'),
-      rule: null,
+      rule,
       changedBy: null,
     };
   });
@@ -34,6 +34,37 @@ describe('the scripted vetting agent', () => {
         quote: 'Field staff visited 12 schools in Corrowick between 12 and 23 October 2026.',
       },
     });
+  });
+
+  it("claims with the evidence kind the criterion's rule names, not one of its own", async () => {
+    const criteria = criteriaOf('job-october-report').map((criterion) =>
+      criterion.id === 'oct-totals' ? { ...criterion, rule: { evidenceKind: 'quoted-passage', params: {} } } : criterion,
+    );
+    const result = await agent.run(snapshotFor('job-october-report', {}, criteria));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const kinds = Object.fromEntries(result.value.map((claim) => [claim.criterionId, claim.evidence.evidenceKind]));
+    expect(kinds).toEqual({
+      'oct-ontime': 'date-not-after',
+      'oct-totals': 'quoted-passage',
+      'oct-target': 'quoted-passage',
+      'oct-spend': 'quoted-passage',
+      'oct-risks': 'quoted-passage',
+    });
+  });
+
+  it('makes no claim for a criterion that has no rule, and says why when that leaves nothing', async () => {
+    const criteria = criteriaOf('job-october-report').map((criterion) =>
+      criterion.id === 'oct-totals' ? { ...criterion, rule: null } : criterion,
+    );
+    const result = await agent.run(snapshotFor('job-october-report', {}, criteria));
+    expect(result.ok && result.value.map((claim) => claim.criterionId)).toEqual(['oct-ontime', 'oct-target', 'oct-spend', 'oct-risks']);
+
+    const noRules = criteriaOf('job-october-report').map((criterion) => ({ ...criterion, rule: null }));
+    const nothing = await agent.run(snapshotFor('job-october-report', {}, noRules));
+    expect(!nothing.ok && nothing.error.message).toBe(
+      "The agent claims only with the evidence a criterion's rule names, and none of the criteria it knows has a rule.",
+    );
   });
 
   it('claims again only criteria whose latest claim was rejected, returned or retired', async () => {

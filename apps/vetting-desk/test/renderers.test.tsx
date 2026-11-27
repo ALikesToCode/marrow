@@ -32,6 +32,15 @@ describe('evidence renderers', () => {
     expect(html).toContain('<mark class="vd-mark">complete for all five pupils\nand each pupil is placed in a group</mark>');
   });
 
+  it('says when the passage runs across a heading, as the quote check does', () => {
+    const html = render({
+      evidenceKind: 'quoted-passage',
+      payload: { deliverable: OCTOBER, quote: '241 passed. ## Issues and risks - Road closures in Brackenholt' },
+    });
+    expect(html).toContain('<strong>Not from one section.</strong> This passage runs across a heading');
+    expect(html).not.toContain('<mark');
+  });
+
   it('says plainly when the quoted passage is not in the deliverable', () => {
     const html = render({
       evidenceKind: 'quoted-passage',
@@ -41,21 +50,27 @@ describe('evidence renderers', () => {
     expect(html).not.toContain('<mark');
   });
 
-  it('shows the figures as a table with the computed and stated totals', () => {
-    const html = render({
-      evidenceKind: 'figure-sum',
-      payload: {
-        deliverable: OCTOBER,
-        section: 'Training delivered',
-        parts: [148, 86, 121],
-        statedTotal: 365,
-        quote: 'A total of 365 teachers were trained in October',
-      },
-    });
+  it("shows the agent's figures as a table with the computed and stated totals", () => {
+    const html = render({ evidenceKind: 'figure-sum', payload: { deliverable: OCTOBER, parts: [148, 86, 121], statedTotal: 365 } });
+    expect(html).toContain('Figures the agent read: the &quot;Teachers trained&quot; column under &quot;Training delivered&quot;');
     expect(html).toContain('<th scope="row">Aldermere</th><td class="vd-num">148</td>');
     expect(html).toContain('<th scope="row">Computed total</th><td class="vd-num">355</td>');
-    expect(html).toContain('<th scope="row">Stated total</th><td class="vd-num">365</td>');
-    expect(html).toContain('The figures add up to 355, not the stated total of 365.');
+    expect(html).toContain('<th scope="row">Stated total the agent read</th><td class="vd-num">365</td>');
+    expect(html).toContain('These figures add up to 355, not the stated total of 365.');
+    expect(html).toContain('The checks do not take these figures on trust.');
+  });
+
+  it('names the column the figures come from, even when it is not the one the rule names', () => {
+    const html = render({ evidenceKind: 'figure-sum', payload: { deliverable: OCTOBER, parts: [6, 4, 5], statedTotal: 15 } });
+    expect(html).toContain('Figures the agent read: the &quot;Sessions held&quot; column under &quot;Training delivered&quot;');
+  });
+
+  it("highlights where the deliverable writes the agent's date, and says the checks read their own", () => {
+    const html = render({ evidenceKind: 'date-not-after', payload: { deliverable: OCTOBER, date: '2026-11-04' } });
+    expect(html).toContain('<dd>4 November 2026</dd>');
+    expect(html).toContain('<mark class="vd-mark">4 November 2026</mark>');
+    expect(html).toContain('The date is highlighted.');
+    expect(html).toContain('The checks do not take this date on trust.');
   });
 
   it('notes when the cited deliverable is not on file', () => {

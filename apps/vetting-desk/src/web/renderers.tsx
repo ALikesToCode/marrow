@@ -1,20 +1,15 @@
 import type { ReactNode } from 'react';
 import type { Evidence, EvidenceRenderers } from '@marrow/ui';
-import {
-  documentTitle,
-  findQuote,
-  findSection,
-  longDate,
-  matchingColumn,
-  sectionAt,
-  sectionsOf,
-} from '../document';
+import { describeRegion, documentTitle, findColumnWithFigures, findQuote, findQuotes, longDate, regionOf } from '../document';
 import { deliverableText } from '../sample';
 
 /**
  * How each evidence kind is shown to the officer. The deliverable comes from the evidence's
- * citation, which the cites-job-deliverable check holds to the job spec, and the quote is
- * located with the same findQuote the checks use.
+ * citation, which the cites-job-deliverable check holds to the job spec. A renderer sees only the
+ * evidence, not the item's rule, so it shows what the agent gives; the check results say what the
+ * deliverable gives. A quote is shown at the first place it sits within one section (findQuotes
+ * and regionOf). When the rule names a section and the passage also appears earlier in another
+ * one, the quote check uses the place in the rule's section, and its result names that section.
  */
 export const evidenceRenderers: EvidenceRenderers = {
   'quoted-passage': (evidence) => <QuotedPassage evidence={evidence} />,
@@ -44,26 +39,28 @@ function QuotedPassage({ evidence }: { evidence: Evidence }) {
   );
 }
 
+/**
+ * The figures and total the agent gives. The renderer sees only the evidence, not the item's rule,
+ * so it shows the agent's reading; the check results say what the deliverable itself gives.
+ */
 function FigureSum({ evidence }: { evidence: Evidence }) {
   const rawParts = field(evidence, 'parts');
   const parts = Array.isArray(rawParts) && rawParts.every((p) => typeof p === 'number') ? (rawParts as number[]) : [];
   const rawTotal = field(evidence, 'statedTotal');
   const stated = typeof rawTotal === 'number' ? rawTotal : null;
-  const sectionName = textField(evidence, 'section');
   const deliverable = textField(evidence, 'deliverable');
   const text = deliverable === null ? undefined : deliverableText(deliverable);
-  const section = text !== undefined && sectionName !== null ? findSection(text, sectionName) : undefined;
-  const column = text !== undefined && section !== undefined ? matchingColumn(text, section, parts) : undefined;
+  const found = text !== undefined && parts.length > 0 ? findColumnWithFigures(text, parts) : undefined;
+  const column = found?.column;
   const computed = parts.reduce((sum, part) => sum + part, 0);
   const adds = stated !== null && Math.abs(computed - stated) < 1e-9;
-  const quote = textField(evidence, 'quote');
 
   return (
     <div className="vd-evidence">
       <table className="vd-figures">
         <caption>
-          Figures the agent read from {sectionName === null ? 'the deliverable' : `"${sectionName}"`}
-          {column ? `, ${column.name} column` : ''}
+          Figures the agent read
+          {found ? `: the "${found.column.name}" column under "${found.section.title}"` : ''}
         </caption>
         <thead>
           <tr>
@@ -87,7 +84,7 @@ function FigureSum({ evidence }: { evidence: Evidence }) {
             <td className="vd-num">{computed}</td>
           </tr>
           <tr>
-            <th scope="row">Stated total</th>
+            <th scope="row">Stated total the agent read</th>
             <td className="vd-num">{stated ?? 'not given'}</td>
           </tr>
         </tfoot>
@@ -95,18 +92,28 @@ function FigureSum({ evidence }: { evidence: Evidence }) {
       <p className={`vd-verdict-line ${adds ? 'vd-verdict-line--ok' : 'vd-verdict-line--bad'}`}>
         <span aria-hidden="true">{adds ? '✓ ' : '✗ '}</span>
         {adds
-          ? `The figures add up to the stated total of ${stated}.`
-          : `The figures add up to ${computed}, not the stated total of ${stated ?? '(none given)'}.`}
+          ? `These figures add up to the stated total of ${stated}.`
+          : `These figures add up to ${computed}, not the stated total of ${stated ?? '(none given)'}.`}
       </p>
-      <Quote quote={quote} lead="The total is stated in:" />
-      <InDeliverable deliverable={deliverable} quote={quote} />
+      <p className="vd-hint">
+        The checks do not take these figures on trust. They read the column and the stated total that this
+        item's rule names from the deliverable itself, and add up the deliverable's own column.
+      </p>
+      {text === undefined ? (
+        <p className="vd-notice">The deliverable this evidence cites is not on file, so it cannot be shown here.</p>
+      ) : (
+        <WholeDeliverable title={documentTitle(text) ?? deliverable ?? 'the deliverable'} text={text} />
+      )}
     </div>
   );
 }
 
+/** The date the agent gives, and where the deliverable writes that date, if it does. */
 function DatedPassage({ evidence }: { evidence: Evidence }) {
   const date = textField(evidence, 'date');
-  const quote = textField(evidence, 'quote');
+  const deliverable = textField(evidence, 'deliverable');
+  const text = deliverable === null ? undefined : deliverableText(deliverable);
+  const written = date === null || text === undefined ? null : [longDate(date), date].find((form) => findQuote(text, form) !== null);
   return (
     <div className="vd-evidence">
       <dl className="vd-pairs">
@@ -115,9 +122,12 @@ function DatedPassage({ evidence }: { evidence: Evidence }) {
           <dd>{date === null ? 'none' : longDate(date)}</dd>
         </div>
       </dl>
-      <p className="vd-hint">The checks compare it with the due date in the job spec, not with any date the agent supplies.</p>
-      <Quote quote={quote} />
-      <InDeliverable deliverable={textField(evidence, 'deliverable')} quote={quote} />
+      <p className="vd-hint">
+        The checks do not take this date on trust. They read the date written after the label this item's rule
+        names, such as "Submitted", from the deliverable itself, and compare that date with the due date in the
+        job spec.
+      </p>
+      <InDeliverable deliverable={deliverable} quote={written ?? (date === null ? null : longDate(date))} what="date" />
     </div>
   );
 }
@@ -132,37 +142,50 @@ function Quote({ quote, lead = 'The agent quotes:' }: { quote: string | null; le
 }
 
 /** The deliverable's text around the quote, with the quote highlighted, or a plain notice. */
-function InDeliverable({ deliverable, quote }: { deliverable: string | null; quote: string | null }) {
+function InDeliverable(props: { deliverable: string | null; quote: string | null; what?: 'passage' | 'date' }) {
+  const { deliverable, quote, what = 'passage' } = props;
   const text = deliverable === null ? undefined : deliverableText(deliverable);
   if (text === undefined) {
     return <p className="vd-notice">The deliverable this evidence cites is not on file, so it cannot be shown here.</p>;
   }
   const title = documentTitle(text) ?? deliverable ?? 'the deliverable';
-  const span = quote === null ? null : findQuote(text, quote);
-  if (span === null) {
+  const matches = quote === null ? [] : findQuotes(text, quote);
+  // The first place the passage sits within one section, as the quote check finds it when the
+  // rule names no section.
+  const placed = matches.flatMap((span) => {
+    const region = regionOf(text, span);
+    return region === null ? [] : [{ span, region }];
+  })[0];
+  if (placed === undefined) {
     return (
       <>
         <p className="vd-notice vd-notice--missing">
-          <strong>Not found.</strong> This passage does not appear anywhere in "{title}".
+          {matches.length === 0 ? (
+            <>
+              <strong>Not found.</strong> This {what} does not appear anywhere in "{title}".
+            </>
+          ) : (
+            <>
+              <strong>Not from one section.</strong> This {what} runs across a heading in "{title}".
+            </>
+          )}
         </p>
         <WholeDeliverable title={title} text={text} />
       </>
     );
   }
-  const section = sectionAt(text, span.start);
-  const from = section?.start ?? 0;
-  const to = section?.end ?? firstSectionStart(text);
+  const { span, region } = placed;
   return (
     <figure className="vd-excerpt">
       <figcaption>
-        <strong>Found</strong> in "{title}"{section ? `, under "${section.title}"` : ''}. The quoted passage is
-        highlighted.
+        <strong>Found</strong> in "{title}", {describeRegion(region)}.{' '}
+        {what === 'date' ? 'The date is highlighted.' : 'The quoted passage is highlighted.'}
       </figcaption>
       <Highlighted
         label={`Excerpt from "${title}"`}
         text={text}
-        from={from}
-        to={to}
+        from={region.section?.start ?? 0}
+        to={region.end}
         start={span.start}
         end={span.end}
       />
@@ -204,9 +227,4 @@ function ScrollingText({ label, children }: { label: string; children: ReactNode
       {children}
     </div>
   );
-}
-
-/** Where the first section below the title starts: the end of the document's opening lines. */
-function firstSectionStart(text: string): number {
-  return sectionsOf(text).find((section) => section.level > 1)?.start ?? text.length;
 }

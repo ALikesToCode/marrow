@@ -1,20 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import {
-  datesIn,
   documentTitle,
+  figureAfter,
+  findColumnWithFigures,
   findQuote,
+  findQuotes,
   findSection,
+  labelledDates,
   longDate,
   matchingColumn,
-  mentionsFigure,
   numericColumns,
-  sectionAt,
+  regionOf,
   sectionTitles,
+  tablesIn,
+  wordsIn,
 } from '../src/document';
 import { deliverableText } from '../src/sample';
 
 const report = deliverableText('deliverables/monthly-report-october.md') ?? '';
 const moduleText = deliverableText('deliverables/module-3-classroom-assessment.md') ?? '';
+
+describe('wordsIn', () => {
+  it('counts runs of letters, not markup, figures or dots', () => {
+    expect(wordsIn('| --- | --- |')).toEqual([]);
+    expect(wordsIn('| Total | 15 | 365 |')).toEqual(['Total']);
+    expect(wordsIn("A five-minute check, don't skip it.")).toEqual(['A', 'five', 'minute', 'check', "don't", 'skip', 'it']);
+    expect(wordsIn('Lehrkräfte geschult')).toEqual(['Lehrkräfte', 'geschult']);
+  });
+});
 
 describe('findQuote', () => {
   it('finds a quote that spans a line break and returns the span in the original text', () => {
@@ -31,6 +44,13 @@ describe('findQuote', () => {
 
   it('finds nothing for a blank quote', () => {
     expect(findQuote(report, ' \n ')).toBeNull();
+    expect(findQuotes(report, ' \n ')).toEqual([]);
+  });
+
+  it('finds every place a quote appears, in order', () => {
+    const spans = findQuotes(report, 'Brackenholt');
+    expect(spans.map((span) => report.slice(span.start, span.end))).toEqual(['Brackenholt', 'Brackenholt', 'Brackenholt', 'Brackenholt']);
+    expect(spans.map((span) => span.start)).toEqual([...spans.map((span) => span.start)].sort((a, b) => a - b));
   });
 });
 
@@ -46,12 +66,20 @@ describe('sections', () => {
     ]);
   });
 
-  it('finds a section by name, ignoring case, and the section around an offset', () => {
+  it('finds a section by name, ignoring case', () => {
     const section = findSection(report, 'training DELIVERED');
     expect(section?.title).toBe('Training delivered');
-    const quote = findQuote(report, 'Printed trackers reached Corrowick four days late.');
-    expect(sectionAt(report, quote!.start)?.title).toBe('Issues and risks');
     expect(findSection(report, 'Expenditure against budget')).toBeUndefined();
+  });
+
+  it('places a span between two headings, or nowhere when it touches a heading line', () => {
+    const late = regionOf(report, findQuote(report, 'Printed trackers reached Corrowick four days late.')!);
+    expect(late?.section?.title).toBe('Issues and risks');
+    expect(report.slice(late!.start, late!.end).trim().startsWith('- Road closures')).toBe(true);
+    expect(regionOf(report, findQuote(report, 'Submitted 4 November 2026')!)?.section).toBeNull();
+    expect(regionOf(report, findQuote(report, '241 passed. ## Issues and risks')!)).toBeNull();
+    expect(regionOf(report, findQuote(report, '## Summary Training continued')!)).toBeNull();
+    expect(regionOf(report, findQuote(report, '# Monthly Progress Report')!)).toBeNull();
   });
 });
 
@@ -64,6 +92,18 @@ describe('tables', () => {
     ]);
   });
 
+  it('reads each table with its heading cells and body rows, total row included', () => {
+    const [table] = tablesIn(report, findSection(report, 'Training delivered')!);
+    expect(table?.header).toEqual(['District', 'Sessions held', 'Teachers trained']);
+    expect(table?.rows.at(-1)).toEqual(['Total', '15', '365']);
+  });
+
+  it('finds the section and column that hold exactly the given figures', () => {
+    const found = findColumnWithFigures(report, [6, 4, 5]);
+    expect([found?.section.title, found?.column.name]).toEqual(['Training delivered', 'Sessions held']);
+    expect(findColumnWithFigures(report, [6, 4])).toBeUndefined();
+  });
+
   it('matches figures only to a whole column, in order', () => {
     const section = findSection(moduleText, 'Session plan')!;
     expect(matchingColumn(moduleText, section, [30, 45, 40, 45, 20])?.name).toBe('Minutes');
@@ -73,15 +113,33 @@ describe('tables', () => {
 });
 
 describe('figures and dates in a passage', () => {
-  it('finds a whole figure, not one inside another number', () => {
-    expect(mentionsFigure('A total of 365 teachers', 365)).toBe(true);
-    expect(mentionsFigure('A total of 1,250 teachers.', 1250)).toBe(true);
-    expect(mentionsFigure('A total of 3650 teachers', 365)).toBe(false);
+  it('reads the first figure after a span, in the same sentence only', () => {
+    const after = (text: string, phrase: string) => figureAfter(text, findQuote(text, phrase)!);
+    expect(after(report, 'A total of')).toBe(365);
+    expect(after(report, 'against a target of')).toBe(400);
+    expect(after('A total of 1,250 teachers.', 'A total of')).toBe(1250);
+    expect(after('Version 1.2 of the guide.', 'Version')).toBe(1.2);
+    expect(after('The total is given below. It is 40.', 'The total is')).toBeNull();
+    expect(after('The total is\n\n40 teachers.', 'The total is')).toBeNull();
   });
 
-  it('reads written and ISO dates, and rejects impossible ones', () => {
-    expect(datesIn('Submitted 4 November 2026 and revised 2026-11-09')).toEqual(['2026-11-04', '2026-11-09']);
-    expect(datesIn('Submitted 31 November 2026')).toEqual([]);
+  it('reads the dates written straight after a label, in words or ISO form, ignoring case', () => {
+    const dates = (text: string, label: string) => labelledDates(text, label).map((found) => found.date);
+    expect(dates(report, 'Submitted')).toEqual(['2026-11-04']);
+    expect(dates(moduleText, 'submitted')).toEqual(['2026-10-12']);
+    expect(dates('Submitted: 2026-11-09. Revised on 10 November 2026.', 'Submitted')).toEqual(['2026-11-09']);
+    expect(dates('Date of  submission\non 3 November 2026', 'date of submission')).toEqual(['2026-11-03']);
+    expect(dates('Submitted 4 November 2026; resubmitted 9 November 2026', 'Submitted')).toEqual(['2026-11-04']);
+    expect(dates('Submitted 4 November 2026, Submitted 9 November 2026', 'Submitted')).toEqual(['2026-11-04', '2026-11-09']);
+  });
+
+  it('does not count a label with no date after it, or an impossible date', () => {
+    expect(labelledDates(report, 'Submitted by')).toEqual([]);
+    expect(labelledDates('Submitted 31 November 2026', 'Submitted')).toEqual([]);
+    expect(labelledDates('Submitted 4 Novembre 2026', 'Submitted')).toEqual([]);
+    expect(labelledDates('Submitted 4 November 2026', ' ')).toEqual([]);
+    const [found] = labelledDates(report, 'Submitted');
+    expect(report.slice(found!.span.start, found!.span.end)).toBe('Submitted 4 November 2026');
     expect(longDate('2026-11-05')).toBe('5 November 2026');
   });
 });

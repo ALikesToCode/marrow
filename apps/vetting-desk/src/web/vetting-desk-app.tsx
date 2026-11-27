@@ -64,11 +64,13 @@ export function VettingDeskApp() {
           </nav>
         </div>
         <p className="vd-intro">
-          Each deliverable comes with a checklist. An agent reads the deliverable and claims each item,
-          quoting the text as evidence. Checks turn away any claim whose quote is not in the document, whose
-          figures do not add up, or whose date is after the due date. You decide every claim that is left:
-          accept it, or return it with a reason. A deliverable is signed off only when you have accepted a
-          claim for every item.
+          Each deliverable comes with a checklist. The officer who writes it gives each item a rule: the kind of
+          evidence it takes and where in the deliverable to look. Every claim on an item with no rule is turned
+          away. An agent reads the deliverable and claims each item with the kind of evidence its rule names. Checks read the deliverable itself and turn away a claim
+          whose quote is not in the section the rule names, whose figures are not the column the rule names or
+          do not add up to the stated total, or whose date, read after the label the rule names, is after the
+          due date. You decide every claim that is left: accept it, or return it with a reason. A deliverable is
+          signed off only when you have accepted a claim for every item.
         </p>
         <div className="vd-header__controls">
           <PersonaBar store={actingAs} />
@@ -167,7 +169,7 @@ function ResetControl() {
       >
         Reset the demo
       </button>
-      <p className="vd-reset__note">Puts the three sample deliverables back as they were.</p>
+      <p className="vd-reset__note">Removes every job, then puts the three sample deliverables back as they were.</p>
       <p role="status" className="vd-reset__status">
         {phase.kind === 'resetting' ? 'Restoring the sample deliverables…' : ''}
       </p>

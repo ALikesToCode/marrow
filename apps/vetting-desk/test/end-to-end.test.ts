@@ -17,7 +17,7 @@ const SCRIPT_REJECTIONS: Record<string, { check: string; reason: string }> = {
   'oct-totals': {
     check: 'figures-add-up',
     reason:
-      'The "Teachers trained" figures under "Training delivered" add up to 355 (148 + 86 + 121), not the stated total of 365.',
+      'The "Teachers trained" figures under "Training delivered" add up to 355 (148 + 86 + 121), not the stated total of 365 in the "Total" row.',
   },
   'oct-spend': {
     check: 'quote-in-deliverable',
@@ -91,7 +91,9 @@ function expectOutcome(job: JobState, entry: ScriptedClaim, rejections: Record<s
     return;
   }
   expect(claim?.submitterIdentity, entry.criterionId).toBe(AGENT_IDENTITY);
-  expect(claim?.evidence.evidenceKind, entry.criterionId).toBe(entry.evidenceKind);
+  // The agent claims with the evidence kind the officer's rule names.
+  expect(c.rule?.evidenceKind, entry.criterionId).toBeTypeOf('string');
+  expect(claim?.evidence.evidenceKind, entry.criterionId).toBe(c.rule?.evidenceKind);
   if (entry.expect === 'review') {
     expect(claim?.status, entry.criterionId).toBe('awaiting_review');
     expect(claim?.checkResults.every((result) => result.passed), entry.criterionId).toBe(true);
@@ -116,6 +118,181 @@ describe('the vetting desk API, end to end on memory storage', () => {
     const module3 = await getJob(app, 'job-module-3');
     expect(module3.status).toBe('in_review');
     for (const seeded of SEEDED_CLAIMS) expectOutcome(module3, seeded, SEED_REJECTIONS);
+  });
+
+  it('seeds each job as written by an officer, never the agent, with every criterion bound to its rule', async () => {
+    const app = await demoApi();
+    for (const sample of SAMPLE_JOBS) {
+      const job = await getJob(app, sample.id);
+      expect(job.createdBy, sample.id).toBe(sample.createdBy);
+      expect(job.createdBy, sample.id).not.toBe(AGENT_IDENTITY);
+      expect(job.criteria.map(({ id, rule }) => ({ id, rule })), sample.id).toEqual(
+        sample.criteria.map(({ id, rule }) => ({ id, rule })),
+      );
+    }
+  });
+
+  it('refuses a claim whose evidence kind is not the one the rule names', async () => {
+    const app = await demoApi();
+    const october = await getJob(app, 'job-october-report');
+    const totals = criterion(october, 'oct-totals');
+    // A quote of the stated total, which would skip the check that the figures add up.
+    const refused = await call(app, 'POST', '/api/jobs/job-october-report/claims', {
+      as: AGENT,
+      body: {
+        criterionId: totals.id,
+        criterionWording: totals.wording,
+        evidence: {
+          evidenceKind: 'quoted-passage',
+          payload: { deliverable: 'deliverables/monthly-report-october.md', quote: 'A total of 365 teachers were trained in October' },
+        },
+      },
+    });
+    expect([refused.status, refused.body.error.code]).toEqual([400, 'EVIDENCE_KIND_NOT_ALLOWED']);
+    expect(criterion(await getJob(app, 'job-october-report'), 'oct-totals').claims).toEqual([]);
+  });
+
+  it('turns away table markup, a quote across a heading, and a quote from another section', async () => {
+    const app = await demoApi();
+    const risks = criterion(await getJob(app, 'job-october-report'), 'oct-risks');
+    const tries: Array<[string, RegExp]> = [
+      ['--- | ---', /is too short to show anything: it has 0 words with letters in it/],
+      ['by 31 October and 241 passed. ## Issues and risks - Road closures in Brackenholt', /runs across a heading/],
+      ['Training continued in three districts during October.', /is under "Summary" in deliverable D-021, not under "Issues and risks"/],
+    ];
+    for (const [quote, reason] of tries) {
+      const submitted = await call(app, 'POST', '/api/jobs/job-october-report/claims', {
+        as: AGENT,
+        body: {
+          criterionId: risks.id,
+          criterionWording: risks.wording,
+          evidence: { evidenceKind: 'quoted-passage', payload: { deliverable: 'deliverables/monthly-report-october.md', quote } },
+        },
+      });
+      expect([quote, submitted.status, submitted.body.claimStatus]).toEqual([quote, 201, 'rejected_by_check']);
+      const failed = latest(criterion(await getJob(app, 'job-october-report'), 'oct-risks'))!.checkResults.filter((r) => !r.passed);
+      expect(failed.map((result) => result.checkName), quote).toEqual(['quote-in-deliverable']);
+      expect(failed[0]?.reason, quote).toMatch(reason);
+    }
+  });
+
+  it('turns away figures from a column other than the one the rule names', async () => {
+    const app = await demoApi();
+    const totals = criterion(await getJob(app, 'job-october-report'), 'oct-totals');
+    // Sessions held: 6 + 4 + 5 = 15, which the table's Total row also gives for that column.
+    const submitted = await call(app, 'POST', '/api/jobs/job-october-report/claims', {
+      as: AGENT,
+      body: {
+        criterionId: totals.id,
+        criterionWording: totals.wording,
+        evidence: {
+          evidenceKind: 'figure-sum',
+          payload: { deliverable: 'deliverables/monthly-report-october.md', section: 'Training delivered', parts: [6, 4, 5], statedTotal: 15 },
+        },
+      },
+    });
+    expect(submitted.status, JSON.stringify(submitted.body)).toBe(201);
+    expect(submitted.body.claimStatus).toBe('rejected_by_check');
+    const claim = latest(criterion(await getJob(app, 'job-october-report'), 'oct-totals'))!;
+    expect(claim.checkResults.filter((result) => !result.passed).map((result) => result.checkName)).toEqual([
+      'figures-match-table',
+      'total-is-stated',
+      'figures-add-up',
+    ]);
+  });
+
+  it('compares the date the deliverable gives after the label the rule names, not a date the agent picks', async () => {
+    const app = await demoApi();
+    const module3 = SAMPLE_JOBS.find((job) => job.id === 'job-module-3')!;
+    const created = await call(app, 'POST', '/api/jobs', {
+      as: OFFICER,
+      body: {
+        spec: {
+          title: 'Vet Module 3 against a due date of 1 October',
+          fields: { deliverable: module3.deliverable, deliverableCode: module3.deliverableCode, dueDate: '2026-10-01' },
+        },
+        criteria: [
+          {
+            wording: 'The module was submitted on or before the due date.',
+            rule: { evidenceKind: 'date-not-after', params: { label: 'Submitted' } },
+          },
+        ],
+      },
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const job = await getJob(app, created.body.jobId);
+    const ontime = job.criteria[0]!;
+    // The module was submitted on 12 October; 28 September is the field trial.
+    const submitted = await call(app, 'POST', `/api/jobs/${job.id}/claims`, {
+      as: AGENT,
+      body: {
+        criterionId: ontime.id,
+        criterionWording: ontime.wording,
+        evidence: {
+          evidenceKind: 'date-not-after',
+          payload: {
+            deliverable: module3.deliverable,
+            date: '2026-09-28',
+            quote: 'The module was trialled with 42 teachers from 6 schools in Aldermere district on 28 September 2026.',
+          },
+        },
+      },
+    });
+    expect(submitted.status, JSON.stringify(submitted.body)).toBe(201);
+    expect(submitted.body.claimStatus).toBe('rejected_by_check');
+    const claim = latest(criterion(await getJob(app, job.id), ontime.id))!;
+    expect(claim.checkResults.filter((result) => !result.passed)).toEqual([
+      {
+        checkName: 'date-matches-document',
+        passed: false,
+        reason: 'The evidence gives 28 September 2026, but deliverable D-014 gives "Submitted 12 October 2026".',
+      },
+      {
+        checkName: 'on-or-before-due-date',
+        passed: false,
+        reason: '12 October 2026, the date after "Submitted" in deliverable D-014, is after the due date of 1 October 2026 set in the job spec.',
+      },
+    ]);
+  });
+
+  it('turns away every claim on a criterion created with no rule', async () => {
+    const app = await demoApi();
+    const october = SAMPLE_JOBS.find((job) => job.id === 'job-october-report')!;
+    const created = await call(app, 'POST', '/api/jobs', {
+      as: OFFICER,
+      body: {
+        spec: {
+          title: 'The October report, with plain wordings and no rules',
+          fields: { deliverable: october.deliverable, deliverableCode: october.deliverableCode, dueDate: october.dueDate },
+        },
+        criteria: october.criteria.map((c) => c.wording),
+      },
+    });
+    expect(created.status).toBe(201);
+    const job = await getJob(app, created.body.jobId);
+    const totals = job.criteria[1]!;
+    expect(totals.rule).toBeNull();
+
+    const submitted = await call(app, 'POST', `/api/jobs/${job.id}/claims`, {
+      as: AGENT,
+      body: {
+        criterionId: totals.id,
+        criterionWording: totals.wording,
+        evidence: {
+          evidenceKind: 'quoted-passage',
+          payload: { deliverable: october.deliverable, quote: 'A total of 365 teachers were trained in October' },
+        },
+      },
+    });
+    expect(submitted.status, JSON.stringify(submitted.body)).toBe(201);
+    expect(submitted.body.claimStatus).toBe('rejected_by_check');
+    const claim = latest(criterion(await getJob(app, job.id), totals.id))!;
+    expect(claim.checkResults.filter((result) => !result.passed).map((result) => result.checkName)).toEqual(['criterion-has-rule']);
+
+    // The scripted agent claims only with the kind a rule names, so it has nothing to claim here.
+    const run = await call(app, 'POST', `/api/jobs/${job.id}/runs`, { as: OFFICER });
+    expect(run.body.error.code).toBe('AGENT_RUN_ERROR');
+    expect(run.body.error.message).toMatch(/none of the criteria it knows has a rule/);
   });
 
   it('runs the agent on every seeded job, and each claim ends as agent-script.json expects', async () => {
@@ -233,7 +410,7 @@ describe('the vetting desk API, end to end on memory storage', () => {
     expect(accepted.status).toBe(200);
   });
 
-  it('runs the agent on a job created by hand, reading the due date from its spec', async () => {
+  it('runs the agent on a job created by hand with rules, reading the due date from its spec', async () => {
     const app = await demoApi();
     const october = SAMPLE_JOBS.find((job) => job.id === 'job-october-report')!;
     const created = await call(app, 'POST', '/api/jobs', {
@@ -243,7 +420,7 @@ describe('the vetting desk API, end to end on memory storage', () => {
           title: 'Vet the October report against an earlier due date',
           fields: { deliverable: october.deliverable, deliverableCode: october.deliverableCode, dueDate: '2026-11-03' },
         },
-        criteria: october.criteria.map((c) => c.wording),
+        criteria: october.criteria.map(({ wording, rule }) => ({ wording, rule })),
       },
     });
     expect(created.status).toBe(201);
@@ -253,7 +430,7 @@ describe('the vetting desk API, end to end on memory storage', () => {
     expect(ontime.checkResults.find((result) => !result.passed)).toEqual({
       checkName: 'on-or-before-due-date',
       passed: false,
-      reason: '4 November 2026 is after the due date of 3 November 2026 set in the job spec.',
+      reason: '4 November 2026, the date after "Submitted" in deliverable D-021, is after the due date of 3 November 2026 set in the job spec.',
     });
   });
 
