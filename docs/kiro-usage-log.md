@@ -72,3 +72,8 @@ Kiro produced, what was changed afterwards and why.
   from 65 to 81, all passing. The session ended at the account's monthly limit before Kiro added the
   task entry to `tasks.md` or reported on point 7 (the same mistake elsewhere), so both are open.
   Kiro had switched the spec's type to "bugfix" in `.config.kiro`; that one line was restored by hand.
+
+## 27 Nov 2026
+
+- No Kiro session: a one-line test prompt still returns `MONTHLY_REQUEST_COUNT` on the GitHub-linked
+  account, so the hackathon credits have not been redeemed.
