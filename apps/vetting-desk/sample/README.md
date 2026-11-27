@@ -18,5 +18,8 @@ check that the false claims are rejected and the honest ones reach the review qu
 The agent's claims never carry the due date or the deliverable text. The checks read both from the
 job spec the officer set, and the deliverable text that is bundled with the app.
 
+After changing any file here, run `pnpm --filter @marrow/vetting-desk sample` to rebuild
+`src/generated/sample-files.ts`. A test fails when the two disagree.
+
 The deliverables are hard-wrapped, so a quote can span a line break. A quote matches when it appears
 in the document after runs of whitespace are collapsed to one space.
