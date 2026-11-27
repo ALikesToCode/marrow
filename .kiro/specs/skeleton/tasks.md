@@ -151,10 +151,10 @@ Implementation of the Marrow skeleton across three packages: `@marrow/core` (pur
   - [x] 15.5 — Write `sqlite.test.ts` using a temporary file: same cases as memory test plus uniqueness conflict
   - _Requirements: 11_
 
-- [ ] 16. Server — D1 adapter
+- [x] 16. Server — D1 adapter
   - **Files:** `skeleton/server/src/adapters/d1.ts`
   - Implement `D1Adapter` using `db.batch([...])` for `appendBatch` (atomic; uniqueness violation → `CONFLICT`). Implement `readEvents`, `listJobs`, `clear`. The `D1Database` type is imported only in this file.
-  - [~] 16.1 — Write `D1Adapter` class with all four methods; use `db.batch` in `appendBatch`
+  - [x] 16.1 — Write `D1Adapter` class with all four methods; use `db.batch` in `appendBatch`
   - _Requirements: 11_
 
 - [ ] 17. Server — ids, identity, and check-runner
