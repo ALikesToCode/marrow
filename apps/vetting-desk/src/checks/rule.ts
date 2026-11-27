@@ -1,4 +1,4 @@
-import type { Check, Criterion, CriterionRule } from '@marrow/core';
+import type { Check, Criterion, CriterionRule, FieldDescriptor } from '@marrow/core';
 import { fail, pass } from './evidence';
 import type { Lookup } from './evidence';
 
@@ -9,6 +9,24 @@ import type { Lookup } from './evidence';
  */
 
 export type RuleParams = CriterionRule['params'];
+
+/**
+ * The params each kind's rule takes, as the readers below read them. The skeleton refuses a job
+ * whose rule gives any other param, leaves out a required one, or gives one that is not text, so a
+ * misspelt name such as "Section" is turned away when the job is created, not ignored by a check.
+ * Whether a figure-sum rule names its total in exactly one way, by "totalRow" or "totalPhrase",
+ * is more than a list of params can say, so `criterionHasRule` still checks that.
+ */
+export const RULE_PARAMS: Readonly<Record<string, FieldDescriptor[]>> = {
+  'quoted-passage': [{ name: 'section', type: 'string', required: false }],
+  'figure-sum': [
+    { name: 'section', type: 'string', required: true },
+    { name: 'column', type: 'string', required: true },
+    { name: 'totalRow', type: 'string', required: false },
+    { name: 'totalPhrase', type: 'string', required: false },
+  ],
+  'date-not-after': [{ name: 'label', type: 'string', required: true }],
+};
 
 const NO_RULE =
   'This item has no rule, so nobody has said what evidence proves it, and every claim on it is turned away. ' +

@@ -2,7 +2,7 @@ import type { AppDefinition } from '@marrow/core';
 import { dateMatchesDocument, onOrBeforeDueDate } from './checks/date-checks';
 import { citesJobDeliverable, quoteInDeliverable } from './checks/deliverable-checks';
 import { figuresAddUp, figuresMatchTable, sectionExists, totalIsStated } from './checks/figure-checks';
-import { criterionHasRule } from './checks/rule';
+import { RULE_PARAMS, criterionHasRule } from './checks/rule';
 import { OFFICER_WORDING } from './labels';
 import { ScriptedVettingAgent } from './runner';
 import { AGENT_SCRIPT, SAMPLE_JOBS } from './sample';
@@ -33,6 +33,10 @@ export const vettingDesk: AppDefinition = {
     'figure-sum': [criterionHasRule, citesJobDeliverable, sectionExists, figuresMatchTable, totalIsStated, figuresAddUp],
     'date-not-after': [criterionHasRule, citesJobDeliverable, dateMatchesDocument, onOrBeforeDueDate],
   },
+
+  // The params each kind's rule takes. A job whose rule gives another param, leaves out a required
+  // one or gives one that is not text is refused when it is created.
+  ruleParams: { ...RULE_PARAMS },
 
   // Only an officer decides, never on their own claim, and only an officer writes or rewords a
   // checklist or resets the demo. The skeleton refuses all of these to the agent's identity, whatever
