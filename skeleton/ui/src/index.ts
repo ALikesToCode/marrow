@@ -41,7 +41,13 @@ export {
 } from './hooks/use-acting-as';
 
 // Data hooks
-export { useJobs, loadAllJobs, JOB_LIST_POLL_MS, type UseJobsOptions } from './hooks/use-jobs';
+export {
+  useJobs,
+  loadAllJobs,
+  loadJobRows,
+  JOB_LIST_POLL_MS,
+  type UseJobsOptions,
+} from './hooks/use-jobs';
 export { useJob, JOB_DETAIL_POLL_MS, type UseJobOptions } from './hooks/use-job';
 export {
   useReviewQueue,

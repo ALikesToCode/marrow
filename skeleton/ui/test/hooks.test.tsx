@@ -45,6 +45,37 @@ describe('useJobs', () => {
     expect(result.current.lastUpdatedAt).toBeInstanceOf(Date);
   });
 
+  it('keeps every readable job when one cannot be read, and marks that one with its error', async () => {
+    const server = mockServer({
+      ...jobRoutes(() => [reportJob(), doneJob()]),
+      'GET /jobs': () =>
+        json(200, {
+          jobs: [
+            { id: 'job-report', createdAt: reportJob().createdAt },
+            { id: 'job-broken', createdAt: '2026-11-20T09:05:00.000Z' },
+            { id: 'job-module', createdAt: doneJob().createdAt },
+          ],
+        }),
+      'GET /jobs/job-broken': () => errorResponse(500, 'REPLAY_ERROR', "The job's stored record is damaged."),
+    });
+    const client = createApiClient({ baseUrl: server.baseUrl, fetch: server.fetch });
+    const { result } = renderHook(() => useJobs(client));
+    await waitFor(() => expect(result.current.status).toBe('ok'));
+    if (result.current.status !== 'ok') throw new Error('not ok');
+    expect(result.current.data.map((row) => [row.id, row.kind])).toEqual([
+      ['job-report', 'job'],
+      ['job-broken', 'unreadable'],
+      ['job-module', 'job'],
+    ]);
+    const broken = result.current.data[1];
+    expect(broken?.kind === 'unreadable' && broken.message).toBe("The job's stored record is damaged.");
+
+    const queue = renderHook(() => useReviewQueue(client));
+    await waitFor(() => expect(queue.result.current.status).toBe('ok'));
+    if (queue.result.current.status !== 'ok') throw new Error('not ok');
+    expect(queue.result.current.data.map((entry) => entry.job.id)).toEqual(['job-report']);
+  });
+
   it('is empty when there are no jobs', async () => {
     const { client } = clientFor(() => []);
     const { result } = renderHook(() => useJobs(client));

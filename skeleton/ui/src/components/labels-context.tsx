@@ -40,6 +40,7 @@ export const DEFAULT_LABELS = {
   jobIdColumn: 'ID',
   jobTitleColumn: 'Title',
   jobStatusColumn: 'Status',
+  jobUnreadable: 'This job could not be loaded: {message}',
 
   // Job detail
   jobIdLabel: 'Job ID',

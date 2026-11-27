@@ -57,6 +57,14 @@ export interface QueuedClaim {
 }
 
 /** One job in the review queue: the job and its claims awaiting review. */
+/**
+ * One row of the job list: a job read in full, or one whose state could not be read, with the
+ * server's message. One unreadable job does not hide the others.
+ */
+export type JobRow =
+  | { kind: 'job'; id: string; job: JobState }
+  | { kind: 'unreadable'; id: string; createdAt: string; message: string };
+
 export interface ReviewQueueEntry {
   job: JobState;
   awaiting: QueuedClaim[];

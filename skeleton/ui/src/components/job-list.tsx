@@ -1,10 +1,10 @@
 import { useId, useMemo, useState } from 'react';
 import type { ApiClient } from '../api-client';
-import { defaultJobHref, shortId } from '../format';
+import { defaultJobHref, fill, shortId } from '../format';
 import { useJobs } from '../hooks/use-jobs';
 import { useLabels } from '../hooks/use-labels';
 import { lastUpdatedOf, shownData } from '../hooks/use-polled-fetch';
-import type { JobState, JobStatus } from '../types';
+import type { JobRow, JobState, JobStatus } from '../types';
 import { ErrorBanner } from './error-banner';
 import { Heading } from './heading';
 import { LastUpdated } from './last-updated';
@@ -40,36 +40,40 @@ export function JobList({ client, jobHref = defaultJobHref, pollIntervalMs }: Jo
       {jobs.status === 'loading' && <LoadingSpinner />}
       {jobs.status === 'error' && <ErrorBanner message={jobs.message} retry={jobs.retry} />}
       {jobs.status === 'empty' && <p className="marrow-empty">{labels.noJobs}</p>}
-      {shown && <JobTable jobs={shown.data} jobHref={jobHref} labelledBy={titleId} />}
+      {shown && <JobTable rows={shown.data} jobHref={jobHref} labelledBy={titleId} />}
       {lastUpdatedAt && <LastUpdated at={lastUpdatedAt} />}
     </section>
   );
 }
 
 function JobTable({
-  jobs,
+  rows: given,
   jobHref,
   labelledBy,
 }: {
-  jobs: readonly JobState[];
+  rows: readonly JobRow[];
   jobHref: (jobId: string) => string;
   labelledBy: string;
 }) {
   const labels = useLabels();
   const [sort, setSort] = useState<Sort>(null);
 
+  // Sorting orders the jobs that were read; rows that could not be read follow them.
   const rows = useMemo(() => {
-    if (!sort) return jobs;
+    if (!sort) return given;
     const factor = sort.direction === 'ascending' ? 1 : -1;
     const byTitle = (a: JobState, b: JobState) => a.spec.title.localeCompare(b.spec.title);
-    return [...jobs].sort((a, b) => {
+    const read = given.flatMap((row) => (row.kind === 'job' ? [row] : []));
+    const unreadable = given.filter((row) => row.kind === 'unreadable');
+    read.sort(({ job: a }, { job: b }) => {
       const primary =
         sort.key === 'title'
           ? byTitle(a, b)
           : STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status);
       return factor * (primary !== 0 ? primary : byTitle(a, b));
     });
-  }, [jobs, sort]);
+    return [...read, ...unreadable];
+  }, [given, sort]);
 
   function toggle(key: SortKey) {
     setSort((current) =>
@@ -103,19 +107,30 @@ function JobTable({
         </tr>
       </thead>
       <tbody>
-        {rows.map((job) => (
-          <tr key={job.id} data-status={job.status}>
-            <td>
-              <code title={job.id}>{shortId(job.id)}</code>
-            </td>
-            <td>
-              <a href={jobHref(job.id)}>{job.spec.title}</a>
-            </td>
-            <td>
-              <StatusBadge status={job.status} />
-            </td>
-          </tr>
-        ))}
+        {rows.map((row) =>
+          row.kind === 'unreadable' ? (
+            <tr key={row.id} data-status="unreadable">
+              <td>
+                <code title={row.id}>{shortId(row.id)}</code>
+              </td>
+              <td colSpan={2} className="marrow-job-list__unreadable">
+                {fill(labels.jobUnreadable, { message: row.message })}
+              </td>
+            </tr>
+          ) : (
+            <tr key={row.id} data-status={row.job.status}>
+              <td>
+                <code title={row.id}>{shortId(row.id)}</code>
+              </td>
+              <td>
+                <a href={jobHref(row.id)}>{row.job.spec.title}</a>
+              </td>
+              <td>
+                <StatusBadge status={row.job.status} />
+              </td>
+            </tr>
+          ),
+        )}
       </tbody>
     </table>
   );
