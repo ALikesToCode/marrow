@@ -97,6 +97,38 @@ describe('createApiClient', () => {
     ]);
   });
 
+  it('sends the acting-identity header on every POST, run included, even with no identity chosen', async () => {
+    const state = reportJob();
+    const server = mockServer({
+      'POST /jobs': () => json(201, { jobId: 'job-new', status: 'draft' }),
+      'POST /jobs/job-report/runs': () => json(200, state),
+      'POST /jobs/job-report/claims': () => json(201, { claimId: 'clm-new', claimStatus: 'awaiting_review' }),
+      'POST /jobs/job-report/criteria/crit-summary': () => json(200, { criterionId: 'crit-summary' }),
+      'POST /jobs/job-report/claims/clm-summary/verdict': () => json(200, state),
+      'POST /reset': () => json(200, { ok: true }),
+      'GET /jobs': () => json(200, { jobs: [] }),
+    });
+    // No getActingAs at all, as an app that has not chosen anyone yet.
+    const client = createApiClient({ baseUrl: server.baseUrl, fetch: server.fetch });
+    await client.createJob({ spec: { title: 'T', fields: {} }, criteria: ['One.'] });
+    await client.startRun('job-report');
+    await client.submitClaim('job-report', {
+      criterionId: 'crit-summary',
+      criterionWording: 'The report includes a summary section.',
+      evidence: { evidenceKind: 'quoted-passage', payload: {} },
+    });
+    await client.changeCriterion('job-report', 'crit-summary', 'New wording.');
+    await client.recordVerdict('job-report', 'clm-summary', { decision: 'accept', reason: null });
+    await client.reset();
+    await client.listJobs();
+
+    const posts = server.calls.filter((c) => c.method === 'POST');
+    expect(posts).toHaveLength(6);
+    for (const post of posts) expect(post.headers.get('X-Acting-Identity'), post.path).toBe('');
+    // A read sends no identity it was not given.
+    expect(server.calls.at(-1)?.headers.get('X-Acting-Identity')).toBeNull();
+  });
+
   it('refuses an identity that cannot travel in a header, without calling the server', async () => {
     const server = mockServer({ 'GET /jobs': () => json(200, { jobs: [] }) });
     const client = createApiClient({
