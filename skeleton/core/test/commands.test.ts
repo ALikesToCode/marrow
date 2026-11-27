@@ -276,6 +276,23 @@ describe('createJob', () => {
     expect(result.error.code).toBe('SPEC_SHAPE_INVALID');
   });
 
+  it('a required field whose name is inherited (constructor) still counts as missing', () => {
+    const appDef = makeAppDef({
+      specShape: [{ name: 'constructor', type: 'string', required: true }],
+    });
+    const result = createJob(
+      appDef,
+      { title: 'Job', fields: {} },
+      ['Criterion A'],
+      { jobId: 'job-x', criterionIds: ['c1'], eventId: 'evt-x' },
+      NOW,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('SPEC_SHAPE_INVALID');
+    expect(result.error.message).toContain('constructor');
+  });
+
   it('missing required field returns SPEC_SHAPE_INVALID', () => {
     const appDef = makeAppDef({
       specShape: [
@@ -385,6 +402,26 @@ describe('submitClaim', () => {
     if (!result.ok) return;
     expect(result.value[0].kind).toBe('claim-submitted');
     expect(result.value[0].claimId).toBe('claim-1');
+  });
+
+  it('an inherited name (toString) is not a registered evidence kind → UNKNOWN_EVIDENCE_KIND', () => {
+    const state = makeDraftState();
+    const result = submitClaim(
+      state,
+      appDef,
+      {
+        criterionId: 'c1',
+        criterionWording: 'Criterion 1',
+        evidence: { evidenceKind: 'toString', payload: {} },
+      },
+      'agent@test',
+      ['check-1'],
+      { claimId: 'claim-1', eventId: 'evt-claim' },
+      NOW,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('UNKNOWN_EVIDENCE_KIND');
   });
 
   it('criterion not found → CRITERION_NOT_FOUND', () => {

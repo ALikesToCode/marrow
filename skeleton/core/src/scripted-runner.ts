@@ -17,7 +17,8 @@ export class ScriptedRunner implements AgentRunner {
   async run(snapshot: Readonly<JobState>): Promise<Result<ClaimInput[], AppError>> {
     const claims: ClaimInput[] = [];
     for (const criterion of snapshot.criteria) {
-      const evidence = this.#script[criterion.id];
+      // Own keys only: a criterion id such as "toString" must not find an inherited value.
+      const evidence = Object.hasOwn(this.#script, criterion.id) ? this.#script[criterion.id] : undefined;
       if (evidence === undefined) {
         return err({
           code: 'CLAIM_NOT_FOUND',

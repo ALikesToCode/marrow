@@ -77,6 +77,21 @@ describe('ScriptedRunner', () => {
     expect(result.error.message).toContain('c2');
   });
 
+  it('returns CLAIM_NOT_FOUND for a criterion whose id is an inherited name (toString)', async () => {
+    const event: SpecCreatedEvent = {
+      ...makeSpecCreated(),
+      criteria: [{ id: 'toString', wording: 'Criterion T' }],
+    };
+    const snapshot = applyEvent(EMPTY_STATE, event);
+    if (!snapshot.ok) throw new Error();
+    const runner = new ScriptedRunner({ c1: evidenceFor(1) });
+    const result = await runner.run(snapshot.value);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('CLAIM_NOT_FOUND');
+    expect(result.error.message).toContain('toString');
+  });
+
   it('returns ok([]) when the snapshot has no criteria', async () => {
     const runner = new ScriptedRunner({});
     const result = await runner.run(makeEmptySnapshot());

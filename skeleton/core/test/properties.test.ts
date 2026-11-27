@@ -1535,3 +1535,56 @@ describe('Property 13 — A done job accepts no more changes', () => {
     );
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────
+// Property 14 — Only own keys count in caller-supplied records
+// Validates: evidence kinds and required spec fields are looked up as own keys
+// ─────────────────────────────────────────────────────────────────────────
+describe('Property 14 — Inherited names are never registered keys', () => {
+  const inheritedNames = Object.getOwnPropertyNames(Object.prototype);
+
+  it('submitClaim refuses an inherited evidence kind, and accepts it once registered as an own key', () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...inheritedNames), (name) => {
+        const { state } = buildBaseEvents(['Criterion A']);
+        const input = {
+          criterionId: 'c0',
+          criterionWording: 'Criterion A',
+          evidence: { evidenceKind: name, payload: {} },
+        };
+        const ids = { claimId: 'p14-claim', eventId: 'p14-evt' };
+
+        const refused = submitClaim(state, makeAppDef(), input, 'agent@test', ['check-1'], ids, NOW);
+        expect(refused.ok).toBe(false);
+        if (refused.ok) return;
+        expect(refused.error.code).toBe('UNKNOWN_EVIDENCE_KIND');
+
+        const evidenceKinds = Object.fromEntries([
+          [name, [{ name: 'check-1', run: () => ({ checkName: 'check-1', passed: true, reason: null }) }]],
+        ]);
+        const accepted = submitClaim(state, makeAppDef({ evidenceKinds }), input, 'agent@test', ['check-1'], ids, NOW);
+        expect(accepted.ok).toBe(true);
+      }),
+      { numRuns: 50 },
+    );
+  });
+
+  it('createJob treats a required field with an inherited name as missing unless the spec has it', () => {
+    fc.assert(
+      fc.property(fc.constantFrom(...inheritedNames), (name) => {
+        const appDef = makeAppDef({ specShape: [{ name, type: 'string', required: true }] });
+        const ids = { jobId: 'p14-job', criterionIds: ['c0'], eventId: 'p14-evt' };
+
+        const missing = createJob(appDef, { title: 'T', fields: {} }, ['Criterion A'], ids, NOW);
+        expect(missing.ok).toBe(false);
+        if (missing.ok) return;
+        expect(missing.error.code).toBe('SPEC_SHAPE_INVALID');
+
+        const fields = Object.fromEntries([[name, 'given']]);
+        const present = createJob(appDef, { title: 'T', fields }, ['Criterion A'], ids, NOW);
+        expect(present.ok).toBe(true);
+      }),
+      { numRuns: 50 },
+    );
+  });
+});

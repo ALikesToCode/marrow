@@ -43,7 +43,8 @@ export function createJob(
   }
 
   for (const field of appDef.specShape) {
-    if (field.required && !(field.name in spec.fields)) {
+    // Own keys only: an inherited name such as "constructor" is not a field the caller gave.
+    if (field.required && !Object.hasOwn(spec.fields, field.name)) {
       return err({
         code: 'SPEC_SHAPE_INVALID',
         message: `required field missing: ${field.name}`,
@@ -165,7 +166,8 @@ export function submitClaim(
     });
   }
 
-  if (!(input.evidence.evidenceKind in appDef.evidenceKinds)) {
+  // Own keys only: an inherited name such as "toString" is not a registered evidence kind.
+  if (!Object.hasOwn(appDef.evidenceKinds, input.evidence.evidenceKind)) {
     return err({
       code: 'UNKNOWN_EVIDENCE_KIND',
       message: `unknown evidence kind: ${input.evidence.evidenceKind}`,
