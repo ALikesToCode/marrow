@@ -47,8 +47,11 @@ reach it can write a task with any command and have the server run it on your ma
 - A process that leaves the group (started with `setsid`, or a daemon that detaches itself) is out
   of reach. It may keep running after the check has answered, and the reason says so when it still
   held the output open. The done-checker is not a sandbox.
-- The server listens on 127.0.0.1 only. It refuses requests whose `Host` or `Origin` header is not
-  a local address, which blocks DNS-rebinding and cross-site requests from a browser.
+- The server listens on 127.0.0.1 only. It refuses a request unless its `Host` names this machine
+  (`127.0.0.1`, `localhost` or `[::1]`) on the API's port or the screens' port (5173), and refuses
+  any `Origin` other than the app's own pages on those two ports. That blocks DNS rebinding,
+  cross-site requests, and pages served by other local servers, such as `http://localhost:3000`. The
+  CLI and the MCP server send no `Origin`, so they pass.
 - There is no sign-in. The acting identity and role come from the `X-Acting-Identity` and
   `X-Acting-Role` headers. The gate refuses verdicts from the agent's identity or role, but anything
   that can reach the server can claim to be the developer. Treat it as a single-user tool on your
@@ -283,7 +286,7 @@ The tests cover:
 | `src/recorded-executor.ts`   | Replays recorded results for the hosted demo.                      |
 | `src/changed-files.ts`       | Reads the change with git.                                         |
 | `src/api.ts`                 | The marrow server plus the agent and developer guards, under `/api`. |
-| `src/local-guard.ts`         | Refuses requests with a non-local `Host` or `Origin`.              |
+| `src/local-guard.ts`         | Refuses requests not addressed to the app's own local ports.         |
 | `src/server-node.ts`         | The local server.                                                  |
 | `src/worker.ts`              | The Workers entry for the hosted demo.                             |
 | `src/client.ts`, `src/report.ts` | The API client and text reports shared by the CLI and the MCP server. |
