@@ -39,7 +39,7 @@ export const OFFICER_WORDING: Readonly<Record<string, string>> = {
 
   'check.criterion-has-rule': 'The item has a rule for this evidence',
   'check.cites-job-deliverable': 'Cites the deliverable in the job spec',
-  'check.quote-in-deliverable': 'Quote is in the deliverable',
+  'check.quote-in-deliverable': 'Quote is in the deliverable, within one section',
   'check.section-exists': 'The section the rule names exists',
   'check.figures-match-table': 'Figures are the column the rule names',
   'check.total-is-stated': 'Total is the one the deliverable states',

@@ -3,12 +3,15 @@
 A desk where a programme officer vets deliverables, such as training modules, monthly reports and
 visit summaries, against a checklist. It is the first of two apps built on the Marrow skeleton.
 
-An agent reads each deliverable and claims each checklist item, quoting the deliverable as
-evidence. The server then checks every claim. It turns a claim away when the quote is not in the
-document, when the figures do not add up to the stated total, or when the date is after the due
-date. The checks can only turn a claim away; they never accept one. The officer reads each claim
-that is left and accepts it or returns it with a reason. A deliverable is signed off only when the
-officer has accepted a claim for every item.
+The officer who writes a checklist gives each item a rule: the kind of evidence it takes, and where
+in the deliverable the checks look. An agent reads each deliverable and claims each item with the
+kind of evidence its rule names; the server refuses any other kind. The server then checks every
+claim against the deliverable itself. It turns a claim away when the quote is not in the
+deliverable or not in the section the rule names, when the agent's figures are not the column the
+rule names or that column does not add up to the total the deliverable states, or when the date the
+rule points to is after the due date. The checks can only turn a claim away; they never accept one.
+The officer reads each claim that is left and accepts it or returns it with a reason. A
+deliverable is signed off only when the officer has accepted a claim for every item.
 
 All sample data is invented: the programme, organisations, districts, people and every figure.
 See [`sample/README.md`](sample/README.md).
@@ -43,8 +46,8 @@ pointed at this machine (DNS rebinding).
 ### The demo
 
 1. Open the October report and press **Run the agent**. The checks turn two claims away. The district
-   figures add up to 355, not the stated 365, and a quoted sentence about spending is not in the
-   report. Three claims wait for the officer.
+   figures add up to 355, not the 365 in the table's Total row, and a quoted sentence about spending
+   is not in the report. Three claims wait for the officer. Each item shows its rule.
 2. Accept the honest claims. Return "Each issue listed has a dated action", giving the reason that
    the second issue has no dated action.
 3. Switch **Act as** to the agent and try to accept a claim. The server refuses.
@@ -59,7 +62,7 @@ and another officer accepts it.
 ## Run the checks
 
 ```sh
-pnpm --filter @marrow/vetting-desk test        # Vitest: checks, agent, renderers, end to end
+pnpm --filter @marrow/vetting-desk test        # Vitest: checks, agent, renderers, local guard, end to end
 pnpm --filter @marrow/vetting-desk typecheck
 pnpm --filter @marrow/vetting-desk build       # the web build, into dist/
 ```
@@ -67,20 +70,24 @@ pnpm --filter @marrow/vetting-desk build       # the web build, into dist/
 The end-to-end test runs every sample job through the real server on in-memory storage. It
 asserts each `expect` in `sample/agent-script.json` and `sample/seed-claims.json`, has an officer
 accept the honest claims and return one with a reason, and checks the job status after each step.
-It also checks that the agent's identity can never record a verdict.
+It also checks that the agent's identity can never record a verdict, and that the server turns
+away a claim of another kind than the rule names, figures from another column, a date from
+elsewhere in the text, table markup as a quote, a quote across a heading, and any claim on an item
+with no rule.
 
 ## How it is built
 
 | File | What it holds |
 | --- | --- |
 | `src/app.ts` | The whole app definition: spec shape, agent, evidence kinds and their checks, gate policy, wording, seed |
-| `src/checks/` | The checks. Each reads the deliverable and due date from the job spec, and the item's rule from the criterion, never from the evidence |
-| `src/document.ts` | Finding a quote, sections, table columns and dates in a deliverable; shared by checks and screens |
+| `src/checks/` | The checks, and `rule.ts`, which reads each item's rule. Each check reads the deliverable and due date from the job spec, and where to look from the rule, never from the evidence |
+| `src/document.ts` | Finding quotes, sections, the text between two headings, table columns, the figure after some words and the date after a label; shared by checks and screens |
 | `src/runner.ts` | The scripted demo agent, which needs no model and no API key |
 | `src/seed.ts` | The sample jobs, loaded through the skeleton's seed definition |
 | `src/identity.ts` | Who is acting, from request headers; the agent's identity always acts as role `agent` |
 | `src/api.ts` | The Marrow API under `/api`, plus `GET /api/info` |
 | `src/node-server.ts` | The local API on Node with SQLite, behind the local guard |
+| `src/server-config.ts` | Whether the local API runs in demo mode: off unless `--demo` or `VETTING_DESK_DEMO=on` |
 | `src/local-guard.ts`, `src/ports.ts` | The guard that refuses any Host or Origin but this machine on the app's two ports, and those ports |
 | `src/worker.ts` | The Cloudflare Workers entry with D1 |
 | `src/web/` | The web app: header, act-as switch, reset, and the evidence renderers |
@@ -92,7 +99,20 @@ The officer who writes a checklist gives each item a rule: the evidence kind it 
 params the checks read. The server refuses a claim of any other kind (`EVIDENCE_KIND_NOT_ALLOWED`),
 so the agent cannot pick a kind with weaker checks. The scripted agent claims with the kind the
 rule names. An item created with no rule takes no claim that passes: the first check turns every
-claim on it away. The job screen shows each item's rule.
+claim on it away, and the scripted agent makes none. The job screen shows each item's rule.
+
+An officer writes a new checklist through the API, `POST /api/jobs`, with each criterion as a
+wording and its rule:
+
+```json
+{
+  "wording": "The district figures add up to the stated total of teachers trained.",
+  "rule": {
+    "evidenceKind": "figure-sum",
+    "params": { "section": "Training delivered", "column": "Teachers trained", "totalRow": "Total" }
+  }
+}
+```
 
 | Evidence kind | Checks, in order |
 | --- | --- |
@@ -114,10 +134,12 @@ one space, because the deliverables are hard-wrapped.
 ### Who may decide
 
 Only the role `officer` may accept or return a claim, and never a claim they submitted themselves.
-The skeleton's gate policy cannot say "the agent may never review", so `src/identity.ts` gives the
-agent's identity the role `agent` whatever role a request names. The acting identity comes from
-the `X-Acting-Identity` and `X-Acting-Role` headers. That is a demo switcher, not a security
-boundary.
+Only an officer may write a checklist, reword an item or reset the demo. The skeleton refuses all
+of these to the agent's identity, `vetting-agent`, whatever role a request names, comparing it
+trimmed and ignoring case (`AGENT_IDENTITY_NOT_PERMITTED`). `src/identity.ts` also gives that
+identity the role `agent`. The acting identity comes from the `X-Acting-Identity` and
+`X-Acting-Role` headers, and every POST must carry `X-Acting-Identity`. That is a demo switcher,
+not a security boundary.
 
 ### Seed data
 
@@ -137,7 +159,8 @@ After changing anything in `sample/`, run `pnpm --filter @marrow/vetting-desk sa
   under `/api` on Cloudflare D1. Only `/api/*` runs the Worker first; other unknown paths fall
   back to `index.html`.
 - The D1 binding is `DB`. Its `database_id` is a placeholder until someone creates the database.
-- `DEMO_MODE` is `"true"`, which turns on `POST /api/reset`.
+- `DEMO_MODE` is `"true"`, which turns on `POST /api/reset` for the hosted demo.
+- The Worker does not use the local guard; that guard is for the local Node API.
 
 Check it locally, with no Cloudflare account:
 

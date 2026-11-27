@@ -5,8 +5,9 @@ import { deliverableText } from '../sample';
 
 /**
  * How each evidence kind is shown to the officer. The deliverable comes from the evidence's
- * citation, which the cites-job-deliverable check holds to the job spec, and the quote is
- * located with the same findQuote the checks use.
+ * citation, which the cites-job-deliverable check holds to the job spec, and a quote is placed as
+ * the quote check places it (findQuotes and regionOf). A renderer sees only the evidence, not the
+ * item's rule, so it shows what the agent gives; the check results say what the deliverable gives.
  */
 export const evidenceRenderers: EvidenceRenderers = {
   'quoted-passage': (evidence) => <QuotedPassage evidence={evidence} />,

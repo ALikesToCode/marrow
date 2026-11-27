@@ -20,8 +20,9 @@ other kind.
 `agent-script.json` marks each claim with what should happen to it (`expect`), so the tests can
 check that the false claims are rejected and the honest ones reach the review queue.
 
-The agent's claims never carry the due date or the deliverable text. The checks read both from the
-job spec the officer set, and the deliverable text that is bundled with the app.
+The agent's claims never carry the evidence kind, the due date, where to look in the deliverable, or
+the deliverable text. The checks read the kind and where to look from each criterion's rule, the due
+date from the job spec the officer set, and the text from the deliverable bundled with the app.
 
 After changing any file here, run `pnpm --filter @marrow/vetting-desk sample` to rebuild
 `src/generated/sample-files.ts`. A test fails when the two disagree.

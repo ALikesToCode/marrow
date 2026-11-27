@@ -34,8 +34,9 @@ export const vettingDesk: AppDefinition = {
     'date-not-after': [criterionHasRule, citesJobDeliverable, dateMatchesDocument, onOrBeforeDueDate],
   },
 
-  // Only an officer decides, never on their own claim. The agent's identity always acts with the
-  // role "agent" (src/identity.ts), so it can never decide a claim.
+  // Only an officer decides, never on their own claim, and only an officer writes or rewords a
+  // checklist or resets the demo. The skeleton refuses all of these to the agent's identity, whatever
+  // role it names; src/identity.ts also gives that identity the role "agent".
   gatePolicy: { allowedRoles: [OFFICER_ROLE], allowSelfReview: false },
 
   labels: {

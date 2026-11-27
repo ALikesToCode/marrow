@@ -53,10 +53,11 @@ describe('the bundled sample data', () => {
     }
   });
 
-  it('never gives the agent the due date to compare against', () => {
+  it('never gives the agent the due date, the evidence kind or where to look', () => {
     for (const entry of [...AGENT_SCRIPT, ...SEEDED_CLAIMS]) {
-      expect(Object.keys(entry.payload), entry.criterionId).not.toContain('limit');
-      expect(Object.keys(entry.payload), entry.criterionId).not.toContain('dueDate');
+      for (const key of ['limit', 'dueDate', 'kind', 'evidenceKind', 'section', 'column', 'totalRow', 'totalPhrase', 'label']) {
+        expect(Object.keys(entry.payload), entry.criterionId).not.toContain(key);
+      }
     }
   });
 });
