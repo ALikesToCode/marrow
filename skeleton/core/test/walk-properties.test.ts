@@ -215,7 +215,13 @@ describe('Property 17 — a criterion change retires its claims for good', () =>
 
 describe('Property 18 — replay takes only the verdicts recordVerdict could have recorded', () => {
   it('a verdict event applies exactly when the command would allow it and its self-review flag is true', () => {
-    const permissive: AppDefinition = { ...makeAppDef(), gatePolicy: { allowedRoles: ['reviewer'], allowSelfReview: true } };
+    // The gate policy and the agent identity are app settings, not part of the log, so the
+    // command is run under settings that let any named reviewer through.
+    const permissive: AppDefinition = {
+      ...makeAppDef(),
+      agentIdentity: 'an-agent-not-in-this-walk',
+      gatePolicy: { allowedRoles: ['reviewer'], allowSelfReview: true },
+    };
     fc.assert(
       fc.property(arbWalk, (steps) => {
         walk(steps, ({ after }) => {
@@ -260,6 +266,26 @@ describe('Property 19 — a criterion has at most one claim in progress, and a d
         });
       }),
       { numRuns: 400 },
+    );
+  });
+});
+
+describe('Property 20 — the agent identity never records a verdict', () => {
+  it('recordVerdict refuses any spelling of the agent identity, in any role, under any gate policy', () => {
+    const arbSpelling = fc
+      .tuple(fc.constantFrom('', ' ', '\t', '  '), fc.array(fc.boolean(), { minLength: 'agent@test'.length, maxLength: 'agent@test'.length }), fc.constantFrom('', ' ', '\n'))
+      .map(([before, upper, after]) => before + [...'agent@test'].map((ch, i) => (upper[i] ? ch.toUpperCase() : ch)).join('') + after);
+    fc.assert(
+      fc.property(arbWalk, arbSpelling, fc.constantFrom('reviewer', 'agent', 'viewer'), fc.boolean(), (steps, identity, role, allowSelfReview) => {
+        const appDef: AppDefinition = { ...makeAppDef(), gatePolicy: { allowedRoles: ['reviewer', 'agent', 'viewer'], allowSelfReview } };
+        const { state } = walk(steps);
+        for (const claim of state.criteria.flatMap((criterion) => criterion.claims)) {
+          if (claim.status !== 'awaiting_review' || state.status === 'done') continue;
+          const result = recordVerdict(state, appDef, claim.id, { identity, role }, 'accept', null, 'evt-v', NOW);
+          expect(!result.ok && result.error.code).toBe('AGENT_IDENTITY_NOT_PERMITTED');
+        }
+      }),
+      { numRuns: 300 },
     );
   });
 });

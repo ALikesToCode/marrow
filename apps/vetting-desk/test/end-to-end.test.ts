@@ -194,9 +194,9 @@ describe('the vetting desk API, end to end on memory storage', () => {
     const agentsClaim = latest(criterion(job, 'vis-count'))!;
 
     const asAgent = await verdict(app, job.id, agentsClaim.id, AGENT, 'accept');
-    expect([asAgent.status, asAgent.body.error.code]).toEqual([403, 'ROLE_NOT_PERMITTED']);
+    expect([asAgent.status, asAgent.body.error.code]).toEqual([403, 'AGENT_IDENTITY_NOT_PERMITTED']);
     const posingAsOfficer = await verdict(app, job.id, agentsClaim.id, { identity: AGENT_IDENTITY, role: 'officer' }, 'accept');
-    expect([posingAsOfficer.status, posingAsOfficer.body.error.code]).toEqual([403, 'ROLE_NOT_PERMITTED']);
+    expect([posingAsOfficer.status, posingAsOfficer.body.error.code]).toEqual([403, 'AGENT_IDENTITY_NOT_PERMITTED']);
 
     // A claim someone else submitted: self-review cannot be what stops the agent here.
     const recs = criterion(job, 'vis-recs');
@@ -220,7 +220,7 @@ describe('the vetting desk API, end to end on memory storage', () => {
 
     for (const as of [AGENT, { identity: AGENT_IDENTITY, role: 'officer' }, { identity: ' Vetting-Agent ', role: 'officer' }]) {
       const refused = await verdict(app, job.id, claimId, as, 'accept');
-      expect([refused.status, refused.body.error.code], JSON.stringify(as)).toEqual([403, 'ROLE_NOT_PERMITTED']);
+      expect([refused.status, refused.body.error.code], JSON.stringify(as)).toEqual([403, 'AGENT_IDENTITY_NOT_PERMITTED']);
     }
     const viewer = await verdict(app, job.id, claimId, VIEWER, 'accept');
     expect(viewer.body.error.code).toBe('ROLE_NOT_PERMITTED');

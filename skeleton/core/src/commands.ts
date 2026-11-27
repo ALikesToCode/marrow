@@ -22,6 +22,7 @@ import { ok, err } from './result';
 import type { Result } from './result';
 import { isRetired } from './replay';
 import { criterionNeedsClaim } from './agent-runner';
+import { isAgentIdentity } from './acting-rules';
 
 /**
  * Produce the event that creates a new job.
@@ -359,6 +360,8 @@ export function changeCriterion(
  * 3. Claim has no verdict yet: accepted or returned (CLAIM_ALREADY_DECIDED)
  * 4. Claim status is 'awaiting_review'; submitted, rejected by a check or retired (CLAIM_NOT_AWAITING_REVIEW)
  * 5. actingIdentity.identity is non-empty (IDENTITY_MISSING)
+ * 5a. actingIdentity.identity is not the app's agent identity, compared trimmed and
+ *     case-insensitively, whatever the role (AGENT_IDENTITY_NOT_PERMITTED)
  * 6. actingIdentity.role is in appDef.gatePolicy.allowedRoles (ROLE_NOT_PERMITTED)
  * 7. Self-review forbidden when allowSelfReview is false (SELF_REVIEW_FORBIDDEN)
  * 8. Reason length rules, after trimming: return requires 1–1000 chars; accept allows null or ≤ 1000 chars
@@ -422,6 +425,14 @@ export function recordVerdict(
     return err({
       code: 'IDENTITY_MISSING',
       message: 'reviewer identity must not be empty',
+    });
+  }
+
+  // 5a. The agent never opens the gate, whatever role it names: a person decides every claim.
+  if (isAgentIdentity(appDef.agentIdentity, actingIdentity.identity)) {
+    return err({
+      code: 'AGENT_IDENTITY_NOT_PERMITTED',
+      message: `"${actingIdentity.identity.trim()}" is the agent identity; the agent may submit claims but never records a verdict`,
     });
   }
 

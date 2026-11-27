@@ -72,7 +72,7 @@ describe('POST /jobs/:jobId/claims/:claimId/verdict', () => {
     expect(again.body.claimStatus).toBe('awaiting_review');
   });
 
-  it('responds 403 SELF_REVIEW_FORBIDDEN when the submitter reviews their own claim, agent or person', async () => {
+  it('responds 403 SELF_REVIEW_FORBIDDEN when a person reviews their own claim, and refuses the agent first as the agent', async () => {
     const { app } = await makeServer({ appDef: stubApp({ gatePolicy: { allowedRoles: ['reviewer', 'agent'], allowSelfReview: false } }) });
     const job = await newJob(app);
     const byAgent = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1);
@@ -81,8 +81,7 @@ describe('POST /jobs/:jobId/claims/:claimId/verdict', () => {
       body: { decision: 'accept' },
     });
     expect(agentReview.status).toBe(403);
-    expect(agentReview.body.error.code).toBe('SELF_REVIEW_FORBIDDEN');
-    expect(agentReview.body.error.message).toMatch(/Self-review is not permitted/);
+    expect(agentReview.body.error.code).toBe('AGENT_IDENTITY_NOT_PERMITTED');
 
     const byPerson = await claimOn(app, job.id, job.criteria[1]!.id, WORDING_2, REVIEWER);
     const personReview = await call(app, 'POST', `/jobs/${job.id}/claims/${byPerson}/verdict`, {
@@ -95,12 +94,19 @@ describe('POST /jobs/:jobId/claims/:claimId/verdict', () => {
     expect(state.criteria.every((c: { claims: { verdict: unknown }[] }) => c.claims[0]!.verdict === null)).toBe(true);
   });
 
-  it('lets an agent identity review someone else\'s claim when its role is allowed', async () => {
-    const { app } = await makeServer({ appDef: stubApp({ gatePolicy: { allowedRoles: ['reviewer', 'agent'], allowSelfReview: false } }) });
+  it('responds 403 AGENT_IDENTITY_NOT_PERMITTED to the agent identity on someone else\'s claim, whatever role, case or spacing it sends', async () => {
+    const { app } = await makeServer({ appDef: stubApp({ gatePolicy: { allowedRoles: ['reviewer', 'agent'], allowSelfReview: true } }) });
     const job = await newJob(app);
     const claimId = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1, REVIEWER);
-    const reply = await call(app, 'POST', `/jobs/${job.id}/claims/${claimId}/verdict`, { as: agent, body: { decision: 'accept' } });
-    expect(reply.status).toBe(200);
+    for (const as of [agent, { identity: AGENT_IDENTITY, role: 'reviewer' }, { identity: ` ${AGENT_IDENTITY.toUpperCase()} `, role: 'reviewer' }]) {
+      const reply = await call(app, 'POST', `/jobs/${job.id}/claims/${claimId}/verdict`, { as, body: { decision: 'accept' } });
+      expect([reply.status, reply.body.error.code], JSON.stringify(as)).toEqual([403, 'AGENT_IDENTITY_NOT_PERMITTED']);
+      expect(reply.body.error.message).toMatch(/never records a verdict/);
+    }
+    const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    expect(state.criteria[0].claims[0].verdict).toBeNull();
+    const person = await call(app, 'POST', `/jobs/${job.id}/claims/${claimId}/verdict`, { as: OTHER_REVIEWER, body: { decision: 'accept' } });
+    expect(person.status).toBe(200);
   });
 
   it('records a self-review with selfReviewed: true when the gate policy allows it', async () => {

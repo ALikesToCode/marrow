@@ -35,7 +35,8 @@ export type ErrorCode =
   | 'CHECK_NOT_EXPECTED'
   | 'CHECK_ALREADY_RECORDED'
   | 'CRITERION_SATISFIED'
-  | 'CLAIM_PENDING';
+  | 'CLAIM_PENDING'
+  | 'AGENT_IDENTITY_NOT_PERMITTED';
 
 export interface AppError {
   code: ErrorCode;

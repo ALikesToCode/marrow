@@ -793,13 +793,20 @@ describe('recordVerdict', () => {
   });
 
   it('self-review when not allowed → SELF_REVIEW_FORBIDDEN', () => {
-    const { state } = makeAwaitingReviewState();
-    // agent@test submitted the claim; reviewing as agent@test should be forbidden
+    const { state: byAgent } = makeAwaitingReviewState();
+    // A person submitted the claim; reviewing it as that same person is forbidden.
+    const state: JobState = {
+      ...byAgent,
+      criteria: byAgent.criteria.map((c) => ({
+        ...c,
+        claims: c.claims.map((claim) => ({ ...claim, submitterIdentity: 'officer@test' })),
+      })),
+    };
     const result = recordVerdict(
       state,
       appDef,
       'claim-1',
-      { identity: 'agent@test', role: 'reviewer' },
+      { identity: 'officer@test', role: 'reviewer' },
       'accept',
       null,
       'evt-v',
@@ -808,6 +815,10 @@ describe('recordVerdict', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.code).toBe('SELF_REVIEW_FORBIDDEN');
+
+    // The agent reviewing its own claim is refused as the agent, before self-review is weighed.
+    const agentOwn = recordVerdict(byAgent, appDef, 'claim-1', { identity: 'agent@test', role: 'reviewer' }, 'accept', null, 'evt-v', EVEN_LATER);
+    expect(!agentOwn.ok && agentOwn.error.code).toBe('AGENT_IDENTITY_NOT_PERMITTED');
   });
 
   it('return verdict with no reason → VERDICT_REASON_INVALID', () => {
@@ -847,6 +858,29 @@ describe('recordVerdict', () => {
 });
 
 // ── 11.7: changeCriterion and recordCheckResult ───────────────────────────
+
+describe('recordVerdict and the agent identity', () => {
+  it('refuses the agent identity whatever its role, case or spacing → AGENT_IDENTITY_NOT_PERMITTED', () => {
+    // A claim someone else submitted, under a policy that lets the agent's role review and allows
+    // self-review, so only the identity rule can stop it.
+    const appDef = makeAppDef({ gatePolicy: { allowedRoles: ['reviewer', 'agent'], allowSelfReview: true } });
+    const { state, claimId } = makeAwaitingReviewState();
+    const byPerson: JobState = {
+      ...state,
+      criteria: state.criteria.map((c) => ({
+        ...c,
+        claims: c.claims.map((claim) => ({ ...claim, submitterIdentity: 'officer@test' })),
+      })),
+    };
+    for (const identity of ['agent@test', ' agent@test ', 'AGENT@test', '\tAgent@Test']) {
+      for (const role of ['reviewer', 'agent']) {
+        const result = recordVerdict(byPerson, appDef, claimId, { identity, role }, 'accept', null, 'evt-v', EVEN_LATER);
+        expect(!result.ok && result.error.code).toBe('AGENT_IDENTITY_NOT_PERMITTED');
+      }
+    }
+    expect(recordVerdict(byPerson, appDef, claimId, { identity: 'agent@test.org', role: 'reviewer' }, 'accept', null, 'evt-v', EVEN_LATER).ok).toBe(true);
+  });
+});
 
 describe('recordVerdict reasons', () => {
   const reviewer = { identity: 'reviewer@test', role: 'reviewer' };

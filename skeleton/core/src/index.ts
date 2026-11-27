@@ -57,6 +57,7 @@ export type {
 export { ScriptedRunner } from './scripted-runner';
 export type { ScriptEntry } from './scripted-runner';
 export { criterionNeedsClaim } from './agent-runner';
+export { isAgentIdentity, sameIdentity } from './acting-rules';
 
 export type { IdentityProvider, IdentityRequest } from './identity';
 export { makeStaticIdentityProvider } from './identity';
