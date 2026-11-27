@@ -3,7 +3,7 @@ import { ScriptedRunner, err, ok } from '@marrow/core';
 import type { AgentRunner, JobEvent } from '@marrow/core';
 import { MemoryAdapter } from '../../src/adapters/memory';
 import { WORDING_1, call, makeServer, newJob } from '../support/http';
-import { AGENT_IDENTITY, REVIEWER, falseEvidence, goodEvidence, stubApp } from '../support/stub-app';
+import { AGENT_IDENTITY, REVIEWER, SEED_JOB_ID, falseEvidence, goodEvidence, stubApp } from '../support/stub-app';
 
 async function kinds(storage: MemoryAdapter, jobId: string): Promise<JobEvent['kind'][]> {
   const events = await storage.readEvents(jobId);
@@ -279,6 +279,45 @@ describe('POST /jobs/:jobId/runs', () => {
   });
 });
 
+describe('a run whose job is reset while it runs', () => {
+  it('stores none of its claims on the re-seeded job, records nothing more, and says why', async () => {
+    const gated = gatedRunner();
+    const { app, storage } = await makeServer({ demo: true, appDef: stubApp({ agentRunner: gated.runner }) });
+    const fresh = await kinds(storage, SEED_JOB_ID);
+    const run = call(app, 'POST', `/jobs/${SEED_JOB_ID}/runs`, { as: REVIEWER });
+    await gated.started;
+    expect((await call(app, 'POST', '/reset', { as: REVIEWER })).status).toBe(200);
+    gated.release();
+
+    const reply = await run;
+    expect([reply.status, reply.body.error.code]).toEqual([409, 'RUN_SUPERSEDED']);
+    expect(reply.body.error.message).toContain('the job was replaced since this run started (a demo reset puts the sample jobs back)');
+    expect(reply.body.jobState).toMatchObject({ id: SEED_JOB_ID, runStartedAt: null });
+
+    // The same job and criterion ids, but only the seed's own events: no claim from the old run.
+    expect(await kinds(storage, SEED_JOB_ID)).toEqual(fresh);
+    const after = (await call(app, 'GET', `/jobs/${SEED_JOB_ID}`)).body;
+    expect([after.status, after.runStartedAt]).toEqual(['in_review', null]);
+    expect(after.criteria.map((c: { claims: { submitterIdentity: string }[] }) => c.claims.length)).toEqual([1, 0]);
+  });
+
+  it('says the job is gone when the reset removed it', async () => {
+    const gated = gatedRunner();
+    const { app } = await makeServer({ demo: true, appDef: stubApp({ agentRunner: gated.runner }) });
+    const job = await newJob(app);
+    const run = call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    await gated.started;
+    expect((await call(app, 'POST', '/reset', { as: REVIEWER })).status).toBe(200);
+    gated.release();
+
+    const reply = await run;
+    expect([reply.status, reply.body.error.code]).toEqual([409, 'RUN_SUPERSEDED']);
+    expect(reply.body.error.message).toContain('the job was removed since this run started');
+    expect(reply.body.jobState).toBeUndefined();
+    expect((await call(app, 'GET', `/jobs/${job.id}`)).status).toBe(404);
+  });
+});
+
 describe('a run that stays running', () => {
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -355,12 +394,53 @@ describe('a run that stays running', () => {
     const second = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     expect(second.status).toBe(200);
     release();
-    await first;
+    expect((await first).body.error.code).toBe('RUN_SUPERSEDED');
     const stored = await kinds(storage, job.id);
     expect(stored.filter((kind) => kind === 'agent-run-completed')).toHaveLength(1);
     expect(stored.at(-1)).toBe('agent-run-completed');
     const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
     expect(state.status).toBe('in_review');
+  });
+
+  it('stops a run replaced as stale from writing claims after the newer run has completed', async () => {
+    let calls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => (markStarted = resolve));
+    // The first run claims the second criterion; the run that replaces it claims the first.
+    const agentRunner: AgentRunner = {
+      run: async (snapshot) => {
+        calls += 1;
+        const mine = calls;
+        if (mine === 1) {
+          markStarted();
+          await gate;
+        }
+        const target = snapshot.criteria[mine === 1 ? 1 : 0]!;
+        return ok([{ criterionId: target.id, criterionWording: target.wording, evidence: goodEvidence() }]);
+      },
+    };
+    const { app, storage } = await makeServer({ appDef: stubApp({ agentRunner }), staleRunAfterMs: 5 });
+    const job = await newJob(app);
+    const first = call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    await started;
+    await pause(20);
+    const second = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    expect([second.status, second.body.status]).toEqual([200, 'in_review']);
+    const before = await kinds(storage, job.id);
+
+    release();
+    const late = await first;
+    expect([late.status, late.body.error.code]).toEqual([409, 'RUN_SUPERSEDED']);
+    expect(late.body.error.message).toContain(`a newer run, started at ${second.body.runStartedAt}, replaced it`);
+    expect(late.body.error.message).toMatch(/Nothing more from this run was stored\./);
+    expect(late.body.jobState).toMatchObject({ status: 'in_review', runStartedAt: second.body.runStartedAt });
+
+    expect(await kinds(storage, job.id)).toEqual(before);
+    const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    expect(state.criteria.map((c: { claims: unknown[] }) => c.claims.length)).toEqual([1, 0]);
+    expect([state.status, state.runStartedAt, state.runCompletedAt]).toEqual(['in_review', second.body.runStartedAt, second.body.runCompletedAt]);
   });
 
   it('shows no error from the last run while a new run is going', async () => {

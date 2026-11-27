@@ -31,6 +31,7 @@ export const HTTP_STATUS: Record<ServerErrorCode, ContentfulStatusCode> = {
   NOT_FOUND: 404,
   JOB_DONE: 409,
   RUN_IN_PROGRESS: 409,
+  RUN_SUPERSEDED: 409,
   WORDING_MISMATCH: 409,
   CRITERION_RETIRED: 409,
   CHECK_NOT_EXPECTED: 409,
@@ -72,6 +73,7 @@ const NEXT_STEP: Partial<Record<ServerErrorCode, string>> = {
   NOT_FOUND: 'Check the method and path.',
   JOB_DONE: 'A done job is closed. Create a new job for further work.',
   RUN_IN_PROGRESS: 'Wait for the current run to finish, then start a new one.',
+  RUN_SUPERSEDED: 'Reload the job to see where it stands, and start a new run if it still needs one.',
   WORDING_MISMATCH: "Read the job again and submit the claim with the criterion's current wording.",
   CRITERION_RETIRED: "Submit a new claim against the criterion's current wording.",
   CLAIM_NOT_AWAITING_REVIEW:

@@ -2,7 +2,7 @@ import { checkContractAuthor, err, isBlank, ok } from '@marrow/core';
 import type { ActingIdentity, AppDefinition, AppError, ClaimInput, ClaimStatus, Id, JobState, Result } from '@marrow/core';
 import { buildClaimBatch, findClaim } from './claim-batch';
 import { appendToJob, loadJob, withConflictRetry } from './job-store';
-import type { ServerDeps } from './job-store';
+import type { LoadedJob, ServerDeps } from './job-store';
 
 export const MAX_IDENTITY_LENGTH = 256;
 
@@ -38,6 +38,15 @@ export interface ClaimIntake {
   state: JobState;
 }
 
+export interface ClaimIntakeOptions {
+  /**
+   * Run on the job as each attempt reads it, before the checks: a refusal stops the intake with
+   * that error and stores nothing. The append names the length and last event read, so a job
+   * changed after the guard passed is a CONFLICT, and the next attempt runs the guard again.
+   */
+  guard?: (loaded: LoadedJob) => AppError | null;
+}
+
 /**
  * The claim-submission flow used by POST /jobs/:jobId/claims and by the built-in agent run:
  * read and replay the job, run the checks, then append the claim and its check results as one
@@ -49,10 +58,13 @@ export async function submitClaimWithChecks(
   jobId: Id,
   input: ClaimInput,
   submitterIdentity: string,
+  options: ClaimIntakeOptions = {},
 ): Promise<Result<ClaimIntake, AppError>> {
   return withConflictRetry(async () => {
     const loaded = await loadJob(deps.storage, jobId);
     if (!loaded.ok) return loaded;
+    const refused = options.guard?.(loaded.value) ?? null;
+    if (refused !== null) return err(refused);
     const batch = await buildClaimBatch(
       loaded.value.state,
       deps.appDef,

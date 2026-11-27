@@ -32,10 +32,15 @@ export interface LoadedJob {
   seq: number;
   /** The id of the last event read, or null for a new job; the expectedLastEventId for the next append. */
   lastEventId: Id | null;
+  /**
+   * The id of the job's latest agent-run-started event, or null when no run has started. A run
+   * compares it with the start event it wrote to tell whether it is still the job's current run.
+   */
+  runStartEventId: Id | null;
 }
 
 /** A job that does not exist yet, for the append that creates it. */
-export const NEW_JOB: LoadedJob = { state: EMPTY_STATE, seq: 0, lastEventId: null };
+export const NEW_JOB: LoadedJob = { state: EMPTY_STATE, seq: 0, lastEventId: null, runStartEventId: null };
 
 /** Reads a job's log and replays it. */
 export async function loadJob(storage: StorageAdapter, jobId: Id): Promise<Result<LoadedJob, AppError>> {
@@ -45,7 +50,12 @@ export async function loadJob(storage: StorageAdapter, jobId: Id): Promise<Resul
   if (!replayed.ok) return replayed;
   return {
     ok: true,
-    value: { state: replayed.value, seq: events.value.length, lastEventId: events.value.at(-1)?.id ?? null },
+    value: {
+      state: replayed.value,
+      seq: events.value.length,
+      lastEventId: events.value.at(-1)?.id ?? null,
+      runStartEventId: events.value.findLast((event) => event.kind === 'agent-run-started')?.id ?? null,
+    },
   };
 }
 
