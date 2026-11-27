@@ -62,6 +62,7 @@ export type { ScriptEntry } from './scripted-runner';
 export { criterionNeedsClaim } from './agent-runner';
 export { checkContractAuthor, isAgentIdentity, normaliseIdentity, sameIdentity } from './acting-rules';
 export { isBlank, trimInvisible, withoutFormatCharacters } from './text';
+export { isIsoDate } from './dates';
 export { MAX_REASON_LENGTH, normaliseVerdictReason } from './verdict-reason';
 
 export type { IdentityProvider, IdentityRequest } from './identity';

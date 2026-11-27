@@ -223,6 +223,18 @@ export interface AppDefinition {
   agentRunner: AgentRunner;
   agentIdentity: string;
   evidenceKinds: Record<string, Check[]>;
+  /**
+   * The params a criterion rule takes, by evidence kind. A rule for a kind listed here may give only
+   * the params named, must give each required one, and each of its declared type: a string with
+   * text in it, a finite number, true or false, or a date (YYYY-MM-DD, optionally with an ISO 8601
+   * time). createJob and createSeedJob refuse any other rule with SPEC_SHAPE_INVALID, so a job
+   * created through the API and a seed job are held to the same declaration. An empty list means
+   * the kind's rules take no params.
+   *
+   * A kind left out takes any params that are strings, finite numbers or booleans, as before; its
+   * checks must then refuse the params they cannot use.
+   */
+  ruleParams?: Record<string, FieldDescriptor[]>;
   gatePolicy: GatePolicy;
   labels: Record<string, string>;
   seedDefinition: SeedDefinition;

@@ -10,6 +10,8 @@ import type {
   AppError,
   CriterionInput,
   CriterionRule,
+  FieldDescriptor,
+  FieldType,
   SeedJob,
 } from './types';
 import type {
@@ -26,6 +28,7 @@ import type { Result } from './result';
 import { isRetired } from './replay';
 import { criterionNeedsClaim } from './agent-runner';
 import { checkContractAuthor, isAgentIdentity, sameIdentity } from './acting-rules';
+import { isIsoDate } from './dates';
 import { isBlank } from './text';
 import { normaliseVerdictReason } from './verdict-reason';
 
@@ -38,7 +41,9 @@ import { normaliseVerdictReason } from './verdict-reason';
  * - `appDef.specShape` has at least one field (SPEC_SHAPE_INVALID)
  * - every required field in `specShape` has a value in `spec.fields` (SPEC_SHAPE_INVALID)
  * - each criterion rule names an evidence kind the app registers (UNKNOWN_EVIDENCE_KIND), and its
- *   params are strings, finite numbers or booleans (SPEC_SHAPE_INVALID)
+ *   params are strings, finite numbers or booleans (SPEC_SHAPE_INVALID); when the app declares the
+ *   params of that kind's rules (`AppDefinition.ruleParams`), they are only the declared ones, every
+ *   required one is given, and each is of its declared type (SPEC_SHAPE_INVALID)
  *
  * A criterion is a wording, or `{ wording, rule }`; a plain wording has no rule. The event records
  * `author.identity` as `createdBy`.
@@ -140,7 +145,8 @@ function specCreated(
 
 /**
  * A rule must name an evidence kind the app registers, as an own key (an inherited name such as
- * "toString" is not registered), and its params must be plain values a check can read.
+ * "toString" is not registered), and its params must be plain values a check can read, and fit
+ * the app's declaration of that kind's params when it has one.
  */
 function checkCriterionRule(appDef: AppDefinition, rule: CriterionRule, at: string): AppError | null {
   if (typeof rule.evidenceKind !== 'string' || !Object.hasOwn(appDef.evidenceKinds, rule.evidenceKind)) {
@@ -160,6 +166,76 @@ function checkCriterionRule(appDef: AppDefinition, rule: CriterionRule, at: stri
       return {
         code: 'SPEC_SHAPE_INVALID',
         message: `${at}: rule param "${name}" must be a string, a finite number or true or false`,
+      };
+    }
+  }
+  const declared = declaredRuleParams(appDef, rule.evidenceKind);
+  if (declared === undefined) return null;
+  return checkDeclaredParams(rule.evidenceKind, params as Record<string, unknown>, declared, at);
+}
+
+/** The params the app declares for rules of this kind, or undefined when it declares none. */
+function declaredRuleParams(appDef: AppDefinition, evidenceKind: string): readonly FieldDescriptor[] | undefined {
+  const declared = appDef.ruleParams;
+  return declared !== undefined && Object.hasOwn(declared, evidenceKind) ? declared[evidenceKind] : undefined;
+}
+
+const PARAM_FORMAT: Record<FieldType, string> = {
+  string: 'a string with text in it',
+  number: 'a finite number',
+  boolean: 'true or false',
+  date: 'a date in the form YYYY-MM-DD, optionally followed by an ISO 8601 time',
+};
+
+function fitsParamType(value: unknown, type: FieldType): boolean {
+  switch (type) {
+    case 'string':
+      return typeof value === 'string' && !isBlank(value);
+    case 'number':
+      return typeof value === 'number' && Number.isFinite(value);
+    case 'boolean':
+      return typeof value === 'boolean';
+    case 'date':
+      return typeof value === 'string' && isIsoDate(value);
+  }
+}
+
+/**
+ * A rule's params against the app's declaration for its kind: only declared names, each required
+ * one present, each of its declared type. A name that differs from a declared one only in case is
+ * named in the message, since a check reads params by their exact name.
+ */
+function checkDeclaredParams(
+  evidenceKind: string,
+  params: Record<string, unknown>,
+  declared: readonly FieldDescriptor[],
+  at: string,
+): AppError | null {
+  const names = declared.map((descriptor) => descriptor.name);
+  for (const name of Object.keys(params)) {
+    if (names.includes(name)) continue;
+    if (names.length === 0) {
+      return { code: 'SPEC_SHAPE_INVALID', message: `${at}: the rule gives the param "${name}", but a "${evidenceKind}" rule takes no params` };
+    }
+    const near = names.find((known) => known.trim().toLowerCase() === name.trim().toLowerCase());
+    const hint = near === undefined ? '' : ` (did you mean "${near}"?)`;
+    return {
+      code: 'SPEC_SHAPE_INVALID',
+      message: `${at}: the rule gives the param "${name}", which a "${evidenceKind}" rule does not take${hint}; it takes: ${names.join(', ')}`,
+    };
+  }
+  for (const descriptor of declared) {
+    if (!Object.hasOwn(params, descriptor.name)) {
+      if (!descriptor.required) continue;
+      return {
+        code: 'SPEC_SHAPE_INVALID',
+        message: `${at}: a "${evidenceKind}" rule needs the param "${descriptor.name}", ${PARAM_FORMAT[descriptor.type]}`,
+      };
+    }
+    if (!fitsParamType(params[descriptor.name], descriptor.type)) {
+      return {
+        code: 'SPEC_SHAPE_INVALID',
+        message: `${at}: rule param "${descriptor.name}" must be ${PARAM_FORMAT[descriptor.type]}`,
       };
     }
   }

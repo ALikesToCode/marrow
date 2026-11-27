@@ -456,6 +456,83 @@ describe('criterion rules', () => {
     expect(!notAnObject.ok && notAnObject.error.code).toBe('SPEC_SHAPE_INVALID');
   });
 
+  describe('declared rule params', () => {
+    /** test-evidence declares its params; other-evidence declares none, so takes any, as before. */
+    const declaring = (): AppDefinition => ({
+      ...twoKinds(),
+      ruleParams: {
+        'test-evidence': [
+          { name: 'section', type: 'string', required: true },
+          { name: 'minimum', type: 'number', required: false },
+          { name: 'strict', type: 'boolean', required: false },
+          { name: 'due', type: 'date', required: false },
+        ],
+      },
+    });
+    const create = (params: Record<string, string | number | boolean>, evidenceKind = 'test-evidence', appDef = declaring()) =>
+      createJob(appDef, spec, [{ wording: 'C', rule: { evidenceKind, params } }], AUTHOR, ids, NOW);
+
+    it('takes a rule that gives the required params and declared ones of the right type', () => {
+      expect(create({ section: 'Summary' }).ok).toBe(true);
+      expect(create({ section: 'Summary', minimum: 3, strict: false, due: '2026-11-05' }).ok).toBe(true);
+    });
+
+    it('refuses a param the kind does not declare, saying which it does and the near miss', () => {
+      const created = create({ Section: 'Expenditure against budget' });
+      expect(!created.ok && created.error.code).toBe('SPEC_SHAPE_INVALID');
+      expect(!created.ok && created.error.message).toMatch(/"Section"/);
+      expect(!created.ok && created.error.message).toMatch(/did you mean "section"/);
+      expect(!created.ok && created.error.message).toMatch(/section, minimum, strict, due/);
+      const extra = create({ section: 'Summary', column: 'Total' });
+      expect(!extra.ok && extra.error.message).toMatch(/"column"/);
+    });
+
+    it('refuses a rule that leaves out a required param', () => {
+      const created = create({ minimum: 3 });
+      expect(!created.ok && created.error.code).toBe('SPEC_SHAPE_INVALID');
+      expect(!created.ok && created.error.message).toMatch(/needs the param "section"/);
+    });
+
+    it('refuses a param of the wrong type, and a string param with nothing visible in it', () => {
+      const cases: Array<[Record<string, string | number | boolean>, RegExp]> = [
+        [{ section: 3 }, /"section" must be a string with text in it/],
+        [{ section: '   ' }, /"section" must be a string with text in it/],
+        [{ section: '\u200b' }, /"section" must be a string with text in it/],
+        [{ section: 'Summary', minimum: '3' }, /"minimum" must be a finite number/],
+        [{ section: 'Summary', strict: 'yes' }, /"strict" must be true or false/],
+        [{ section: 'Summary', due: '2026-13-01' }, /"due" must be a date/],
+        [{ section: 'Summary', due: 20261105 }, /"due" must be a date/],
+      ];
+      for (const [params, message] of cases) {
+        const created = create(params);
+        expect(!created.ok && created.error.code, JSON.stringify(params)).toBe('SPEC_SHAPE_INVALID');
+        expect(!created.ok && created.error.message, JSON.stringify(params)).toMatch(message);
+      }
+    });
+
+    it('takes no params at all for a kind declared with none', () => {
+      const none: AppDefinition = { ...twoKinds(), ruleParams: { 'test-evidence': [] } };
+      expect(create({}, 'test-evidence', none).ok).toBe(true);
+      const created = create({ file: 'README.md' }, 'test-evidence', none);
+      expect(!created.ok && created.error.message).toMatch(/takes no params/);
+    });
+
+    it('leaves the params of a kind with no declaration as they were: any plain values', () => {
+      expect(create({ anything: 'goes', count: 2, on: true }, 'other-evidence').ok).toBe(true);
+      expect(create({ anything: 'goes' }, 'test-evidence', twoKinds()).ok).toBe(true);
+    });
+
+    it('createSeedJob checks seed rules against the declaration as createJob does', () => {
+      const seeded = (params: Record<string, string | number | boolean>) =>
+        createSeedJob(declaring(), { id: 's1', spec, criteria: [{ id: 'c1', wording: 'C', rule: { evidenceKind: 'test-evidence', params } }] }, 'e1', NOW);
+      expect(seeded({ section: 'Summary' }).ok).toBe(true);
+      for (const params of [{ Section: 'Summary' }, { minimum: 3 }, { section: 'Summary', minimum: 'three' }]) {
+        const result = seeded(params);
+        expect(!result.ok && result.error.code, JSON.stringify(params)).toBe('SPEC_SHAPE_INVALID');
+      }
+    });
+  });
+
   it('submitClaim refuses evidence of another kind than the rule names, and takes the named kind', () => {
     const state = ruledState();
     const wrong = claimWith(state, 'c1', 'Criterion 1', 'other-evidence');
