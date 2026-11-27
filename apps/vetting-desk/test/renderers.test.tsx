@@ -41,21 +41,19 @@ describe('evidence renderers', () => {
     expect(html).not.toContain('<mark');
   });
 
-  it('shows the figures as a table with the computed and stated totals', () => {
-    const html = render({
-      evidenceKind: 'figure-sum',
-      payload: {
-        deliverable: OCTOBER,
-        section: 'Training delivered',
-        parts: [148, 86, 121],
-        statedTotal: 365,
-        quote: 'A total of 365 teachers were trained in October',
-      },
-    });
+  it("shows the agent's figures as a table with the computed and stated totals", () => {
+    const html = render({ evidenceKind: 'figure-sum', payload: { deliverable: OCTOBER, parts: [148, 86, 121], statedTotal: 365 } });
+    expect(html).toContain('Figures the agent read: the &quot;Teachers trained&quot; column under &quot;Training delivered&quot;');
     expect(html).toContain('<th scope="row">Aldermere</th><td class="vd-num">148</td>');
     expect(html).toContain('<th scope="row">Computed total</th><td class="vd-num">355</td>');
-    expect(html).toContain('<th scope="row">Stated total</th><td class="vd-num">365</td>');
-    expect(html).toContain('The figures add up to 355, not the stated total of 365.');
+    expect(html).toContain('<th scope="row">Stated total the agent read</th><td class="vd-num">365</td>');
+    expect(html).toContain('These figures add up to 355, not the stated total of 365.');
+    expect(html).toContain('The checks do not take these figures on trust.');
+  });
+
+  it('names the column the figures come from, even when it is not the one the rule names', () => {
+    const html = render({ evidenceKind: 'figure-sum', payload: { deliverable: OCTOBER, parts: [6, 4, 5], statedTotal: 15 } });
+    expect(html).toContain('Figures the agent read: the &quot;Sessions held&quot; column under &quot;Training delivered&quot;');
   });
 
   it('notes when the cited deliverable is not on file', () => {

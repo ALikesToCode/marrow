@@ -24,13 +24,68 @@ export function ruleParams(criterion: Readonly<Criterion>, evidenceKind: string)
   return { ok: true, value: rule.params };
 }
 
-/** The item has a rule for this kind of evidence. A claim on an item with no rule never passes. */
+/** A param the rule sets as a string with some text in it, without its surrounding spaces. */
+function textParam(params: RuleParams, name: string): string | null {
+  const value = Object.hasOwn(params, name) ? params[name] : undefined;
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
+}
+
+/** Where a figure-sum item's figures and their stated total are, as the officer set it. */
+export interface SumRule {
+  /** The section that holds the table. */
+  section: string;
+  /** The heading of the table column whose figures are added up. */
+  column: string;
+  /**
+   * Where the stated total is: in the table row with this first cell, or the first figure after
+   * these words in the section's text.
+   */
+  total: { kind: 'row'; label: string } | { kind: 'phrase'; phrase: string };
+}
+
+export function sumRule(criterion: Readonly<Criterion>): Lookup<SumRule> {
+  const params = ruleParams(criterion, 'figure-sum');
+  if (!params.ok) return params;
+  const section = textParam(params.value, 'section');
+  const column = textParam(params.value, 'column');
+  const row = textParam(params.value, 'totalRow');
+  const phrase = textParam(params.value, 'totalPhrase');
+  if (section === null) {
+    return { ok: false, reason: 'This item\'s rule does not name the section that holds the figures (param "section").' };
+  }
+  if (column === null) {
+    return { ok: false, reason: 'This item\'s rule does not name the table column to add up (param "column").' };
+  }
+  if ((row === null) === (phrase === null)) {
+    return {
+      ok: false,
+      reason:
+        'This item\'s rule must say in one way where the stated total is: "totalRow", the label of the table\'s ' +
+        'total row, or "totalPhrase", the words just before the total in the text.',
+    };
+  }
+  const total: SumRule['total'] = row !== null ? { kind: 'row', label: row } : { kind: 'phrase', phrase: phrase ?? '' };
+  return { ok: true, value: { section, column, total } };
+}
+
+/** What each evidence kind needs from its rule's params, beyond the kind itself. */
+const READERS: Readonly<Record<string, (criterion: Readonly<Criterion>) => Lookup<unknown>>> = {
+  'figure-sum': sumRule,
+};
+
+/**
+ * The item has a rule for this kind of evidence, and the rule sets the params the kind's checks
+ * need. A claim on an item with no rule never passes.
+ */
 export const criterionHasRule: Check = {
   name: 'criterion-has-rule',
   run(evidence, _snapshot, criterion) {
     const name = 'criterion-has-rule';
     const params = ruleParams(criterion, evidence.evidenceKind);
     if (!params.ok) return fail(name, params.reason);
+    const reader = Object.hasOwn(READERS, evidence.evidenceKind) ? READERS[evidence.evidenceKind] : undefined;
+    const read = reader?.(criterion);
+    if (read !== undefined && !read.ok) return fail(name, read.reason);
     return pass(name, `This item's rule takes ${evidence.evidenceKind} evidence.`);
   },
 };

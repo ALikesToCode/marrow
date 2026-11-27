@@ -1,14 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Evidence, EvidenceRenderers } from '@marrow/ui';
-import {
-  documentTitle,
-  findQuote,
-  findSection,
-  longDate,
-  matchingColumn,
-  sectionAt,
-  sectionsOf,
-} from '../document';
+import { documentTitle, findColumnWithFigures, findQuote, longDate, sectionAt, sectionsOf } from '../document';
 import { deliverableText } from '../sample';
 
 /**
@@ -44,26 +36,28 @@ function QuotedPassage({ evidence }: { evidence: Evidence }) {
   );
 }
 
+/**
+ * The figures and total the agent gives. The renderer sees only the evidence, not the item's rule,
+ * so it shows the agent's reading; the check results say what the deliverable itself gives.
+ */
 function FigureSum({ evidence }: { evidence: Evidence }) {
   const rawParts = field(evidence, 'parts');
   const parts = Array.isArray(rawParts) && rawParts.every((p) => typeof p === 'number') ? (rawParts as number[]) : [];
   const rawTotal = field(evidence, 'statedTotal');
   const stated = typeof rawTotal === 'number' ? rawTotal : null;
-  const sectionName = textField(evidence, 'section');
   const deliverable = textField(evidence, 'deliverable');
   const text = deliverable === null ? undefined : deliverableText(deliverable);
-  const section = text !== undefined && sectionName !== null ? findSection(text, sectionName) : undefined;
-  const column = text !== undefined && section !== undefined ? matchingColumn(text, section, parts) : undefined;
+  const found = text !== undefined && parts.length > 0 ? findColumnWithFigures(text, parts) : undefined;
+  const column = found?.column;
   const computed = parts.reduce((sum, part) => sum + part, 0);
   const adds = stated !== null && Math.abs(computed - stated) < 1e-9;
-  const quote = textField(evidence, 'quote');
 
   return (
     <div className="vd-evidence">
       <table className="vd-figures">
         <caption>
-          Figures the agent read from {sectionName === null ? 'the deliverable' : `"${sectionName}"`}
-          {column ? `, ${column.name} column` : ''}
+          Figures the agent read
+          {found ? `: the "${found.column.name}" column under "${found.section.title}"` : ''}
         </caption>
         <thead>
           <tr>
@@ -87,7 +81,7 @@ function FigureSum({ evidence }: { evidence: Evidence }) {
             <td className="vd-num">{computed}</td>
           </tr>
           <tr>
-            <th scope="row">Stated total</th>
+            <th scope="row">Stated total the agent read</th>
             <td className="vd-num">{stated ?? 'not given'}</td>
           </tr>
         </tfoot>
@@ -95,11 +89,18 @@ function FigureSum({ evidence }: { evidence: Evidence }) {
       <p className={`vd-verdict-line ${adds ? 'vd-verdict-line--ok' : 'vd-verdict-line--bad'}`}>
         <span aria-hidden="true">{adds ? '✓ ' : '✗ '}</span>
         {adds
-          ? `The figures add up to the stated total of ${stated}.`
-          : `The figures add up to ${computed}, not the stated total of ${stated ?? '(none given)'}.`}
+          ? `These figures add up to the stated total of ${stated}.`
+          : `These figures add up to ${computed}, not the stated total of ${stated ?? '(none given)'}.`}
       </p>
-      <Quote quote={quote} lead="The total is stated in:" />
-      <InDeliverable deliverable={deliverable} quote={quote} />
+      <p className="vd-hint">
+        The checks do not take these figures on trust. They read the column and the stated total that this
+        item's rule names from the deliverable itself, and add up the deliverable's own column.
+      </p>
+      {text === undefined ? (
+        <p className="vd-notice">The deliverable this evidence cites is not on file, so it cannot be shown here.</p>
+      ) : (
+        <WholeDeliverable title={documentTitle(text) ?? deliverable ?? 'the deliverable'} text={text} />
+      )}
     </div>
   );
 }

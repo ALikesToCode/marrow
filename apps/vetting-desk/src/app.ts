@@ -1,7 +1,7 @@
 import type { AppDefinition } from '@marrow/core';
 import { dateMatchesQuote, onOrBeforeDueDate } from './checks/date-checks';
 import { citesJobDeliverable, quoteInDeliverable } from './checks/deliverable-checks';
-import { figuresAddUp, figuresMatchTable, sectionExists, totalIsQuoted } from './checks/figure-checks';
+import { figuresAddUp, figuresMatchTable, sectionExists, totalIsStated } from './checks/figure-checks';
 import { criterionHasRule } from './checks/rule';
 import { OFFICER_WORDING } from './labels';
 import { ScriptedVettingAgent } from './runner';
@@ -30,7 +30,7 @@ export const vettingDesk: AppDefinition = {
   // Checks can only reject. A claim that passes them all waits for the officer.
   evidenceKinds: {
     'quoted-passage': [criterionHasRule, citesJobDeliverable, quoteInDeliverable],
-    'figure-sum': [criterionHasRule, citesJobDeliverable, sectionExists, figuresMatchTable, quoteInDeliverable, totalIsQuoted, figuresAddUp],
+    'figure-sum': [criterionHasRule, citesJobDeliverable, sectionExists, figuresMatchTable, totalIsStated, figuresAddUp],
     'date-not-after': [criterionHasRule, citesJobDeliverable, quoteInDeliverable, dateMatchesQuote, onOrBeforeDueDate],
   },
 

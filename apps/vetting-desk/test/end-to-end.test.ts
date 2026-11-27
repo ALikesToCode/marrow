@@ -17,7 +17,7 @@ const SCRIPT_REJECTIONS: Record<string, { check: string; reason: string }> = {
   'oct-totals': {
     check: 'figures-add-up',
     reason:
-      'The "Teachers trained" figures under "Training delivered" add up to 355 (148 + 86 + 121), not the stated total of 365.',
+      'The "Teachers trained" figures under "Training delivered" add up to 355 (148 + 86 + 121), not the stated total of 365 in the "Total" row.',
   },
   'oct-spend': {
     check: 'quote-in-deliverable',
@@ -150,6 +150,31 @@ describe('the vetting desk API, end to end on memory storage', () => {
     });
     expect([refused.status, refused.body.error.code]).toEqual([400, 'EVIDENCE_KIND_NOT_ALLOWED']);
     expect(criterion(await getJob(app, 'job-october-report'), 'oct-totals').claims).toEqual([]);
+  });
+
+  it('turns away figures from a column other than the one the rule names', async () => {
+    const app = await demoApi();
+    const totals = criterion(await getJob(app, 'job-october-report'), 'oct-totals');
+    // Sessions held: 6 + 4 + 5 = 15, which the table's Total row also gives for that column.
+    const submitted = await call(app, 'POST', '/api/jobs/job-october-report/claims', {
+      as: AGENT,
+      body: {
+        criterionId: totals.id,
+        criterionWording: totals.wording,
+        evidence: {
+          evidenceKind: 'figure-sum',
+          payload: { deliverable: 'deliverables/monthly-report-october.md', section: 'Training delivered', parts: [6, 4, 5], statedTotal: 15 },
+        },
+      },
+    });
+    expect(submitted.status, JSON.stringify(submitted.body)).toBe(201);
+    expect(submitted.body.claimStatus).toBe('rejected_by_check');
+    const claim = latest(criterion(await getJob(app, 'job-october-report'), 'oct-totals'))!;
+    expect(claim.checkResults.filter((result) => !result.passed).map((result) => result.checkName)).toEqual([
+      'figures-match-table',
+      'total-is-stated',
+      'figures-add-up',
+    ]);
   });
 
   it('turns away every claim on a criterion created with no rule', async () => {

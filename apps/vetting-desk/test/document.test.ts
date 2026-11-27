@@ -2,14 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
   datesIn,
   documentTitle,
+  figureAfter,
+  findColumnWithFigures,
   findQuote,
+  findQuotes,
   findSection,
   longDate,
   matchingColumn,
-  mentionsFigure,
   numericColumns,
   sectionAt,
   sectionTitles,
+  tablesIn,
 } from '../src/document';
 import { deliverableText } from '../src/sample';
 
@@ -31,6 +34,13 @@ describe('findQuote', () => {
 
   it('finds nothing for a blank quote', () => {
     expect(findQuote(report, ' \n ')).toBeNull();
+    expect(findQuotes(report, ' \n ')).toEqual([]);
+  });
+
+  it('finds every place a quote appears, in order', () => {
+    const spans = findQuotes(report, 'Brackenholt');
+    expect(spans.map((span) => report.slice(span.start, span.end))).toEqual(['Brackenholt', 'Brackenholt', 'Brackenholt', 'Brackenholt']);
+    expect(spans.map((span) => span.start)).toEqual([...spans.map((span) => span.start)].sort((a, b) => a - b));
   });
 });
 
@@ -64,6 +74,18 @@ describe('tables', () => {
     ]);
   });
 
+  it('reads each table with its heading cells and body rows, total row included', () => {
+    const [table] = tablesIn(report, findSection(report, 'Training delivered')!);
+    expect(table?.header).toEqual(['District', 'Sessions held', 'Teachers trained']);
+    expect(table?.rows.at(-1)).toEqual(['Total', '15', '365']);
+  });
+
+  it('finds the section and column that hold exactly the given figures', () => {
+    const found = findColumnWithFigures(report, [6, 4, 5]);
+    expect([found?.section.title, found?.column.name]).toEqual(['Training delivered', 'Sessions held']);
+    expect(findColumnWithFigures(report, [6, 4])).toBeUndefined();
+  });
+
   it('matches figures only to a whole column, in order', () => {
     const section = findSection(moduleText, 'Session plan')!;
     expect(matchingColumn(moduleText, section, [30, 45, 40, 45, 20])?.name).toBe('Minutes');
@@ -73,10 +95,14 @@ describe('tables', () => {
 });
 
 describe('figures and dates in a passage', () => {
-  it('finds a whole figure, not one inside another number', () => {
-    expect(mentionsFigure('A total of 365 teachers', 365)).toBe(true);
-    expect(mentionsFigure('A total of 1,250 teachers.', 1250)).toBe(true);
-    expect(mentionsFigure('A total of 3650 teachers', 365)).toBe(false);
+  it('reads the first figure after a span, in the same sentence only', () => {
+    const after = (text: string, phrase: string) => figureAfter(text, findQuote(text, phrase)!);
+    expect(after(report, 'A total of')).toBe(365);
+    expect(after(report, 'against a target of')).toBe(400);
+    expect(after('A total of 1,250 teachers.', 'A total of')).toBe(1250);
+    expect(after('Version 1.2 of the guide.', 'Version')).toBe(1.2);
+    expect(after('The total is given below. It is 40.', 'The total is')).toBeNull();
+    expect(after('The total is\n\n40 teachers.', 'The total is')).toBeNull();
   });
 
   it('reads written and ISO dates, and rejects impossible ones', () => {

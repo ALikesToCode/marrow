@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Check, CheckResult, Criterion, Evidence, JobState } from '@marrow/core';
 import { dateMatchesQuote, onOrBeforeDueDate } from '../src/checks/date-checks';
 import { citesJobDeliverable, quoteInDeliverable } from '../src/checks/deliverable-checks';
-import { figuresAddUp, figuresMatchTable, sectionExists, totalIsQuoted } from '../src/checks/figure-checks';
+import { figuresAddUp, figuresMatchTable, sectionExists, totalIsStated } from '../src/checks/figure-checks';
 import { criterionHasRule } from '../src/checks/rule';
 import { evidence, sampleCriterion, snapshotFor } from './support/fixtures';
 
@@ -21,21 +21,12 @@ function quoted(quote: unknown, deliverable: unknown = OCTOBER_FILE): Evidence {
   return evidence('quoted-passage', { deliverable, quote });
 }
 
-const octoberTotals = {
-  deliverable: OCTOBER_FILE,
-  section: 'Training delivered',
-  parts: [148, 86, 121],
-  statedTotal: 365,
-  quote: 'A total of 365 teachers were trained in October',
-};
+const octoberTotals = { deliverable: OCTOBER_FILE, parts: [148, 86, 121], statedTotal: 365 };
+const moduleDuration = { deliverable: MODULE_FILE, parts: [30, 45, 40, 45, 20], statedTotal: 180 };
 
-const moduleDuration = {
-  deliverable: MODULE_FILE,
-  section: 'Session plan',
-  parts: [30, 45, 40, 45, 20],
-  statedTotal: 180,
-  quote: 'The module runs for 180 minutes in one sitting.',
-};
+/** The sample rules: Teachers trained with its Total row, and Minutes with the total after "The module runs for". */
+const totalsRule = sampleCriterion(OCTOBER, 'oct-totals');
+const durationRule = sampleCriterion(MODULE, 'm3-duration');
 
 describe('criterion-has-rule', () => {
   it('passes evidence of the kind the rule names', async () => {
@@ -144,104 +135,207 @@ describe('quote-in-deliverable', () => {
   });
 });
 
+describe('figure-sum rules', () => {
+  it('rejects a rule that does not name the section, the column, or one place for the total', async () => {
+    const cases: Array<[Record<string, string>, RegExp]> = [
+      [{ column: 'Teachers trained', totalRow: 'Total' }, /does not name the section/],
+      [{ section: 'Training delivered', totalRow: 'Total' }, /does not name the table column/],
+      [{ section: 'Training delivered', column: 'Teachers trained' }, /must say in one way where the stated total is/],
+      [{ section: 'Training delivered', column: 'Teachers trained', totalRow: 'Total', totalPhrase: 'A total of' }, /in one way/],
+    ];
+    for (const [params, reason] of cases) {
+      const criterion = sampleCriterion(OCTOBER, 'oct-totals', { evidenceKind: 'figure-sum', params });
+      for (const check of [criterionHasRule, sectionExists, figuresMatchTable, totalIsStated, figuresAddUp]) {
+        const result = await run(check, evidence('figure-sum', octoberTotals), snapshotFor(OCTOBER), criterion);
+        expect([check.name, result.passed], JSON.stringify(params)).toEqual([check.name, false]);
+        expect(result.reason, check.name).toMatch(reason);
+      }
+    }
+  });
+});
+
 describe('section-exists', () => {
-  it('passes when the named section is in the deliverable, ignoring case', async () => {
-    const result = await run(
-      sectionExists,
-      evidence('figure-sum', { ...octoberTotals, section: 'training delivered' }),
-      snapshotFor(OCTOBER),
-    );
-    expect(result).toMatchObject({ passed: true, reason: 'Deliverable D-021 has a section headed "Training delivered".' });
+  it('passes when the section the rule names is in the deliverable, ignoring case', async () => {
+    const criterion = sampleCriterion(OCTOBER, 'oct-totals', {
+      evidenceKind: 'figure-sum',
+      params: { section: 'training DELIVERED', column: 'Teachers trained', totalRow: 'Total' },
+    });
+    const result = await run(sectionExists, evidence('figure-sum', octoberTotals), snapshotFor(OCTOBER), criterion);
+    expect(result).toMatchObject({
+      passed: true,
+      reason: 'Deliverable D-021 has a section headed "Training delivered", the section this item\'s rule names.',
+    });
   });
 
-  it('rejects a section the deliverable does not have and lists the ones it has', async () => {
+  it('reads the section from the rule, not from the evidence', async () => {
+    const criterion = sampleCriterion(OCTOBER, 'oct-totals', {
+      evidenceKind: 'figure-sum',
+      params: { section: 'Expenditure against budget', column: 'Spent', totalRow: 'Total' },
+    });
     const result = await run(
       sectionExists,
-      evidence('figure-sum', { ...octoberTotals, section: 'Expenditure against budget' }),
+      evidence('figure-sum', { ...octoberTotals, section: 'Training delivered' }),
       snapshotFor(OCTOBER),
+      criterion,
     );
     expect(result).toEqual({
       checkName: 'section-exists',
       passed: false,
       reason:
-        'Deliverable D-021 has no section headed "Expenditure against budget". Its sections are: Summary, ' +
-        'Training delivered, Assessment results, Issues and risks, Plan for November.',
+        'Deliverable D-021 has no section headed "Expenditure against budget", the section this item\'s rule names. ' +
+        'Its sections are: Summary, Training delivered, Assessment results, Issues and risks, Plan for November.',
     });
   });
 });
 
 describe('figures-match-table', () => {
-  it('passes figures that are a whole column of the table in that section', async () => {
-    const result = await run(figuresMatchTable, evidence('figure-sum', octoberTotals), snapshotFor(OCTOBER));
+  it('passes figures that are the whole column the rule names, in order', async () => {
+    const result = await run(figuresMatchTable, evidence('figure-sum', octoberTotals), snapshotFor(OCTOBER), totalsRule);
     expect(result).toMatchObject({
       passed: true,
-      reason: 'They are the "Teachers trained" column of the table under "Training delivered".',
+      reason: '148, 86, 121 are the "Teachers trained" column of the table under "Training delivered", the column this item\'s rule names.',
     });
   });
 
-  it('rejects figures the table does not hold, such as an out-of-date session time', async () => {
-    const result = await run(
-      figuresMatchTable,
-      evidence('figure-sum', { ...moduleDuration, parts: [30, 45, 40, 30, 20] }),
-      snapshotFor(MODULE),
+  it('rejects figures from another column of the same table: Sessions held with a total of 15', async () => {
+    const sessions = evidence('figure-sum', { ...octoberTotals, section: 'Training delivered', column: 'Sessions held', parts: [6, 4, 5], statedTotal: 15 });
+    const result = await run(figuresMatchTable, sessions, snapshotFor(OCTOBER), totalsRule);
+    expect(result).toEqual({
+      checkName: 'figures-match-table',
+      passed: false,
+      reason:
+        'The evidence gives the figures 6, 4, 5, but the "Teachers trained" column under "Training delivered", ' +
+        'which this item\'s rule names, holds 148, 86, 121.',
+    });
+    // The other checks hold too: the total is not the one the table states, and the sum is the document's own.
+    expect((await run(totalIsStated, sessions, snapshotFor(OCTOBER), totalsRule)).reason).toBe(
+      'The evidence states a total of 15, but the deliverable gives 365 in the "Total" row under "Training delivered".',
     );
-    expect(result.passed).toBe(false);
+    expect((await run(figuresAddUp, sessions, snapshotFor(OCTOBER), totalsRule)).reason).toMatch(/add up to 355 \(148 \+ 86 \+ 121\)/);
+  });
+
+  it('rejects a part of the column, the column out of order, or the column with its total row', async () => {
+    for (const parts of [[148, 86], [86, 148, 121], [148, 86, 121, 365], [30, 45, 40, 30, 20]]) {
+      const result = await run(figuresMatchTable, evidence('figure-sum', { ...octoberTotals, parts }), snapshotFor(OCTOBER), totalsRule);
+      expect([parts, result.passed]).toEqual([parts, false]);
+    }
+    const none = await run(figuresMatchTable, evidence('figure-sum', { ...octoberTotals, parts: 'many' }), snapshotFor(OCTOBER), totalsRule);
+    expect(none.reason).toBe('The evidence lists no figures to compare with the "Teachers trained" column.');
+  });
+
+  it('rejects a column the section has no table for, and lists the columns it has', async () => {
+    const criterion = sampleCriterion(OCTOBER, 'oct-totals', {
+      evidenceKind: 'figure-sum',
+      params: { section: 'Training delivered', column: 'Teachers passed', totalRow: 'Total' },
+    });
+    const result = await run(figuresMatchTable, evidence('figure-sum', octoberTotals), snapshotFor(OCTOBER), criterion);
     expect(result.reason).toBe(
-      'The figures 30, 45, 40, 30, 20 are not a column of any table under "Session plan". ' +
-        'Its table columns hold: Part (1, 2, 3, 4, 5); Minutes (30, 45, 40, 45, 20).',
+      'No table under "Training delivered" has a column headed "Teachers passed", the column this item\'s rule names. ' +
+        'Its table columns are: District, Sessions held, Teachers trained.',
     );
   });
 
-  it('rejects fewer than two figures, or a section that is missing', async () => {
-    const one = await run(figuresMatchTable, evidence('figure-sum', { ...octoberTotals, parts: [355] }), snapshotFor(OCTOBER));
-    expect(one.passed).toBe(false);
-    const missing = await run(
-      figuresMatchTable,
-      evidence('figure-sum', { ...octoberTotals, section: 'Budget' }),
-      snapshotFor(OCTOBER),
-    );
-    expect(missing.passed).toBe(false);
-    expect(missing.reason).toMatch(/no section headed "Budget"/);
+  it('rejects a column that holds something other than figures', async () => {
+    const criterion = sampleCriterion(MODULE, 'm3-duration', {
+      evidenceKind: 'figure-sum',
+      params: { section: 'Session plan', column: 'Activity', totalPhrase: 'The module runs for' },
+    });
+    const result = await run(figuresMatchTable, evidence('figure-sum', moduleDuration), snapshotFor(MODULE), criterion);
+    expect(result.passed).toBe(false);
+    expect(result.reason).toMatch(/^The "Activity" column under "Session plan" has a cell that is not a figure/);
   });
 });
 
-describe('total-is-quoted', () => {
-  it('passes when the quoted passage states the total', async () => {
-    const result = await run(totalIsQuoted, evidence('figure-sum', octoberTotals), snapshotFor(OCTOBER));
-    expect(result).toMatchObject({ passed: true, reason: 'The quoted passage states the total of 365.' });
+describe('total-is-stated', () => {
+  it('passes a total in the row the rule names, or after the words it names', async () => {
+    const row = await run(totalIsStated, evidence('figure-sum', octoberTotals), snapshotFor(OCTOBER), totalsRule);
+    expect(row).toMatchObject({
+      passed: true,
+      reason: 'The deliverable gives 365 in the "Total" row under "Training delivered", the total the evidence states.',
+    });
+    const phrase = await run(totalIsStated, evidence('figure-sum', moduleDuration), snapshotFor(MODULE), durationRule);
+    expect(phrase).toMatchObject({
+      passed: true,
+      reason: 'The deliverable gives 180 after "The module runs for" under "Session plan", the total the evidence states.',
+    });
   });
 
-  it('rejects a total the quoted passage does not state', async () => {
+  it('rejects a total the deliverable does not state where the rule says, whatever the evidence quotes', async () => {
     const result = await run(
-      totalIsQuoted,
-      evidence('figure-sum', { ...octoberTotals, statedTotal: 355 }),
+      totalIsStated,
+      evidence('figure-sum', { ...octoberTotals, statedTotal: 400, quote: 'against a target of 400.' }),
       snapshotFor(OCTOBER),
+      totalsRule,
     );
-    expect(result).toMatchObject({ passed: false, reason: 'The quoted passage does not state the total of 355.' });
+    expect(result).toMatchObject({
+      passed: false,
+      reason: 'The evidence states a total of 400, but the deliverable gives 365 in the "Total" row under "Training delivered".',
+    });
+  });
+
+  it('rejects a total row or phrase the section does not have', async () => {
+    const noRow = sampleCriterion(OCTOBER, 'oct-totals', {
+      evidenceKind: 'figure-sum',
+      params: { section: 'Training delivered', column: 'Teachers trained', totalRow: 'Grand total' },
+    });
+    expect((await run(totalIsStated, evidence('figure-sum', octoberTotals), snapshotFor(OCTOBER), noRow)).reason).toBe(
+      'The table under "Training delivered" has no row labelled "Grand total", the total row this item\'s rule names.',
+    );
+    // The words are in the deliverable, but under "Summary", not the section the rule names.
+    const elsewhere = sampleCriterion(OCTOBER, 'oct-totals', {
+      evidenceKind: 'figure-sum',
+      params: { section: 'Training delivered', column: 'Teachers trained', totalPhrase: 'Training continued in' },
+    });
+    expect((await run(totalIsStated, evidence('figure-sum', octoberTotals), snapshotFor(OCTOBER), elsewhere)).reason).toBe(
+      'The words "Training continued in", which this item\'s rule says come just before the stated total, are not under "Training delivered".',
+    );
+  });
+
+  it('reads the first figure after the words, in the same sentence only', async () => {
+    const target = sampleCriterion(OCTOBER, 'oct-totals', {
+      evidenceKind: 'figure-sum',
+      params: { section: 'Training delivered', column: 'Teachers trained', totalPhrase: 'against a target of' },
+    });
+    const result = await run(totalIsStated, evidence('figure-sum', octoberTotals), snapshotFor(OCTOBER), target);
+    expect(result.reason).toBe(
+      'The evidence states a total of 365, but the deliverable gives 400 after "against a target of" under "Training delivered".',
+    );
+    const none = sampleCriterion(OCTOBER, 'oct-totals', {
+      evidenceKind: 'figure-sum',
+      params: { section: 'Training delivered', column: 'Teachers trained', totalPhrase: 'against a target of 400.' },
+    });
+    expect((await run(totalIsStated, evidence('figure-sum', octoberTotals), snapshotFor(OCTOBER), none)).reason).toBe(
+      'No figure follows "against a target of 400." in its sentence under "Training delivered".',
+    );
   });
 });
 
 describe('figures-add-up', () => {
-  it('passes figures that add up to the stated total', async () => {
-    const result = await run(figuresAddUp, evidence('figure-sum', moduleDuration), snapshotFor(MODULE));
-    expect(result).toMatchObject({ passed: true, reason: '30 + 45 + 40 + 45 + 20 = 180, the stated total.' });
+  it("passes when the deliverable's column adds up to the total it states", async () => {
+    const result = await run(figuresAddUp, evidence('figure-sum', moduleDuration), snapshotFor(MODULE), durationRule);
+    expect(result).toMatchObject({
+      passed: true,
+      reason: '30 + 45 + 40 + 45 + 20 = 180, the stated total after "The module runs for".',
+    });
   });
 
-  it('rejects figures that do not add up, naming the figures and both totals', async () => {
-    const result = await run(figuresAddUp, evidence('figure-sum', octoberTotals), snapshotFor(OCTOBER));
+  it("rejects a column that does not add up, naming the deliverable's figures and both totals", async () => {
+    const result = await run(figuresAddUp, evidence('figure-sum', octoberTotals), snapshotFor(OCTOBER), totalsRule);
     expect(result).toEqual({
       checkName: 'figures-add-up',
       passed: false,
       reason:
         'The "Teachers trained" figures under "Training delivered" add up to 355 (148 + 86 + 121), ' +
-        'not the stated total of 365.',
+        'not the stated total of 365 in the "Total" row.',
     });
   });
 
-  it('rejects evidence with no figures or no total', async () => {
-    const noParts = await run(figuresAddUp, evidence('figure-sum', { ...octoberTotals, parts: 'many' }), snapshotFor(OCTOBER));
-    const noTotal = await run(figuresAddUp, evidence('figure-sum', { ...octoberTotals, statedTotal: null }), snapshotFor(OCTOBER));
-    expect([noParts.passed, noTotal.passed]).toEqual([false, false]);
+  it("adds up the deliverable's column, not the figures the evidence gives", async () => {
+    // Figures and a total that add up between themselves do not help: the deliverable's do not.
+    const madeUp = evidence('figure-sum', { ...octoberTotals, parts: [148, 86, 131], statedTotal: 365 });
+    const result = await run(figuresAddUp, madeUp, snapshotFor(OCTOBER), totalsRule);
+    expect(result.passed).toBe(false);
+    expect(result.reason).toMatch(/add up to 355 \(148 \+ 86 \+ 121\), not the stated total of 365/);
   });
 });
 

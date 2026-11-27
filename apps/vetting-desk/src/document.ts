@@ -17,13 +17,18 @@ export function collapseSpaces(value: string): string {
 }
 
 /**
- * Where a quote appears in the text. The deliverables are hard-wrapped, so the quote matches when
- * it appears after runs of whitespace in both are collapsed to one space. The span is in the
+ * Where a quote first appears in the text. The deliverables are hard-wrapped, so the quote matches
+ * when it appears after runs of whitespace in both are collapsed to one space. The span is in the
  * original text. Returns null when the quote is blank or not in the text.
  */
 export function findQuote(text: string, quote: string): Span | null {
+  return findQuotes(text, quote)[0] ?? null;
+}
+
+/** Every place the quote appears in the text, in order and not overlapping, matched as findQuote does. */
+export function findQuotes(text: string, quote: string): Span[] {
   const needle = collapseSpaces(quote);
-  if (needle === '') return null;
+  if (needle === '') return [];
   const collapsed: string[] = [];
   const origin: number[] = [];
   let inSpace = false;
@@ -41,11 +46,14 @@ export function findQuote(text: string, quote: string): Span | null {
       inSpace = false;
     }
   }
-  const at = collapsed.join('').indexOf(needle);
-  if (at < 0) return null;
-  const start = origin[at];
-  const last = origin[at + needle.length - 1];
-  return start === undefined || last === undefined ? null : { start, end: last + 1 };
+  const haystack = collapsed.join('');
+  const spans: Span[] = [];
+  for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + needle.length)) {
+    const start = origin[at];
+    const last = origin[at + needle.length - 1];
+    if (start !== undefined && last !== undefined) spans.push({ start, end: last + 1 });
+  }
+  return spans;
 }
 
 export interface Section {
@@ -119,24 +127,48 @@ export interface TableColumn {
   values: number[];
 }
 
+/** A Markdown table: its heading cells and its body rows, each row as its cells. */
+export interface Table {
+  header: string[];
+  rows: string[][];
+}
+
+/** Every Markdown table in a section, subsections included. */
+export function tablesIn(text: string, section: Section): Table[] {
+  const lines = text.slice(section.bodyStart, section.end).split('\n');
+  const tables: Table[] = [];
+  let block: string[][] = [];
+  const flush = () => {
+    const [header, separator, ...rows] = block;
+    if (header !== undefined && separator !== undefined && separator.every((cell) => /^:?-+:?$/.test(cell))) {
+      tables.push({ header, rows });
+    }
+    block = [];
+  };
+  for (const line of lines) {
+    if (line.trim().startsWith('|')) block.push(cellsOf(line));
+    else flush();
+  }
+  flush();
+  return tables;
+}
+
+/** True when two labels, such as a heading and a rule param, are the same, ignoring case and spacing. */
+export function sameLabel(a: string, b: string): boolean {
+  return collapseSpaces(a).toLowerCase() === collapseSpaces(b).toLowerCase();
+}
+
+/** The position of the column headed `name` in the table, ignoring case and spacing, or -1. */
+export function columnIndex(table: Table, name: string): number {
+  return table.header.findIndex((cell) => sameLabel(cell, name));
+}
+
 /**
  * The numeric columns of every Markdown table in a section. Rows whose first cell reads "Total"
  * are left out, since they are what the figures should add up to.
  */
 export function numericColumns(text: string, section: Section): TableColumn[] {
-  const lines = text.slice(section.bodyStart, section.end).split('\n');
-  const columns: TableColumn[] = [];
-  let table: string[][] = [];
-  const flush = () => {
-    columns.push(...columnsOf(table));
-    table = [];
-  };
-  for (const line of lines) {
-    if (line.trim().startsWith('|')) table.push(cellsOf(line));
-    else flush();
-  }
-  flush();
-  return columns;
+  return tablesIn(text, section).flatMap(columnsOf);
 }
 
 function cellsOf(line: string): string[] {
@@ -148,11 +180,7 @@ function cellsOf(line: string): string[] {
     .map((cell) => collapseSpaces(cell));
 }
 
-function columnsOf(table: string[][]): TableColumn[] {
-  const [header, separator, ...rows] = table;
-  if (header === undefined || separator === undefined || !separator.every((cell) => /^:?-+:?$/.test(cell))) {
-    return [];
-  }
+function columnsOf({ header, rows }: Table): TableColumn[] {
   const body = rows.filter((row) => !/^total$/i.test(row[0] ?? ''));
   if (body.length === 0) return [];
   const columns: TableColumn[] = [];
@@ -178,10 +206,29 @@ export function matchingColumn(text: string, section: Section, parts: readonly n
   );
 }
 
-/** True when the passage contains the number as a whole figure ("365", "1,250"), not inside another. */
-export function mentionsFigure(passage: string, figure: number): boolean {
-  const figures = passage.match(/\d[\d,]*(\.\d+)?/g) ?? [];
-  return figures.some((found) => parseFigure(found.replace(/[,.]$/, '')) === figure);
+/** The first section, below the title, with a table column whose figures are exactly `parts`. */
+export function findColumnWithFigures(
+  text: string,
+  parts: readonly number[],
+): { section: Section; column: TableColumn } | undefined {
+  for (const section of sectionsOf(text)) {
+    if (section.level === 1) continue;
+    const column = matchingColumn(text, section, parts);
+    if (column !== undefined) return { section, column };
+  }
+  return undefined;
+}
+
+/**
+ * The first figure after the span, in the same sentence: the rest of the text up to a full stop,
+ * question or exclamation mark followed by a space, or up to a blank line. Null when there is none.
+ */
+export function figureAfter(text: string, span: Span, end = text.length): number | null {
+  const rest = text.slice(span.end, end);
+  const stop = /[.!?](?=\s|$)|\n[ \t]*\n/.exec(rest);
+  const sentence = stop === null ? rest : rest.slice(0, stop.index);
+  const found = /\d[\d,]*(\.\d+)?/.exec(sentence);
+  return found === null ? null : parseFigure(found[0].replace(/,$/, ''));
 }
 
 const MONTHS = [
