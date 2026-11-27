@@ -72,7 +72,7 @@ describe('JobList', () => {
     await screen.findByRole('table', { name: 'Jobs' });
 
     expect(bodyRows()).toEqual([
-      ['job-report', 'Sample monthly report', '◑In review'],
+      ['job-report', 'Sample monthly report', '◆In review'],
       ['job-module', 'Sample training module', '●Done'],
       ['job-draft', 'Sample draft job', '○Draft'],
     ]);
@@ -107,7 +107,7 @@ describe('JobList', () => {
 
     await user.tab();
     await user.keyboard('{Enter}');
-    expect(bodyRows().map((row) => row[2])).toEqual(['○Draft', '◑In review', '●Done']);
+    expect(bodyRows().map((row) => row[2])).toEqual(['○Draft', '◆In review', '●Done']);
     expect(screen.getByRole('columnheader', { name: /^Title/ }).hasAttribute('aria-sort')).toBe(
       false,
     );

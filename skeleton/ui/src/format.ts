@@ -24,9 +24,12 @@ export function formatDateTime(iso: string): string {
   return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
 }
 
-/** Long ids (such as UUIDs) shortened to their first 8 characters for display. */
+/**
+ * Generated ids (such as 36-character UUIDs) shortened to their first 8
+ * characters for display. Readable ids up to 24 characters stay whole.
+ */
 export function shortId(id: string): string {
-  return id.length > 12 ? id.slice(0, 8) : id;
+  return id.length > 24 ? id.slice(0, 8) : id;
 }
 
 /**

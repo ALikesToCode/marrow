@@ -92,7 +92,7 @@ describe('JobDetail', () => {
     expect(
       await screen.findByRole('heading', { level: 2, name: 'Sample monthly report' }),
     ).toBeDefined();
-    expect(headerStatus()).toBe('Status: ◑In review');
+    expect(headerStatus()).toBe('Status: ◆In review');
     expect(screen.getByText(/^Last updated:/)).toBeDefined();
     expect(screen.getByRole('group', { name: 'Acting as' })).toBeDefined();
     expect(screen.getByText('job-report')).toBeDefined();

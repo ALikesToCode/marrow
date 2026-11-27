@@ -6,8 +6,8 @@ export type BadgeStatus = JobStatus | ClaimStatus | CriterionStatus;
 
 const ICONS: Record<BadgeStatus, string> = {
   draft: '○',
-  running: '◔',
-  in_review: '◑',
+  running: '↻',
+  in_review: '◆',
   done: '●',
   submitted: '…',
   rejected_by_check: '✗',
