@@ -67,21 +67,27 @@ describe('a claim of another evidence kind than its criterion takes', () => {
   it('is refused through the CLI, and status still exits 1 because the tests fail', async () => {
     const claim = await cli('claim', 'negative-prices', 'tests', '--kind', 'files-changed', '--files', 'src/price.js,test/price.test.js');
     expect(claim.code).toBe(EXIT_SERVER);
-    expect(claim.err).toMatch(/EVIDENCE_KIND_NOT_ALLOWED/);
+    expect(claim.out).toBe('');
+    expect(claim.err).toBe(
+      'Refused: criterion tests ("The tests pass.") takes tests-pass evidence only, not files-changed. The developer chose ' +
+        'what proves it, so no claim of another kind is stored or checked. Leave out --kind to claim it with tests-pass. ' +
+        '(EVIDENCE_KIND_NOT_ALLOWED)\n',
+    );
 
     const status = await cli('status', 'negative-prices');
     expect(status.code).toBe(EXIT_NEEDS_WORK);
     expect(status.err).toMatch(/^Criterion tests was rejected by a check: Ran `node --test`/);
   });
 
-  it("leaves a claim of the criterion's own kind to its checks", async () => {
-    const files = await cli('claim', 'negative-prices', 'files', '--kind', 'files-changed', '--files', 'src/price.js,test/price.test.js');
-    // The seed's files claim is still waiting for review, so this one is refused as pending.
+  it("claims with the criterion's own kind when --kind is left out, and leaves the claim to its checks", async () => {
+    const tests = await cli('claim', 'negative-prices', 'tests', '--json');
+    expect(tests.code).toBe(EXIT_NEEDS_WORK);
+    expect(JSON.parse(tests.out)).toMatchObject({ status: 'rejected_by_check', evidence: { evidenceKind: 'tests-pass' } });
+    expect(tests.err).toMatch(/^Rejected: Ran `node --test` in a fresh clone/);
+    // The seed's files claim is still waiting for review, so a second one is refused as pending.
+    const files = await cli('claim', 'negative-prices', 'files', '--files', 'src/price.js,test/price.test.js');
     expect(files.code).toBe(EXIT_SERVER);
     expect(files.err).toMatch(/CLAIM_PENDING/);
-    const tests = await cli('claim', 'negative-prices', 'tests', '--kind', 'tests-pass');
-    expect(tests.code).toBe(EXIT_NEEDS_WORK);
-    expect(tests.out).toContain('test-command-passes: FAILED');
     expect((await cli('status', 'truncate-helper')).code).toBe(EXIT_OK);
   });
 });

@@ -57,6 +57,22 @@ describe('the MCP server', () => {
     expect(list.structuredContent?.['tasks']).toHaveLength(3);
     const task = await call('get_task', { taskId: 'slug-max-length' });
     expect(task.text).toContain('Files the change must touch: src/slug.js, test/slug.test.js, README.md');
+    expect(task.text).toContain('2. [files] The change touches src/slug.js, test/slug.test.js and README.md, and the agent lists exactly the files it changed.\n   proved by: files-changed');
+  });
+
+  it("claims with the criterion's own kind when kind is left out, and refuses another kind plainly", async () => {
+    const own = await call('submit_claim', { taskId: 'negative-prices', criterionId: '1' });
+    expect(own.structuredContent).toMatchObject({ criterionId: 'tests', status: 'rejected_by_check' });
+    expect(own.text).toContain('test-command-passes: FAILED');
+
+    const other = await call('submit_claim', { taskId: 'negative-prices', criterionId: 'tests', kind: 'files-changed', files: ['src/price.js', 'test/price.test.js'] });
+    expect(other.isError).toBe(true);
+    expect(other.text).toBe(
+      'Refused: criterion tests ("The tests pass.") takes tests-pass evidence only, not files-changed. The developer chose ' +
+        'what proves it, so no claim of another kind is stored or checked. Leave out kind, or pass "tests-pass". (EVIDENCE_KIND_NOT_ALLOWED)',
+    );
+    const status = await call('get_status', { taskId: 'negative-prices' });
+    expect(status.structuredContent).toMatchObject({ clear: false });
   });
 
   it('returns a claim with failing tests as rejected, with the reason', async () => {

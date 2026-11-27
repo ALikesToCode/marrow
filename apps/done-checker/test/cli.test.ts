@@ -43,7 +43,7 @@ describe('marrow-done', () => {
     const show = await cli('show', 'negative-prices');
     expect(show.code).toBe(EXIT_OK);
     expect(show.out).toContain('Test command: node --test');
-    expect(show.out).toContain('1. [tests] The tests pass.');
+    expect(show.out).toContain('1. [tests] The tests pass.\n   proved by: tests-pass\n   rejected by a check');
   });
 
   it('exits 1 with the reason when a check rejects a claim that the tests pass', async () => {
@@ -91,8 +91,11 @@ describe('marrow-done', () => {
 
   it('exits 2 on a wrong command line', async () => {
     expect((await cli()).code).toBe(EXIT_USAGE);
-    expect((await cli('claim', 'truncate-helper', 'tests')).err).toMatch(/--kind must be one of/);
+    expect((await cli('claim', 'truncate-helper', 'tests', '--kind', 'bogus')).err).toMatch(/--kind must be one of/);
     expect((await cli('claim', 'truncate-helper', 'files', '--kind', 'files-changed')).err).toMatch(/needs --files/);
+    // With no --kind, the claim takes the criterion's own kind, files-changed here.
+    const noFiles = await cli('claim', 'truncate-helper', 'files');
+    expect([noFiles.code, noFiles.err]).toEqual([EXIT_USAGE, expect.stringMatching(/^A files-changed claim needs --files/)]);
     expect((await cli('show', '--bogus')).code).toBe(EXIT_USAGE);
   });
 

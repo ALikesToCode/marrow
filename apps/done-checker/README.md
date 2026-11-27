@@ -177,13 +177,16 @@ The CLI talks to a running server. It always acts as the coding agent.
 ```sh
 node apps/done-checker/bin/marrow-done.js list
 node apps/done-checker/bin/marrow-done.js show <task>
-node apps/done-checker/bin/marrow-done.js claim <task> <criterion> --kind <kind> [options]
+node apps/done-checker/bin/marrow-done.js claim <task> <criterion> [--kind <kind>] [options]
 node apps/done-checker/bin/marrow-done.js status <task>
 ```
 
-`<criterion>` is a criterion id or its number (1 for the first). The kinds are `tests-pass`,
-`build-passes` and `files-changed`. Claim options:
+`<criterion>` is a criterion id or its number (1 for the first). Each criterion takes one kind of
+evidence, `tests-pass`, `build-passes` or `files-changed`, which the developer chose and `show`
+prints as "proved by". Claim options:
 
+- `--kind <kind>`: the evidence kind. Leave it out to claim with the kind the criterion takes. The
+  server refuses any other kind before any check runs, and the CLI says so and exits 3.
 - `--files <paths>`: the files you changed, comma-separated. Needed for `files-changed`, and you can
   repeat it.
 - `--note <text>`: a short note for the developer.
@@ -195,16 +198,16 @@ Exit codes:
 
 | Code | Meaning                                                                                       |
 | ---- | --------------------------------------------------------------------------------------------- |
-| 0    | All clear: every criterion has a claim that passed its checks and is waiting for review, or was accepted. |
+| 0    | All clear: every criterion has a claim of the kind it takes that passed its checks and is waiting for review, or was accepted. |
 | 1    | Needs work: a claim was rejected by a check or returned by the developer, or a criterion has no claim. The first reason is printed on stderr. |
 | 2    | Usage error.                                                                                  |
-| 3    | The server could not be reached or refused the request.                                       |
+| 3    | The server could not be reached or refused the request, such as a claim of another kind than the criterion takes (`EVIDENCE_KIND_NOT_ALLOWED`). |
 
 Exit 0 does not mean the task is done. It means that nothing is left for the agent to fix right
 now. A false claim looks like this:
 
 ```text
-$ marrow-done claim negative-prices tests --kind tests-pass --exit-code 0
+$ marrow-done claim negative-prices tests --exit-code 0
 Claim 836dcf60-… for criterion tests: rejected by a check.
 - test-command-passes: FAILED
     Ran `node --test` in a fresh clone of commit b0dd34834fc6, the repository's HEAD: exit code 1, so the claim is rejected.
@@ -220,11 +223,21 @@ $ echo $?
 1
 ```
 
+Offering the right file list as proof that the tests pass does not get past the test run:
+
+```text
+$ marrow-done claim negative-prices tests --kind files-changed --files src/price.js,test/price.test.js
+Refused: criterion tests ("The tests pass.") takes tests-pass evidence only, not files-changed. The developer chose what proves it, so no claim of another kind is stored or checked. Leave out --kind to claim it with tests-pass. (EVIDENCE_KIND_NOT_ALLOWED)
+$ echo $?
+3
+```
+
 ### Wiring the CLI into an agent hook
 
 Most coding agents can run a command when they stop or before they report a task complete. Point
 that hook at `marrow-done status`, so the agent cannot finish while a claim is rejected, returned or
-missing:
+missing. Status reads each criterion's latest claim, and the server takes a claim only of the kind
+the developer set for its criterion, so a passing file check cannot stand in for a failing test run:
 
 ```sh
 #!/bin/sh
@@ -233,6 +246,7 @@ node /path/to/marrow/apps/done-checker/bin/marrow-done.js status "$MARROW_TASK" 
 status=$?
 # 0: nothing for the agent to fix; a developer reviews the claims.
 # 1: the reason is already on stderr; tell the agent to keep working.
+# 3: the server could not be reached or refused (an unknown task id, say); the reason is on stderr too.
 # Map the exit code to whatever your agent's hook treats as "block" (often 2).
 [ "$status" -eq 0 ] && exit 0
 exit 2
@@ -248,8 +262,8 @@ with no claims reports exit 1, "no claim yet".
 | Tool           | What it does                                                                              |
 | -------------- | ----------------------------------------------------------------------------------------- |
 | `list_tasks`   | Lists the tasks with their status.                                                        |
-| `get_task`     | Returns one task: what to change, the commands, the named files and the criteria.         |
-| `submit_claim` | Claims a criterion with one kind of evidence. Returns the check results, or the rejection reason. |
+| `get_task`     | Returns one task: what to change, the commands, the named files, and the criteria with the evidence kind each takes. |
+| `submit_claim` | Claims a criterion with the evidence kind it takes (leave `kind` out). Returns the check results, or the rejection reason. |
 | `get_status`   | Says whether anything is left for the agent to fix, with the reasons.                     |
 
 There is no verdict tool. Every tool description tells the agent that a developer reviews every
@@ -278,7 +292,8 @@ and the MCP server always send the agent role, which the gate never lets record 
 When the checks reject a claim, `submit_claim` returns status `rejected_by_check` and each check's
 reason, for example "The change does not touch README.md, which the task names." The tool call
 itself succeeds. It returns an error result only when the request fails, for example when a task
-does not exist or the server cannot be reached.
+does not exist, the server cannot be reached, or `kind` names another kind than the criterion takes.
+That refusal says which kind the criterion takes, and nothing is stored.
 
 The CLI and the MCP server run under plain Node (22.18 or later) and need the server running.
 

@@ -43,12 +43,30 @@ export interface TaskStatus {
   problems: string[];
 }
 
+/** The evidence kind a criterion takes, as its rule names it. */
+export function kindText(criterion: Criterion): string {
+  return criterion.rule?.evidenceKind ?? 'no kind named, so every check rejects a claim on it';
+}
+
+/**
+ * Why the server refused a claim of another kind than the criterion takes
+ * (EVIDENCE_KIND_NOT_ALLOWED), with `how` to claim it right.
+ */
+export function kindRefusal(criterion: Criterion, given: string, how: (kind: string) => string): string {
+  const takes = criterion.rule?.evidenceKind;
+  const fix = takes === undefined ? '' : ` ${how(takes)}`;
+  return (
+    `Refused: criterion ${criterion.id} ("${criterion.wording}") takes ${takes ?? 'another'} evidence only, not ${given}. ` +
+    `The developer chose what proves it, so no claim of another kind is stored or checked.${fix} (EVIDENCE_KIND_NOT_ALLOWED)`
+  );
+}
+
 export function taskStatus(task: JobState): TaskStatus {
   const lines: string[] = [];
   const problems: string[] = [];
   task.criteria.forEach((criterion, index) => {
     const claim = currentClaim(criterion);
-    const label = `${index + 1}. [${criterion.id}] ${criterion.wording}`;
+    const label = `${index + 1}. [${criterion.id}] ${criterion.wording}\n   proved by: ${kindText(criterion)}`;
     if (claim === undefined) {
       lines.push(`${label}\n   no claim yet`);
       problems.push(`Criterion ${criterion.id} has no claim yet.`);

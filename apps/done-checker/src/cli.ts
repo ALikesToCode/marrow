@@ -7,7 +7,8 @@
 //   1  something needs work: a check rejected a claim, a developer returned one, or a criterion
 //      has no claim yet; the reason is printed
 //   2  the command line was wrong
-//   3  the server could not be reached or refused the request
+//   3  the server could not be reached or refused the request, such as a claim of another
+//      evidence kind than the criterion takes
 
 import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
@@ -16,7 +17,7 @@ import { DoneCheckerClient, ServerError, configFromEnv } from './client.ts';
 import type { ClientConfig } from './client.ts';
 import { EVIDENCE_KINDS, isEvidenceKind, normalisePath } from './evidence.ts';
 import { tailOf } from './executor.ts';
-import { claimIsClear, formatClaim, formatTask, formatTaskLine, taskStatus } from './report.ts';
+import { claimIsClear, formatClaim, formatTask, formatTaskLine, kindRefusal, taskStatus } from './report.ts';
 
 export const EXIT_OK = 0;
 export const EXIT_NEEDS_WORK = 1;
@@ -28,13 +29,15 @@ export const USAGE = `marrow-done: check a coding agent's done claims against th
 Usage:
   marrow-done list
   marrow-done show <task>
-  marrow-done claim <task> <criterion> --kind <kind> [options]
+  marrow-done claim <task> <criterion> [--kind <kind>] [options]
   marrow-done status <task>
 
-<criterion> is a criterion id or its number (1 for the first).
-Kinds: ${EVIDENCE_KINDS.join(', ')}.
+<criterion> is a criterion id or its number (1 for the first). Each criterion takes one kind of
+evidence, set by the developer and shown by "show": ${EVIDENCE_KINDS.join(', ')}.
 
 Claim options:
+  --kind <kind>          the evidence kind; leave it out to use the one the criterion takes. The
+                         server refuses any other kind (EVIDENCE_KIND_NOT_ALLOWED, exit code 3).
   --files <paths>        files you changed, comma-separated (files-changed claims; repeatable)
   --note <text>          a short note for the developer
   --exit-code <n>        the exit code you saw when you ran the command yourself
@@ -125,10 +128,22 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         if (taskId === undefined || criterionRef === undefined || rest.length !== 2) {
           return usage(io, 'claim needs a task id and a criterion.');
         }
-        const evidence = await evidenceFrom(values);
+        if (values.kind !== undefined && !isEvidenceKind(values.kind)) return usage(io, `--kind must be one of: ${EVIDENCE_KINDS.join(', ')}.`);
+        const { criterion } = await client.getCriterion(taskId, criterionRef);
+        const kind = values.kind ?? criterion.rule?.evidenceKind;
+        if (kind === undefined) return usage(io, `Criterion ${criterion.id} names no evidence kind, so give one with --kind.`);
+        const evidence = await evidenceFrom(kind, values);
         if (typeof evidence === 'string') return usage(io, evidence);
-        const { criterion, claim } = await client.submitClaim(taskId, criterionRef, evidence);
-        print(formatClaim(criterion, claim), claim);
+        let submitted;
+        try {
+          submitted = await client.submitClaim(taskId, criterion, evidence);
+        } catch (thrown: unknown) {
+          if (!(thrown instanceof ServerError) || thrown.code !== 'EVIDENCE_KIND_NOT_ALLOWED') throw thrown;
+          io.stderr(kindRefusal(criterion, kind, (takes) => `Leave out --kind to claim it with ${takes}.`));
+          return EXIT_SERVER;
+        }
+        const { claim } = submitted;
+        print(formatClaim(submitted.criterion, claim), claim);
         if (claimIsClear(claim)) return EXIT_OK;
         const reason = claim.checkResults.find((result) => !result.passed)?.reason ?? 'The checks did not pass.';
         io.stderr(`Rejected: ${reason.split('\n')[0] ?? reason}`);
@@ -147,23 +162,21 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
 }
 
 type ClaimFlags = {
-  kind?: string | undefined;
   files?: string[] | undefined;
   note?: string | undefined;
   'exit-code'?: string | undefined;
   'output-file'?: string | undefined;
 };
 
-/** Builds the claim's evidence from the flags, or returns what is wrong with them. */
-async function evidenceFrom(flags: ClaimFlags): Promise<Evidence | string> {
-  if (!isEvidenceKind(flags.kind)) return `--kind must be one of: ${EVIDENCE_KINDS.join(', ')}.`;
+/** Builds evidence of `kind` from the flags, or returns what is wrong with them. */
+async function evidenceFrom(kind: string, flags: ClaimFlags): Promise<Evidence | string> {
   const payload: Record<string, unknown> = {};
   if (flags.note !== undefined) payload['note'] = flags.note;
-  if (flags.kind === 'files-changed') {
+  if (kind === 'files-changed') {
     const files = (flags.files ?? []).flatMap((value) => value.split(',')).map(normalisePath).filter((f) => f !== '');
     if (files.length === 0) return 'A files-changed claim needs --files with the files you changed.';
     payload['files'] = files;
-    return { evidenceKind: flags.kind, payload };
+    return { evidenceKind: kind, payload };
   }
   if (flags.files !== undefined) return '--files belongs to files-changed claims only.';
   if (flags['exit-code'] !== undefined) {
@@ -177,7 +190,7 @@ async function evidenceFrom(flags: ClaimFlags): Promise<Evidence | string> {
       return `Could not read --output-file ${flags['output-file']}.`;
     }
   }
-  return { evidenceKind: flags.kind, payload };
+  return { evidenceKind: kind, payload };
 }
 
 function usage(io: CliIo, problem: string): number {

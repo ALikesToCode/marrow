@@ -69,17 +69,23 @@ export class DoneCheckerClient {
     return this.#request<JobState>('GET', `/jobs/${encodeURIComponent(taskId)}`);
   }
 
-  /**
-   * Submits a claim for one criterion, named by its id or its number (1 for the first). The server
-   * runs the checks before it stores the claim; the stored claim, with its check results, is returned.
-   */
-  async submitClaim(taskId: string, criterionRef: string, evidence: Evidence): Promise<SubmittedClaim> {
-    const before = await this.getTask(taskId);
-    const criterion = findCriterion(before, criterionRef);
+  /** A task and one of its criteria, named by its id or its number (1 for the first). */
+  async getCriterion(taskId: string, criterionRef: string): Promise<{ task: JobState; criterion: Criterion }> {
+    const task = await this.getTask(taskId);
+    const criterion = findCriterion(task, criterionRef);
     if (criterion === undefined) {
-      const known = before.criteria.map((c, i) => `${i + 1} (${c.id})`).join(', ');
+      const known = task.criteria.map((c, i) => `${i + 1} (${c.id})`).join(', ');
       throw new ServerError('CRITERION_NOT_FOUND', 404, `Task ${taskId} has no criterion "${criterionRef}". Its criteria are: ${known}.`);
     }
+    return { task, criterion };
+  }
+
+  /**
+   * Submits a claim for one criterion, from getCriterion. The server refuses evidence of another
+   * kind than the criterion's rule names (EVIDENCE_KIND_NOT_ALLOWED), and runs the checks before it
+   * stores the claim; the stored claim, with its check results, is returned.
+   */
+  async submitClaim(taskId: string, criterion: Pick<Criterion, 'id' | 'wording'>, evidence: Evidence): Promise<SubmittedClaim> {
     const created = await this.#request<{ claimId: string }>('POST', `/jobs/${encodeURIComponent(taskId)}/claims`, {
       criterionId: criterion.id,
       criterionWording: criterion.wording,
