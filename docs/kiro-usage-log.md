@@ -77,3 +77,14 @@ Kiro produced, what was changed afterwards and why.
 
 - No Kiro session: a one-line test prompt still returns `MONTHLY_REQUEST_COUNT` on the GitHub-linked
   account, so the hackathon credits have not been redeemed.
+- Tasks 14 to 32 (`@marrow/server` and `@marrow/ui`) were implemented outside Kiro while the account
+  is at its limit, following Kiro's `design.md` and `tasks.md`; the task boxes are ticked. Nothing under
+  `.kiro/` was written outside Kiro apart from those ticks. Server: three storage adapters with one
+  shared contract suite, the check runner, the seed loader and the HTTP routes, 169 tests. UI: the API
+  client, polling hooks, the review screens and a plain stylesheet, 85 tests. A throwaway run of the UI
+  client against the real server confirmed the contract: an agent's own verdict and a return without
+  a reason are refused, a false quote is rejected by a check, and rewording a criterion retires its
+  claims.
+- Gaps in core found while building the server, left for the next core change: `recordVerdict` and
+  `completeRun` do not refuse a done job (the server refuses it), evidence kinds are looked up with
+  `in`, and the scripted runner re-submits criteria that are already accepted.
