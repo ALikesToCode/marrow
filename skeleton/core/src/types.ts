@@ -233,10 +233,18 @@ export interface AppDefinition {
 export type ListEntry = { id: Id; createdAt: IsoTimestamp };
 
 export interface StorageAdapter {
+  /**
+   * Appends `events` as one atomic batch, at sequence numbers from `expectedSeq`. Returns CONFLICT,
+   * writing nothing, unless the log holds exactly `expectedSeq` events and, when
+   * `expectedLastEventId` is given, its last event has that id. The id catches a log that was
+   * replaced since it was read (a demo reset) and has the same length again. Pass null for a new
+   * log.
+   */
   appendBatch(
     jobId: Id,
     events: JobEvent[],
     expectedSeq: number,
+    expectedLastEventId?: Id | null,
   ): Promise<Result<void, AppError>>;
 
   readEvents(jobId: Id): Promise<Result<JobEvent[], AppError>>;

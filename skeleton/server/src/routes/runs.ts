@@ -1,9 +1,9 @@
 import type { Hono } from 'hono';
-import { applyEvent, completeRun, criterionNeedsClaim, err, ok, startRun } from '@marrow/core';
+import { completeRun, criterionNeedsClaim, err, ok, startRun } from '@marrow/core';
 import type { AppError, ClaimInput, Id, JobState, Result } from '@marrow/core';
 import { submitClaimWithChecks } from '../claim-intake';
 import { errorResponse } from '../http-errors';
-import { loadJob, withConflictRetry } from '../job-store';
+import { appendToJob, loadJob, withConflictRetry } from '../job-store';
 import type { ServerDeps, ServerEnv } from '../job-store';
 import { describeThrown, readOnlyCopy } from '../plain-data';
 import { parseClaimInput } from '../request-validation';
@@ -40,9 +40,7 @@ export async function runAgent(deps: ServerDeps, jobId: Id): Promise<RunOutcome>
     if (!loaded.ok) return loaded;
     const command = startRun(loaded.value.state, deps.newId(), deps.now(), { staleRunAfterMs: deps.staleRunAfterMs });
     if (!command.ok) return command;
-    const appended = await deps.storage.appendBatch(jobId, command.value, loaded.value.seq);
-    if (!appended.ok) return appended;
-    return applyEvent(loaded.value.state, command.value[0]);
+    return appendToJob(deps.storage, jobId, loaded.value, command.value);
   });
   if (!started.ok) return { kind: 'not-started', error: started.error };
 
@@ -76,9 +74,7 @@ export async function runAgent(deps: ServerDeps, jobId: Id): Promise<RunOutcome>
     if (loaded.value.state.runStartedAt !== started.value.runStartedAt) return ok(loaded.value.state);
     const command = completeRun(loaded.value.state, failure?.message ?? null, deps.newId(), deps.now());
     if (!command.ok) return command;
-    const appended = await deps.storage.appendBatch(jobId, command.value, loaded.value.seq);
-    if (!appended.ok) return appended;
-    return applyEvent(loaded.value.state, command.value[0]);
+    return appendToJob(deps.storage, jobId, loaded.value, command.value);
   }, ['CONFLICT', 'STORAGE_ERROR']);
   if (!completed.ok) {
     const message = `the run could not be recorded as finished: ${completed.error.message}`;

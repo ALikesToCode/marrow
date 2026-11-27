@@ -29,7 +29,17 @@ export const SCHEMA_SQL = SCHEMA_STATEMENTS.map((statement) => `${statement};`).
 export const SQL = {
   insertEvent:
     'INSERT INTO events (job_id, seq, kind, payload, occurred_at) VALUES (?, ?, ?, ?, ?)',
-  countEvents: 'SELECT COUNT(*) AS n FROM events WHERE job_id = ?',
+  /**
+   * The first insert of a batch, guarded: its `seq` is NULL, which `NOT NULL` refuses, unless the
+   * log holds exactly `expectedSeq` events and the last has the expected id (or none is given).
+   * The guard runs inside the insert, so a batch checks the log in the same transaction that
+   * writes it. Values: jobId, jobId, expectedSeq, lastEventId, jobId, expectedSeq - 1,
+   * lastEventId, seq, kind, payload, occurredAt.
+   */
+  guardedInsertEvent: `INSERT INTO events (job_id, seq, kind, payload, occurred_at)
+SELECT ?, CASE WHEN (SELECT COUNT(*) FROM events WHERE job_id = ?) = ?
+  AND (? IS NULL OR (SELECT json_extract(payload, '$.id') FROM events WHERE job_id = ? AND seq = ?) = ?)
+  THEN ? END, ?, ?, ?`,
   readEvents: 'SELECT payload FROM events WHERE job_id = ? ORDER BY seq ASC',
   listJobs:
     'SELECT job_id, occurred_at FROM events WHERE seq = 0 ORDER BY occurred_at ASC, job_id ASC',
@@ -37,6 +47,29 @@ export const SQL = {
   setMeta: 'INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)',
   getMeta: 'SELECT value FROM meta WHERE key = ?',
 } as const;
+
+/** The values for `SQL.guardedInsertEvent`, from the first row of a batch. */
+export function guardedRow(
+  row: [string, number, string, string, string],
+  expectedLastEventId: string | null,
+): unknown[] {
+  const [jobId, seq, kind, payload, occurredAt] = row;
+  return [jobId, jobId, seq, expectedLastEventId, jobId, seq - 1, expectedLastEventId, seq, kind, payload, occurredAt];
+}
+
+/**
+ * True when a thrown error is the guard of `SQL.guardedInsertEvent` refusing the batch: the log
+ * changed since it was read. node:sqlite and D1 both report "NOT NULL constraint failed: events.seq".
+ */
+export function isSequenceGuardFailure(thrown: unknown): boolean {
+  for (let current: unknown = thrown, depth = 0; current != null && depth < 4; depth++) {
+    const message = typeof current === 'string' ? current : (current as { message?: unknown }).message;
+    if (typeof message === 'string' && message.includes('NOT NULL constraint failed: events.seq')) return true;
+    if (typeof current !== 'object') return false;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
 
 /** The column values for one event row, in `SQL.insertEvent` order. */
 export function eventRow(

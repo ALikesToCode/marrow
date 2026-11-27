@@ -67,7 +67,7 @@ export async function appendSeedJobs(
   const loaded: Id[] = [];
   const alreadyPresent: Id[] = [];
   for (const job of seedJobs) {
-    const appended = await storage.appendBatch(job.jobId, job.events, 0);
+    const appended = await storage.appendBatch(job.jobId, job.events, 0, null);
     if (appended.ok) loaded.push(job.jobId);
     else if (appended.error.code === 'CONFLICT') alreadyPresent.push(job.jobId);
     else return appended;

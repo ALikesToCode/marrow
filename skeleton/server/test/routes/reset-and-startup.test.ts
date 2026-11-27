@@ -52,6 +52,45 @@ describe('POST /reset', () => {
     expect((await call(app, 'GET', `/jobs/${created.id}`)).status).toBe(200);
   });
 
+  it('refuses a write whose state was read before a reset, so the re-seeded log stays readable', async () => {
+    // A seed claim waiting for review, whose id changes on every reset.
+    const seed = stubSeed();
+    seed.jobs[0]!.claims!.push({
+      criterionId: 'seed-c2',
+      criterionWording: 'The report lists every session.',
+      submitterIdentity: 'scripted-agent',
+      evidence: goodEvidence(),
+    });
+    const appDef = stubApp({ seedDefinition: seed });
+    const storage = new MemoryAdapter();
+    const { app } = await makeServer({ storage, appDef, demo: true });
+    const before = (await call(app, 'GET', `/jobs/${SEED_JOB_ID}`)).body;
+    const waiting = before.criteria[1].claims[0];
+    expect(waiting.status).toBe('awaiting_review');
+
+    // The verdict request reads the job, then a reset lands before its append.
+    const append = storage.appendBatch.bind(storage);
+    let raced = false;
+    storage.appendBatch = async (jobId, events, expectedSeq, lastEventId) => {
+      if (!raced && events.some((event) => event.kind === 'verdict-recorded')) {
+        raced = true;
+        const reset = await call(app, 'POST', '/reset', { as: REVIEWER });
+        expect(reset.status).toBe(200);
+      }
+      return append(jobId, events, expectedSeq, lastEventId);
+    };
+    const verdict = await call(app, 'POST', `/jobs/${SEED_JOB_ID}/claims/${waiting.id}/verdict`, {
+      as: REVIEWER,
+      body: { decision: 'accept' },
+    });
+    expect(raced).toBe(true);
+    // Retried against the re-seeded job, where that claim no longer exists.
+    expect([verdict.status, verdict.body.error.code]).toEqual([404, 'CLAIM_NOT_FOUND']);
+    const after = await call(app, 'GET', `/jobs/${SEED_JOB_ID}`);
+    expect(after.status).toBe(200);
+    expect(after.body.criteria[1].claims.map((claim: { status: string }) => claim.status)).toEqual(['awaiting_review']);
+  });
+
   it('responds 500 with the reason when a step fails', async () => {
     const storage = new MemoryAdapter();
     const { app } = await makeServer({ storage, demo: true });

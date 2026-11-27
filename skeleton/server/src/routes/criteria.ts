@@ -2,7 +2,7 @@ import type { Hono } from 'hono';
 import { changeCriterion, ok } from '@marrow/core';
 import { checkContractWriter } from '../claim-intake';
 import { errorResponse } from '../http-errors';
-import { loadJob, withConflictRetry } from '../job-store';
+import { appendToJob, loadJob, withConflictRetry } from '../job-store';
 import type { ServerDeps, ServerEnv } from '../job-store';
 import { parseCriterionBody } from '../request-validation';
 import { readJsonBody } from './read-body';
@@ -38,7 +38,7 @@ export function registerCriterionRoutes(app: Hono<ServerEnv>, deps: ServerDeps):
         deps.now(),
       );
       if (!command.ok) return command;
-      const appended = await deps.storage.appendBatch(jobId, command.value, loaded.value.seq);
+      const appended = await appendToJob(deps.storage, jobId, loaded.value, command.value);
       if (!appended.ok) return appended;
       return ok(criterionId);
     });

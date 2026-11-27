@@ -2,7 +2,7 @@ import type { Hono } from 'hono';
 import { createJob } from '@marrow/core';
 import { checkContractWriter } from '../claim-intake';
 import { errorResponse } from '../http-errors';
-import { loadJob, withConflictRetry } from '../job-store';
+import { NEW_JOB, appendToJob, loadJob, withConflictRetry } from '../job-store';
 import type { ServerDeps, ServerEnv } from '../job-store';
 import { parseCreateJobBody } from '../request-validation';
 import { readJsonBody } from './read-body';
@@ -30,7 +30,7 @@ export function registerJobRoutes(app: Hono<ServerEnv>, deps: ServerDeps): void 
         deps.now(),
       );
       if (!command.ok) return command;
-      const appended = await deps.storage.appendBatch(jobId, command.value, 0);
+      const appended = await appendToJob(deps.storage, jobId, NEW_JOB, command.value);
       if (!appended.ok) return appended;
       return { ok: true as const, value: jobId };
     });
