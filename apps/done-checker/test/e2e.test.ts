@@ -197,10 +197,13 @@ describe('claims from a coding agent', () => {
 
   it('refuses a task written or reworded by the agent, or by anyone but a developer', async () => {
     const body = { spec: { title: 'Agent task', fields: { change: 'x', repository: '/tmp', testCommand: 'true' } }, criteria: ['Done.'] };
-    for (const headers of [AS_AGENT, { ...AS_AGENT, 'X-Acting-Role': 'developer' }, { 'X-Acting-Identity': 'visitor', 'X-Acting-Role': 'viewer' }, {}]) {
+    for (const headers of [AS_AGENT, { ...AS_AGENT, 'X-Acting-Role': 'developer' }, { 'X-Acting-Identity': 'visitor', 'X-Acting-Role': 'viewer' }]) {
       const response = await post(app, '/api/jobs', body, headers);
       expect(response.status).toBe(403);
     }
+    // With no identity at all, Marrow's own rule answers first: every write names who acts.
+    const anonymous = await post(app, '/api/jobs', body, {});
+    expect([anonymous.status, ((await anonymous.json()) as { error: { code: string } }).error.code]).toEqual([400, 'IDENTITY_HEADER_MISSING']);
     const reword = await post(app, '/api/jobs/negative-prices/criteria/tests', { newWording: 'Anything goes.' }, AS_AGENT);
     expect(reword.status).toBe(403);
   });
@@ -231,12 +234,16 @@ describe('the API around the skeleton', () => {
         rebuilt += 1;
       },
     });
-    for (const headers of [AS_AGENT, { ...AS_AGENT, 'X-Acting-Role': 'developer' }, { 'X-Acting-Identity': 'someone', 'X-Acting-Role': 'agent' }, { 'X-Acting-Identity': 'visitor', 'X-Acting-Role': 'viewer' }, {}]) {
+    for (const headers of [AS_AGENT, { ...AS_AGENT, 'X-Acting-Role': 'developer' }, { 'X-Acting-Identity': 'someone', 'X-Acting-Role': 'agent' }, { 'X-Acting-Identity': 'visitor', 'X-Acting-Role': 'viewer' }]) {
       for (const target of [app, counted]) {
         const response = await post(target, '/api/reset', undefined, headers);
         expect(response.status).toBe(403);
         expect(((await response.json()) as { error: { message: string } }).error.message).toMatch(/Only a developer can reset/);
       }
+    }
+    for (const target of [app, counted]) {
+      const anonymous = await post(target, '/api/reset', undefined, {});
+      expect([anonymous.status, ((await anonymous.json()) as { error: { code: string } }).error.code]).toEqual([400, 'IDENTITY_HEADER_MISSING']);
     }
     expect(rebuilt).toBe(0);
     expect((await app.request(`/api/jobs/${jobId}`)).status).toBe(200);
