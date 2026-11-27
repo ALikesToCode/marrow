@@ -30,6 +30,11 @@ Then open <http://127.0.0.1:5741>. The command starts two servers, both on 127.0
 Set `VETTING_DESK_API_PORT`, `VETTING_DESK_WEB_PORT` or `VETTING_DESK_DB` to change them.
 Ctrl+C stops both.
 
+The API answers only requests addressed to `127.0.0.1` or `localhost` on those two ports, and,
+when a browser sends an `Origin`, only from pages on them (`src/local-guard.ts`). A page on another
+site, or on another local server, is refused with 403, and so is a request whose host name has been
+pointed at this machine (DNS rebinding).
+
 ### The demo
 
 1. Open the October report and press **Run the agent**. The checks turn two claims away. The district
@@ -70,7 +75,8 @@ It also checks that the agent's identity can never record a verdict.
 | `src/seed.ts` | The sample jobs, loaded through the skeleton's seed definition |
 | `src/identity.ts` | Who is acting, from request headers; the agent's identity always acts as role `agent` |
 | `src/api.ts` | The Marrow API under `/api`, plus `GET /api/info` |
-| `src/node-server.ts` | The local API on Node with SQLite |
+| `src/node-server.ts` | The local API on Node with SQLite, behind the local guard |
+| `src/local-guard.ts`, `src/ports.ts` | The guard that refuses any Host or Origin but this machine on the app's two ports, and those ports |
 | `src/worker.ts` | The Cloudflare Workers entry with D1 |
 | `src/web/` | The web app: header, act-as switch, reset, and the evidence renderers |
 | `src/generated/sample-files.ts` | The files in `sample/`, bundled so they work on Workers too |
