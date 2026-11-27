@@ -4,6 +4,9 @@
   "private": true,
   "description": "Checks a coding agent's done claim: re-runs the task's commands, reads the git diff, and holds every surviving claim for a developer to accept or return.",
   "type": "module",
+  "bin": {
+    "marrow-done": "./bin/marrow-done.js"
+  },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
