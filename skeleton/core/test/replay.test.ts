@@ -461,6 +461,26 @@ describe('deriveClaimStatus', () => {
   });
 });
 
+// ── applyEvent leaves its input alone ─────────────────────────────────────
+
+describe('applyEvent purity', () => {
+  it('records a check result without writing it into the state it was given', () => {
+    const spec = applyEvent(EMPTY_STATE, makeSpecCreated());
+    if (!spec.ok) throw new Error(spec.error.message);
+    const claimed = applyEvent(spec.value, makeClaimSubmitted());
+    if (!claimed.ok) throw new Error(claimed.error.message);
+    const before = claimed.value;
+    const snapshot = structuredClone(before);
+
+    const after = applyEvent(before, makeCheckResult('check-1', true));
+    expect(after.ok).toBe(true);
+    if (!after.ok) return;
+    expect(after.value.criteria[0]?.claims[0]?.checkResults).toHaveLength(1);
+    expect(before).toEqual(snapshot);
+    expect(before.criteria[0]?.claims[0]?.checkResults).toEqual([]);
+  });
+});
+
 // ── Bugfix regression: check "a" twice, "b" never must NOT reach awaiting_review ──
 
 describe('applyCheckResult – name-based identity guards (bugfix)', () => {

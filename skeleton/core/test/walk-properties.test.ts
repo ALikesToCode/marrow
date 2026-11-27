@@ -1,0 +1,188 @@
+/**
+ * Property-based tests over random walks of commands.
+ *
+ * Each walk starts from a job with two criteria and applies a random sequence of commands: claims
+ * with passing or failing checks, verdicts, rewordings and agent runs. A command that refuses is
+ * skipped, as a caller would see it refused. Every event a command returns is applied with
+ * applyEvent and appended to the log, so each walk is a log the server could have stored.
+ */
+
+import * as fc from 'fast-check';
+import { describe, expect, it } from 'vitest';
+
+import {
+  EMPTY_STATE,
+  applyEvent,
+  changeCriterion,
+  completeRun,
+  createJob,
+  recordCheckResult,
+  recordVerdict,
+  replayLog,
+  startRun,
+  submitClaim,
+} from '../src/index';
+import { ok } from '../src/result';
+import type { AppDefinition, JobEvent, JobState } from '../src/index';
+
+const NOW = '2024-01-01T00:00:00.000Z';
+const CHECKS = ['check-a', 'check-b'];
+const WORDINGS = ['Wording A', 'Wording B', 'Wording C'];
+const REVIEWERS = [
+  { identity: 'reviewer-1', role: 'reviewer' },
+  { identity: 'reviewer-2', role: 'reviewer' },
+];
+
+function makeAppDef(): AppDefinition {
+  return {
+    specShape: [{ name: 'title', type: 'string', required: true }],
+    agentRunner: { run: async () => ok([]) },
+    agentIdentity: 'agent@test',
+    evidenceKinds: {
+      'test-evidence': CHECKS.map((name) => ({
+        name,
+        run: () => ({ checkName: name, passed: true, reason: null }),
+      })),
+    },
+    gatePolicy: { allowedRoles: ['reviewer'], allowSelfReview: false },
+    labels: {},
+    seedDefinition: { jobs: [] },
+  };
+}
+
+export type Step =
+  | { kind: 'claim'; criterion: number; pass: boolean[] }
+  | { kind: 'verdict'; criterion: number; decision: 'accept' | 'return'; reviewer: number }
+  | { kind: 'reword'; criterion: number; wording: number }
+  | { kind: 'start' }
+  | { kind: 'complete' };
+
+const arbStep: fc.Arbitrary<Step> = fc.oneof(
+  { weight: 4, arbitrary: fc.record({ kind: fc.constant('claim' as const), criterion: fc.nat(1), pass: fc.array(fc.boolean(), { minLength: 2, maxLength: 2 }) }) },
+  { weight: 3, arbitrary: fc.record({ kind: fc.constant('verdict' as const), criterion: fc.nat(1), decision: fc.constantFrom('accept' as const, 'return' as const), reviewer: fc.nat(1) }) },
+  { weight: 2, arbitrary: fc.record({ kind: fc.constant('reword' as const), criterion: fc.nat(1), wording: fc.nat(WORDINGS.length - 1) }) },
+  { weight: 1, arbitrary: fc.constant({ kind: 'start' as const }) },
+  { weight: 1, arbitrary: fc.constant({ kind: 'complete' as const }) },
+);
+
+export const arbWalk = fc.array(arbStep, { minLength: 1, maxLength: 25 });
+
+/** What a walk observes each time an event is applied. */
+export interface Applied {
+  before: JobState;
+  /** `before` as JSON, taken before the event was applied. */
+  beforeJson: string;
+  event: JobEvent;
+  after: JobState;
+}
+
+/** Runs a walk. `observe` sees every application; the log and final state are returned. */
+export function walk(steps: readonly Step[], observe: (applied: Applied) => void = () => {}): { log: JobEvent[]; state: JobState } {
+  const appDef = makeAppDef();
+  let n = 0;
+  const nextId = (prefix: string) => `${prefix}-${++n}`;
+  const log: JobEvent[] = [];
+  let state: JobState = EMPTY_STATE;
+
+  const apply = (events: readonly JobEvent[]): void => {
+    for (const event of events) {
+      const before = state;
+      const beforeJson = JSON.stringify(before);
+      const applied = applyEvent(before, event);
+      if (!applied.ok) throw new Error(`a command's event did not apply: ${applied.error.code}: ${applied.error.message}`);
+      log.push(event);
+      state = applied.value;
+      observe({ before, beforeJson, event, after: state });
+    }
+  };
+
+  const created = createJob(
+    appDef,
+    { title: 'Walk', fields: { title: 'Walk' } },
+    [WORDINGS[0]!, WORDINGS[0]!],
+    { jobId: 'job-walk', criterionIds: ['c0', 'c1'], eventId: nextId('evt') },
+    NOW,
+  );
+  if (!created.ok) throw new Error(created.error.message);
+  apply(created.value);
+
+  for (const step of steps) {
+    if (step.kind === 'start') {
+      const r = startRun(state, nextId('evt'), NOW);
+      if (r.ok) apply(r.value);
+    } else if (step.kind === 'complete') {
+      if (state.status !== 'running') continue;
+      const r = completeRun(state, null, nextId('evt'), NOW);
+      if (r.ok) apply(r.value);
+    } else if (step.kind === 'reword') {
+      const criterion = state.criteria[step.criterion]!;
+      const r = changeCriterion(state, criterion.id, WORDINGS[step.wording]!, nextId('evt'), NOW);
+      if (r.ok) apply(r.value);
+    } else if (step.kind === 'claim') {
+      const criterion = state.criteria[step.criterion]!;
+      const claimId = nextId('claim');
+      const r = submitClaim(
+        state,
+        appDef,
+        { criterionId: criterion.id, criterionWording: criterion.wording, evidence: { evidenceKind: 'test-evidence', payload: { n } } },
+        'agent@test',
+        CHECKS,
+        { claimId, eventId: nextId('evt') },
+        NOW,
+      );
+      if (!r.ok) continue;
+      apply(r.value);
+      for (const [i, name] of CHECKS.entries()) {
+        const passed = step.pass[i] ?? true;
+        const c = recordCheckResult(state, claimId, { checkName: name, passed, reason: passed ? null : 'failed' }, nextId('evt'), NOW);
+        if (c.ok) apply(c.value);
+      }
+    } else {
+      const criterion = state.criteria[step.criterion]!;
+      const latest = criterion.claims[criterion.claims.length - 1];
+      if (latest === undefined) continue;
+      const r = recordVerdict(
+        state,
+        appDef,
+        latest.id,
+        REVIEWERS[step.reviewer]!,
+        step.decision,
+        step.decision === 'return' ? 'Needs more.' : null,
+        nextId('evt'),
+        NOW,
+      );
+      if (r.ok) apply(r.value);
+    }
+  }
+  return { log, state };
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const key of Object.keys(value)) deepFreeze((value as Record<string, unknown>)[key]);
+  }
+  return value;
+}
+
+describe('Property 16 — applyEvent never changes the state it is given', () => {
+  it('a frozen input state applies without error and is left exactly as it was', () => {
+    fc.assert(
+      fc.property(arbWalk, (steps) => {
+        let applications = 0;
+        const { log, state } = walk(steps, ({ before, beforeJson, event }) => {
+          applications += 1;
+          expect(JSON.stringify(before)).toBe(beforeJson);
+          deepFreeze(before);
+          const again = applyEvent(before, event);
+          expect(again.ok).toBe(true);
+          expect(JSON.stringify(before)).toBe(beforeJson);
+        });
+        expect(applications).toBeGreaterThan(0);
+        // The log replays to the state the walk reached.
+        expect(replayLog(log)).toEqual({ ok: true, value: state });
+      }),
+      { numRuns: 300 },
+    );
+  });
+});

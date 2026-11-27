@@ -30,13 +30,22 @@ export const EMPTY_STATE: JobState = {
   lastRunError: null,
 };
 
+/**
+ * A copy of the state that the event handlers may change freely: every object and array they
+ * write to is new. Evidence payloads are shared, because nothing in core writes to them.
+ */
 function cloneState(state: Readonly<JobState>): JobState {
   return {
     ...state,
     spec: { title: state.spec.title, fields: { ...state.spec.fields } },
     criteria: state.criteria.map((criterion) => ({
       ...criterion,
-      claims: criterion.claims.map((claim) => ({ ...claim })),
+      claims: criterion.claims.map((claim) => ({
+        ...claim,
+        expectedChecks: [...claim.expectedChecks],
+        checkResults: claim.checkResults.map((result) => ({ ...result })),
+        verdict: claim.verdict === null ? null : { ...claim.verdict },
+      })),
     })),
   };
 }
@@ -256,7 +265,7 @@ function applyCheckResult(
     });
   }
 
-  claim.checkResults.push({ ...event.checkResult });
+  claim.checkResults = [...claim.checkResults, { ...event.checkResult }];
   claim.status = deriveClaimStatus(claim, criterion.wording);
   return ok(finalize(next));
 }
