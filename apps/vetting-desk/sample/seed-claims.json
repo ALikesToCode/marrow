@@ -1,0 +1,6 @@
+{
+  "note": "Claims already on record when the demo starts. Marrow will not start unless the seed data holds at least one claim that a check rejects, so the demo opens with one earlier attempt by the scripted agent. It misquotes the Module 3 field trial (24 teachers; the module says 42), so the quote check turns it away. Running the agent on Module 3 claims that criterion again. 'expect' says what should happen, as in agent-script.json.",
+  "claims": [
+    { "jobId": "job-module-3", "criterionId": "m3-trial", "kind": "quoted-passage", "quote": "The module was trialled with 24 teachers from 6 schools in Aldermere district", "expect": "rejected", "why": "The module says 42 teachers, not 24." }
+  ]
+}

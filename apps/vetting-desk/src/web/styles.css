@@ -1,0 +1,295 @@
+/*
+ * Vetting desk styles, on top of @marrow/ui/styles.css and its --marrow-* properties.
+ * Plain and readable; colour only repeats what the text already says.
+ */
+
+:root {
+  --vd-max: 72rem;
+  --vd-mark-bg: #fff1a8;
+  --vd-mark-line: #7d4e00;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--marrow-font);
+  color: var(--marrow-text);
+  background: var(--marrow-bg);
+  line-height: 1.5;
+}
+
+a {
+  color: var(--marrow-accent);
+}
+
+:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.vd-skip {
+  position: absolute;
+  left: 0.5rem;
+  top: -3rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--marrow-bg);
+  border: 1px solid var(--marrow-border);
+  z-index: 10;
+}
+
+.vd-skip:focus {
+  top: 0.5rem;
+}
+
+.vd-header,
+.vd-main,
+.vd-footer {
+  max-width: var(--vd-max);
+  margin: 0 auto;
+  padding: 0 1rem;
+}
+
+.vd-header {
+  padding-top: 1rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--marrow-border);
+}
+
+.vd-header__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 2rem;
+}
+
+.vd-brand {
+  margin: 0;
+  font-size: 1.5rem;
+}
+
+.vd-brand a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.vd-nav {
+  display: flex;
+  gap: 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.vd-nav a[aria-current='page'] {
+  font-weight: 700;
+  text-decoration-thickness: 3px;
+}
+
+.vd-intro {
+  max-width: 62rem;
+  margin: 0.75rem 0 1rem;
+}
+
+.vd-header__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1rem 2rem;
+}
+
+.vd-personas {
+  margin: 0;
+  padding: 0.5rem 0.75rem 0.25rem;
+  border: 1px solid var(--marrow-border);
+  border-radius: var(--marrow-radius);
+}
+
+.vd-personas legend {
+  padding: 0 0.25rem;
+  font-weight: 700;
+}
+
+.vd-personas__options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+}
+
+.vd-persona {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  min-height: 2.75rem;
+  padding: 0.25rem 0;
+  cursor: pointer;
+}
+
+.vd-persona__can {
+  color: var(--marrow-muted);
+}
+
+.vd-personas__note,
+.vd-reset__note {
+  margin: 0.25rem 0;
+  font-size: 0.875rem;
+  color: var(--marrow-muted);
+}
+
+.vd-reset__status:empty {
+  display: none;
+}
+
+.vd-reset__error {
+  color: var(--marrow-danger);
+}
+
+.vd-main {
+  padding-top: 1.5rem;
+  padding-bottom: 2rem;
+}
+
+.vd-footer {
+  padding-top: 1rem;
+  padding-bottom: 2rem;
+  border-top: 1px solid var(--marrow-border);
+  color: var(--marrow-muted);
+  font-size: 0.875rem;
+}
+
+/* Evidence */
+
+.vd-evidence {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.vd-evidence__lead {
+  margin: 0;
+  font-weight: 600;
+}
+
+.vd-quote {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-left: 4px solid var(--marrow-control-border);
+  background: var(--marrow-surface);
+}
+
+.vd-excerpt {
+  margin: 0;
+}
+
+.vd-excerpt figcaption {
+  margin-bottom: 0.25rem;
+}
+
+.vd-doc {
+  max-height: 22rem;
+  overflow: auto;
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--marrow-border);
+  border-radius: var(--marrow-radius);
+  background: var(--marrow-bg);
+  font-family: var(--marrow-mono);
+  font-size: 0.875rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Highlighted and underlined, so the passage is visible without colour. */
+.vd-mark {
+  background: var(--vd-mark-bg);
+  color: inherit;
+  text-decoration: underline 2px var(--vd-mark-line);
+  text-underline-offset: 3px;
+}
+
+.vd-whole summary {
+  cursor: pointer;
+  padding: 0.25rem 0;
+}
+
+.vd-whole .vd-doc {
+  max-height: 32rem;
+}
+
+.vd-notice {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--marrow-border);
+  border-radius: var(--marrow-radius);
+  background: var(--marrow-surface);
+}
+
+.vd-notice--missing {
+  border-color: var(--marrow-danger);
+  background: var(--marrow-danger-bg);
+}
+
+.vd-figures {
+  width: auto;
+  border-collapse: collapse;
+  min-width: 18rem;
+}
+
+.vd-figures caption {
+  text-align: left;
+  font-weight: 600;
+  padding-bottom: 0.25rem;
+}
+
+.vd-figures th,
+.vd-figures td {
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--marrow-border);
+  text-align: left;
+}
+
+.vd-figures thead th {
+  background: var(--marrow-surface);
+}
+
+.vd-figures tfoot th,
+.vd-figures tfoot td {
+  font-weight: 700;
+}
+
+.vd-num {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.vd-verdict-line {
+  margin: 0;
+  font-weight: 600;
+}
+
+.vd-verdict-line--ok {
+  color: var(--marrow-success);
+}
+
+.vd-verdict-line--bad {
+  color: var(--marrow-danger);
+}
+
+.vd-pairs {
+  margin: 0;
+}
+
+.vd-pairs dt {
+  font-weight: 600;
+}
+
+.vd-pairs dd {
+  margin: 0;
+}
+
+.vd-hint {
+  margin: 0;
+  color: var(--marrow-muted);
+}

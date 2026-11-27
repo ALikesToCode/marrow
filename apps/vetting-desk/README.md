@@ -1,4 +1,125 @@
 # Vetting desk
 
-A desk where a programme officer vets deliverables (training modules, reports) that an AI agent has
-checked against a checklist. Built on the Marrow skeleton. Not built yet; see `.kiro/specs/`.
+A desk where a programme officer vets deliverables, such as training modules, monthly reports and
+visit summaries, against a checklist. It is the first of two apps built on the Marrow skeleton.
+
+An agent reads each deliverable and claims each checklist item, quoting the deliverable as
+evidence. The server then checks every claim. It turns a claim away when the quote is not in the
+document, when the figures do not add up to the stated total, or when the date is after the due
+date. The checks can only turn a claim away; they never accept one. The officer reads each claim
+that is left and accepts it or returns it with a reason. A deliverable is signed off only when the
+officer has accepted a claim for every item.
+
+All sample data is invented: the programme, organisations, districts, people and every figure.
+See [`sample/README.md`](sample/README.md).
+
+## Run it locally
+
+It needs pnpm and Node 22.5 or later, which has `node:sqlite`. From the repository root:
+
+```sh
+pnpm install
+pnpm --filter @marrow/vetting-desk dev
+```
+
+Then open <http://127.0.0.1:5741>. The command starts two servers, both on 127.0.0.1 only:
+
+- the API on Node at port 8741, which stores its data in `data/vetting-desk.sqlite`, a gitignored file;
+- the Vite dev server at port 5741, which proxies `/api` to the API.
+
+Set `VETTING_DESK_API_PORT`, `VETTING_DESK_WEB_PORT` or `VETTING_DESK_DB` to change them.
+Ctrl+C stops both.
+
+### The demo
+
+1. Open the October report and press **Run the agent**. The checks turn two claims away. The district
+   figures add up to 355, not the stated 365, and a quoted sentence about spending is not in the
+   report. Three claims wait for the officer.
+2. Accept the honest claims. Return "Each issue listed has a dated action", giving the reason that
+   the second issue has no dated action.
+3. Switch **Act as** to the agent and try to accept a claim. The server refuses.
+4. Module 3 starts with one earlier attempt that a check already turned away, because it misquotes
+   the field trial. Running the agent again claims every item, and accepting them all signs it off.
+5. **Reset the demo** puts the three deliverables back as they were.
+
+The visit summary has one item, "the recommendations follow from what was observed", that the
+agent does not claim: no quote can prove it. That job stays open until someone claims the item
+and another officer accepts it.
+
+## Run the checks
+
+```sh
+pnpm --filter @marrow/vetting-desk test        # Vitest: checks, agent, renderers, end to end
+pnpm --filter @marrow/vetting-desk typecheck
+pnpm --filter @marrow/vetting-desk build       # the web build, into dist/
+```
+
+The end-to-end test runs every sample job through the real server on in-memory storage. It
+asserts each `expect` in `sample/agent-script.json` and `sample/seed-claims.json`, has an officer
+accept the honest claims and return one with a reason, and checks the job status after each step.
+It also checks that the agent's identity can never record a verdict.
+
+## How it is built
+
+| File | What it holds |
+| --- | --- |
+| `src/app.ts` | The whole app definition: spec shape, agent, evidence kinds and their checks, gate policy, wording, seed |
+| `src/checks/` | The checks. Each reads the deliverable and due date from the job spec, never from the evidence |
+| `src/document.ts` | Finding a quote, sections, table columns and dates in a deliverable; shared by checks and screens |
+| `src/runner.ts` | The scripted demo agent, which needs no model and no API key |
+| `src/seed.ts` | The sample jobs, loaded through the skeleton's seed definition |
+| `src/identity.ts` | Who is acting, from request headers; the agent's identity always acts as role `agent` |
+| `src/api.ts` | The Marrow API under `/api`, plus `GET /api/info` |
+| `src/node-server.ts` | The local API on Node with SQLite |
+| `src/worker.ts` | The Cloudflare Workers entry with D1 |
+| `src/web/` | The web app: header, act-as switch, reset, and the evidence renderers |
+| `src/generated/sample-files.ts` | The files in `sample/`, bundled so they work on Workers too |
+
+### Evidence kinds and checks
+
+| Evidence kind | Checks, in order |
+| --- | --- |
+| `quoted-passage` | cites the job's deliverable; the quote is in the deliverable |
+| `figure-sum` | cites the job's deliverable; the section exists; the figures are a whole column of its table; the quote is in the deliverable; the quote states the total; the figures add up to it |
+| `date-not-after` | cites the job's deliverable; the quote is in the deliverable; the date is the one quoted; the date is on or before the due date in the job spec |
+
+A quote matches when it appears in the deliverable after every run of whitespace is collapsed to
+one space, because the deliverables are hard-wrapped.
+
+### Who may decide
+
+Only the role `officer` may accept or return a claim, and never a claim they submitted themselves.
+The skeleton's gate policy cannot say "the agent may never review", so `src/identity.ts` gives the
+agent's identity the role `agent` whatever role a request names. The acting identity comes from
+the `X-Acting-Identity` and `X-Acting-Role` headers. That is a demo switcher, not a security
+boundary.
+
+### Seed data
+
+The jobs come from `sample/jobs.json`. The skeleton will not start unless the seed holds at least
+one claim that a check rejects, so the jobs cannot all start in draft. October and the visit
+summary start in draft. Module 3 starts with the one earlier attempt in `sample/seed-claims.json`.
+
+After changing anything in `sample/`, run `pnpm --filter @marrow/vetting-desk sample` to rebuild
+`src/generated/sample-files.ts`. A test fails when the two disagree.
+
+## Cloudflare Workers
+
+`wrangler.jsonc` configures the hosted build:
+
+- `src/worker.ts` is the Worker. It serves the Vite build in `dist/` as static assets, and the API
+  under `/api` on Cloudflare D1. Only `/api/*` runs the Worker first; other unknown paths fall
+  back to `index.html`.
+- The D1 binding is `DB`. Its `database_id` is a placeholder until someone creates the database.
+- `DEMO_MODE` is `"true"`, which turns on `POST /api/reset`.
+
+Check it locally, with no Cloudflare account:
+
+```sh
+pnpm --filter @marrow/vetting-desk worker:dry-run   # web build, then wrangler deploy --dry-run
+pnpm --filter @marrow/vetting-desk worker:dev       # web build, then wrangler dev on local D1, port 8751
+```
+
+To deploy later: `pnpm exec wrangler d1 create marrow-vetting-desk`, put the id it prints into
+`wrangler.jsonc`, then `pnpm --filter @marrow/vetting-desk build` and `pnpm exec wrangler deploy`
+from this folder. The adapter creates its tables on first use.

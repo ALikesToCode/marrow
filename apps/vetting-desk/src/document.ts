@@ -1,0 +1,237 @@
+/**
+ * Reading a deliverable: finding a quote, its sections, the tables in a section and the dates in
+ * a passage. Pure functions over plain text, shared by the checks and the evidence renderers, so
+ * the screen highlights exactly the passage the check found.
+ */
+
+export interface Span {
+  /** Offset of the first character in the original text. */
+  start: number;
+  /** Offset just after the last character in the original text. */
+  end: number;
+}
+
+/** Collapses every run of whitespace, line breaks included, to one space and trims the ends. */
+export function collapseSpaces(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Where a quote appears in the text. The deliverables are hard-wrapped, so the quote matches when
+ * it appears after runs of whitespace in both are collapsed to one space. The span is in the
+ * original text. Returns null when the quote is blank or not in the text.
+ */
+export function findQuote(text: string, quote: string): Span | null {
+  const needle = collapseSpaces(quote);
+  if (needle === '') return null;
+  const collapsed: string[] = [];
+  const origin: number[] = [];
+  let inSpace = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i] ?? '';
+    if (/\s/.test(char)) {
+      if (!inSpace) {
+        collapsed.push(' ');
+        origin.push(i);
+      }
+      inSpace = true;
+    } else {
+      collapsed.push(char);
+      origin.push(i);
+      inSpace = false;
+    }
+  }
+  const at = collapsed.join('').indexOf(needle);
+  if (at < 0) return null;
+  const start = origin[at];
+  const last = origin[at + needle.length - 1];
+  return start === undefined || last === undefined ? null : { start, end: last + 1 };
+}
+
+export interface Section {
+  title: string;
+  /** 1 for "#", 2 for "##" and so on. */
+  level: number;
+  /** Offset where the heading line starts. */
+  start: number;
+  /** Offset just after the heading line. */
+  bodyStart: number;
+  /** Offset where the next heading of the same or a higher level starts, or the end of the text. */
+  end: number;
+}
+
+/** Every Markdown heading in the text, with the span of the section it opens. */
+export function sectionsOf(text: string): Section[] {
+  const headings: Array<Omit<Section, 'end'>> = [];
+  const pattern = /^(#{1,6})[ \t]+(.+?)[ \t#]*$/gm;
+  for (let match = pattern.exec(text); match !== null; match = pattern.exec(text)) {
+    const hashes = match[1] ?? '';
+    headings.push({
+      title: collapseSpaces(match[2] ?? ''),
+      level: hashes.length,
+      start: match.index,
+      bodyStart: match.index + match[0].length,
+    });
+  }
+  return headings.map((heading, i) => {
+    const next = headings.slice(i + 1).find((later) => later.level <= heading.level);
+    return { ...heading, end: next?.start ?? text.length };
+  });
+}
+
+/** The document's title: its first top-level heading. */
+export function documentTitle(text: string): string | undefined {
+  return sectionsOf(text).find((section) => section.level === 1)?.title;
+}
+
+/** The section headed `name` (ignoring case and spacing), not counting the document title. */
+export function findSection(text: string, name: string): Section | undefined {
+  const wanted = collapseSpaces(name).toLowerCase();
+  if (wanted === '') return undefined;
+  return sectionsOf(text).find((section) => section.level > 1 && section.title.toLowerCase() === wanted);
+}
+
+/** Titles of the sections below the document title, in order. */
+export function sectionTitles(text: string): string[] {
+  return sectionsOf(text)
+    .filter((section) => section.level > 1)
+    .map((section) => section.title);
+}
+
+/** The smallest section, below the document title, that contains the offset. */
+export function sectionAt(text: string, offset: number): Section | undefined {
+  let found: Section | undefined;
+  for (const section of sectionsOf(text)) {
+    if (section.level > 1 && section.start <= offset && offset < section.end) {
+      if (found === undefined || section.level > found.level) found = section;
+    }
+  }
+  return found;
+}
+
+export interface TableColumn {
+  /** The column's heading cell. */
+  name: string;
+  /** The heading of the table's first column, such as "District". */
+  labelHeading: string;
+  /** The first cell of each row, such as a district name. */
+  rowLabels: string[];
+  values: number[];
+}
+
+/**
+ * The numeric columns of every Markdown table in a section. Rows whose first cell reads "Total"
+ * are left out, since they are what the figures should add up to.
+ */
+export function numericColumns(text: string, section: Section): TableColumn[] {
+  const lines = text.slice(section.bodyStart, section.end).split('\n');
+  const columns: TableColumn[] = [];
+  let table: string[][] = [];
+  const flush = () => {
+    columns.push(...columnsOf(table));
+    table = [];
+  };
+  for (const line of lines) {
+    if (line.trim().startsWith('|')) table.push(cellsOf(line));
+    else flush();
+  }
+  flush();
+  return columns;
+}
+
+function cellsOf(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((cell) => collapseSpaces(cell));
+}
+
+function columnsOf(table: string[][]): TableColumn[] {
+  const [header, separator, ...rows] = table;
+  if (header === undefined || separator === undefined || !separator.every((cell) => /^:?-+:?$/.test(cell))) {
+    return [];
+  }
+  const body = rows.filter((row) => !/^total$/i.test(row[0] ?? ''));
+  if (body.length === 0) return [];
+  const columns: TableColumn[] = [];
+  header.forEach((name, index) => {
+    const values = body.map((row) => parseFigure(row[index] ?? ''));
+    if (values.every((value): value is number => value !== null)) {
+      columns.push({ name, labelHeading: header[0] ?? '', rowLabels: body.map((row) => row[0] ?? ''), values });
+    }
+  });
+  return columns;
+}
+
+/** "1,250" → 1250. Anything that is not a plain number → null. */
+export function parseFigure(cell: string): number | null {
+  const plain = cell.replace(/,/g, '').trim();
+  return /^-?\d+(\.\d+)?$/.test(plain) ? Number(plain) : null;
+}
+
+/** The table column in the section whose figures are exactly `parts`, in order. */
+export function matchingColumn(text: string, section: Section, parts: readonly number[]): TableColumn | undefined {
+  return numericColumns(text, section).find(
+    (column) => column.values.length === parts.length && column.values.every((value, i) => value === parts[i]),
+  );
+}
+
+/** True when the passage contains the number as a whole figure ("365", "1,250"), not inside another. */
+export function mentionsFigure(passage: string, figure: number): boolean {
+  const figures = passage.match(/\d[\d,]*(\.\d+)?/g) ?? [];
+  return figures.some((found) => parseFigure(found.replace(/[,.]$/, '')) === figure);
+}
+
+const MONTHS = [
+  'january',
+  'february',
+  'march',
+  'april',
+  'may',
+  'june',
+  'july',
+  'august',
+  'september',
+  'october',
+  'november',
+  'december',
+];
+
+/** Every date written in the passage, as "YYYY-MM-DD": "4 November 2026" or "2026-11-04". */
+export function datesIn(passage: string): string[] {
+  const dates: string[] = [];
+  for (const match of passage.matchAll(/\b(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})\b/g)) {
+    const month = MONTHS.indexOf((match[2] ?? '').toLowerCase());
+    const iso = month < 0 ? null : isoDate(Number(match[3]), month + 1, Number(match[1]));
+    if (iso !== null) dates.push(iso);
+  }
+  for (const match of passage.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) {
+    const iso = isoDate(Number(match[1]), Number(match[2]), Number(match[3]));
+    if (iso !== null) dates.push(iso);
+  }
+  return dates;
+}
+
+/** "YYYY-MM-DD" for a real calendar date, otherwise null. */
+export function isoDate(year: number, month: number, day: number): string | null {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null;
+  return date.toISOString().slice(0, 10);
+}
+
+/** The calendar date at the start of an ISO date or timestamp, or null when it has none. */
+export function calendarDate(value: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  return match === null ? null : isoDate(Number(match[1]), Number(match[2]), Number(match[3]));
+}
+
+/** "2026-11-04" → "4 November 2026". Returns the input when it is not a date. */
+export function longDate(iso: string): string {
+  const date = calendarDate(iso);
+  if (date === null) return iso;
+  const [year, month, day] = date.split('-').map(Number);
+  const name = MONTHS[(month ?? 1) - 1] ?? '';
+  return `${day} ${name.charAt(0).toUpperCase()}${name.slice(1)} ${year}`;
+}

@@ -7,7 +7,7 @@
     { "criterionId": "m3-languages", "kind": "quoted-passage", "quote": "All materials are provided in English and Hindi.", "expect": "review" },
     { "criterionId": "m3-trial", "kind": "quoted-passage", "quote": "The module was trialled with 42 teachers from 6 schools in Aldermere district", "expect": "review" },
 
-    { "criterionId": "oct-ontime", "kind": "date-not-after", "quote": "Submitted 4 November 2026", "date": "2026-11-04", "limit": "2026-11-05", "expect": "review" },
+    { "criterionId": "oct-ontime", "kind": "date-not-after", "quote": "Submitted 4 November 2026", "date": "2026-11-04", "expect": "review" },
     { "criterionId": "oct-totals", "kind": "figure-sum", "section": "Training delivered", "parts": [148, 86, 121], "statedTotal": 365, "quote": "A total of 365 teachers were trained in October", "expect": "rejected", "why": "148 + 86 + 121 is 355, not 365." },
     { "criterionId": "oct-target", "kind": "quoted-passage", "quote": "A total of 365 teachers were trained in October against a target of 400.", "expect": "review" },
     { "criterionId": "oct-spend", "kind": "quoted-passage", "quote": "Expenditure in October was 92 per cent of the approved monthly budget.", "expect": "rejected", "why": "The report contains no such sentence and no expenditure section." },
