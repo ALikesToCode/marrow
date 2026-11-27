@@ -80,7 +80,8 @@ function FilesReport({ evidence }: { evidence: Evidence }) {
         </>
       )}
       <p className="dc-report__trust">
-        The checks compare this list, and the files the task names, with the real git diff. Their findings are below.
+        The checks compare this list, and the files the task names, with the committed change: every file that differs between the
+        task's base commit and the agent's last commit. Their findings are below.
       </p>
     </div>
   );

@@ -2,10 +2,10 @@
 
 A developer writes a coding task: what to change, in which repository, the test and build
 commands, the files the change must touch, and the done criteria. A coding agent then claims that
-each criterion is met. The done-checker does not take the agent's word. Its checks re-run the
-task's own commands and read the git diff themselves, and they reject any claim the results
-contradict. A check can only reject a claim. Every claim that survives waits for the developer, who
-accepts or returns it with a reason.
+each criterion is met. The done-checker does not take the agent's word. Its checks clone the
+agent's committed work into a fresh folder, re-run the task's own commands there and read the change
+themselves, and they reject any claim the results contradict. A check can only reject a claim.
+Every claim that survives waits for the developer, who accepts or returns it with a reason.
 
 The agent can fetch tasks and submit claims through the API, the `marrow-done` CLI and an MCP
 server. It cannot record a verdict: the API refuses any verdict from the agent's identity or the
@@ -21,14 +21,44 @@ A claim names a criterion and one kind of evidence. The checks for that kind run
 
 | Evidence kind   | Check                      | Rejects the claim when                                                         |
 | --------------- | -------------------------- | ------------------------------------------------------------------------------ |
-| `tests-pass`    | `test-command-passes`      | the task's test command exits non-zero or times out. The reason shows the output tail. |
-| `build-passes`  | `build-command-passes`     | the task's build command exits non-zero or times out. The reason shows the output tail. |
+| `tests-pass`    | `test-command-passes`      | the task's setup command (if any) or its test command exits non-zero or times out. The reason shows the output tail. |
+| `build-passes`  | `build-command-passes`     | the task's setup command (if any) or its build command exits non-zero or times out. The reason shows the output tail. |
 | `files-changed` | `named-files-touched`      | a file the task names is not in the change                                     |
 | `files-changed` | `claimed-files-match-diff` | the agent's list of changed files differs from the change                      |
 
-"The change" is every file that differs from the task's base commit: commits since the base
-(`git diff --name-only <base>...HEAD`), uncommitted changes, and new untracked files. Without a base
-commit, the change is the uncommitted and untracked files only.
+### Only committed work counts
+
+The agent works in the task's repository, so everything in that folder is under its control: the
+working tree, ignored folders such as `node_modules/`, the index, the refs and tags, and the
+repository's own git config and hooks. The checks therefore never run anything in it:
+
+- **Each check works on a fresh clone** of the repository's HEAD, in a new temporary folder that
+  is deleted when the check ends. The test and build checks run the task's optional setup command
+  (such as `npm ci`) in the clone, then the test or build command. Each reason names the commit
+  that was checked.
+- **Uncommitted changes are not part of the claim.** Edited files, new files and anything in an
+  ignored folder stay out of the clone, so the tests cannot use them, and a file the agent lists
+  but has not committed is rejected as not in the change. Commit before you claim.
+- **"The change" is every file that differs between the task's base commit and HEAD**, read in the
+  clone with `git diff --no-renames --name-only <base> <HEAD>`. With `--no-renames`, a moved or
+  renamed file counts under both its old and its new path, so a deleted test cannot hide behind
+  its new name.
+- **The base is pinned when the task is written.** Whatever branch, tag or commit the developer
+  names is resolved once, then, and the task stores the full commit hash. With no base named, the
+  base is the repository's HEAD at that moment, so the change is what the agent commits after the
+  task was written. Moving a tag or branch later changes nothing. A task whose base is not a full
+  hash (one written before this rule, say) is rejected by the file checks.
+- **Git runs with settings the repository cannot change.** The clone is made with
+  `git clone --no-local --template=`, which copies objects through git's own transfer rather than
+  the agent's `.git` folder, gives the clone a fresh config and no hooks, and fetches branches and
+  tags only, never `refs/replace`. Every git command ignores the system and global config and
+  replace refs (`GIT_NO_REPLACE_OBJECTS=1`), and sets `core.fsmonitor=false` and
+  `core.hooksPath=/dev/null` at command-line level (`GIT_CONFIG_COUNT`), above any repository
+  config. The server's own `GIT_*` variables are not passed on. Only two git commands touch the
+  agent's repository: the `git rev-parse` that pins the base when a task is written, and the
+  `git clone` that reads its committed objects.
+- **The repository must be the top folder of a git repository**, the folder that holds `.git`. A
+  subfolder of a repository is refused when the task is written.
 
 The agent may attach the exit code and output it saw, and a note. The developer sees them, but the
 checks never use them. They run the command from the task instead.
@@ -40,11 +70,21 @@ reach it can write a task with any command and have the server run it on your ma
 
 - Commands come only from the task spec, never from claim evidence. A claim cannot add or change a
   command.
-- Each command runs in the task's repository folder, with a timeout (120 seconds) and an output
-  cap (64 KiB, keeping the tail). A command that times out is stopped together with any processes
-  it started.
-- The server listens on 127.0.0.1 only. It refuses requests whose `Host` or `Origin` header is not
-  a local address, which blocks DNS-rebinding and cross-site requests from a browser.
+- Each command runs in a fresh clone of the task's repository (see above), with a timeout (120
+  seconds each for the clone, the setup command and the test or build command) and an output cap
+  (64 KiB, keeping the tail). Each command runs in its own process group, and at the timeout the
+  whole group is killed. The check then answers within about a second, even if something still holds
+  the command's output open.
+- A process that leaves the group (started with `setsid`, or a daemon that detaches itself) is out
+  of reach. It may keep running after the check has answered, and the reason says so when it still
+  held the output open. The done-checker is not a sandbox: the commands run as you, and committed
+  code can still read files outside the clone (an absolute path or a committed symlink), so a test
+  can depend on files the change does not show. Read the diff before you accept.
+- The server listens on 127.0.0.1 only. It refuses a request unless its `Host` names this machine
+  (`127.0.0.1`, `localhost` or `[::1]`) on the API's port or the screens' port (5173), and refuses
+  any `Origin` other than the app's own pages on those two ports. That blocks DNS rebinding,
+  cross-site requests, and pages served by other local servers, such as `http://localhost:3000`. The
+  CLI and the MCP server send no `Origin`, so they pass.
 - There is no sign-in. The acting identity and role come from the `X-Acting-Identity` and
   `X-Acting-Role` headers. The gate refuses verdicts from the agent's identity or role, but anything
   that can reach the server can claim to be the developer. Treat it as a single-user tool on your
@@ -76,25 +116,44 @@ gitignored. Then it runs the checks on the sample claims, so you see real result
   lists it anyway. Both file checks reject the claim.
 - **truncate-helper**: an honest change. Every claim passes its checks and waits for the developer.
 
+A `.data/done-checker.db` made before tasks stored their base as a hash keeps its old sample tasks,
+whose file checks now reject; delete `.data/` to start again.
+
 Use the "Act as" bar to switch between the developer, the coding agent and a viewer. Acting as the
-agent, try to accept a claim in the review queue: the server refuses it. "Reset the sample tasks"
-rebuilds the sample repositories and puts the sample tasks back.
+agent, try to accept a claim in the review queue: the server refuses it.
+
+### Demo mode and reset
+
+Demo mode is **off** by default on the local server, so nothing can wipe the tasks you wrote. In
+demo mode the server has a reset route (`POST /api/reset`) and the screens show "Reset the sample
+tasks". A reset rebuilds the sample repositories, removes every task, and puts the sample tasks
+back. Only the developer role can reset; the server refuses a reset from the coding agent's
+identity whatever role it sends, and from any other role. Turn demo mode on with either of:
+
+```sh
+pnpm --filter @marrow/done-checker dev --demo
+DONE_CHECKER_DEMO=on pnpm --filter @marrow/done-checker dev
+```
 
 Environment variables for the server:
 
-| Variable            | Default | Effect                                    |
-| ------------------- | ------- | ----------------------------------------- |
-| `PORT`              | `8787`  | The API port. The Vite proxy follows it.  |
-| `DONE_CHECKER_DEMO` | on      | Set to `off` to turn off the reset route. |
+| Variable            | Default | Effect                                                                     |
+| ------------------- | ------- | -------------------------------------------------------------------------- |
+| `PORT`              | `8787`  | The API port. The Vite proxy and the local guard follow it.                |
+| `DONE_CHECKER_DEMO` | off     | `on` turns on demo mode and its reset route. Any value but on or off stops the server. |
 
-To run the API alone: `pnpm --filter @marrow/done-checker server`.
+To run the API alone: `pnpm --filter @marrow/done-checker server` (add `--demo` for demo mode).
 
 ### Your own tasks
 
-Acting as the developer, open "Write a task". Give the repository's full path on this machine, an
-optional base commit, the test and build commands, the files the change must touch, and the done
-criteria, one per line. Only the developer role can write a task. The form appears only in the
-local version, since the hosted demo cannot run a new task's commands.
+Acting as the developer, open "Write a task". Give the full path of the repository's top folder on
+this machine, an optional base commit, an optional setup command (such as `npm ci`, run in each
+clone before the test or build command), the test and build commands, the files the change must
+touch, and the done criteria, one per line. Saving the task stores the base as a full commit hash,
+or the repository's current HEAD when you name none; a base or repository that cannot be resolved
+is refused with the reason. Only the developer role can write a task. The form appears only in the
+local version, since the hosted demo cannot run a new task's commands; the hosted API refuses new
+tasks and criterion changes too.
 
 ## The `marrow-done` CLI
 
@@ -133,14 +192,15 @@ now. A false claim looks like this:
 $ marrow-done claim negative-prices tests --kind tests-pass --exit-code 0
 Claim 836dcf60-… for criterion tests: rejected by a check.
 - test-command-passes: FAILED
-    Ran `node --test` in the task's repository: exit code 1, so the claim is rejected.
+    Ran `node --test` in a fresh clone of commit b0dd34834fc6, the repository's HEAD: exit code 1, so the claim is rejected.
+    Only committed work counts: the clone leaves out uncommitted changes and ignored files such as node_modules.
     Last lines of output:
     …
     + '-$-12.50'
     - '-$12.50'
     …
 A check rejected this claim, so it will not reach the developer. Fix the work, then claim again.
-Rejected: Ran `node --test` in the task's repository: exit code 1, so the claim is rejected.
+Rejected: Ran `node --test` in a fresh clone of commit b0dd34834fc6, the repository's HEAD: exit code 1, so the claim is rejected.
 $ echo $?
 1
 ```
@@ -216,10 +276,13 @@ done-checker on the sample tasks (`sample/recorded-results.json`), and the scree
 - a banner at the top says the demo replays recorded runs;
 - every check reason starts "Replayed a recorded run of `…` (recorded <date> by the local
   done-checker on the sample repository; the hosted demo does not run commands)";
-- a task with no recording is rejected with a reason saying the demo cannot run commands.
+- it refuses new tasks and changes to a task's criteria, from anyone, with a message saying it cannot
+  run a new task's commands;
+- a claim whose command has no recording is rejected with a reason saying the demo cannot run
+  commands.
 
 The demo stores tasks in D1, serves the built screens as static assets, keeps the API under `/api`,
-and turns on the reset button.
+and always runs in demo mode: acting as the developer, a visitor can reset the sample tasks.
 
 ```sh
 pnpm --filter @marrow/done-checker build                      # builds dist/web
@@ -240,12 +303,17 @@ the changes and the claims. There are no real projects, people or personal data.
 - `sample/project/`: the library at the base commit, tested with `node --test`.
 - `sample/changes/<task>/`: the files the agent's change writes over the base.
 - `sample/tasks.json`: the tasks, their criteria and the agent's claims.
-- `sample/recorded-results.json`: real runs of the local executor on the sample repositories.
-  Paths are shortened: `/sample-repos` stands for the temporary folder and `~` for the home folder.
+- `sample/recorded-results.json`: real runs of the checks with the local executor on the sample
+  repositories, and the commit each clone held. Paths are shortened: `/clone` stands for the
+  temporary clone a command ran in, and `~` for the home folder.
+
+The sample repositories are built the same way every time (fixed author, dates and hash format), so
+their base commit always has the same hash, and `sample/tasks.json` stores that hash as each task's
+base. A build that makes a different base commit stops with an error that gives the new hash.
 
 ```sh
 pnpm --filter @marrow/done-checker sample   # build the sample repositories and print their paths
-pnpm --filter @marrow/done-checker record   # re-run every sample command and rewrite the recordings
+pnpm --filter @marrow/done-checker record   # run the real checks on the sample and rewrite the recordings
 ```
 
 Run `record` again after changing anything under `sample/`, or the demo replays stale results.
@@ -261,10 +329,17 @@ pnpm --filter @marrow/done-checker build       # Vite build of the screens
 The tests cover:
 
 - each check, with a fake executor and with real temporary git repositories;
-- the local and recorded executors (timeouts, output caps, missing recordings);
+- each way an agent hid an edit from the old checks (moving the base tag, `assume-unchanged`,
+  `.git/info/exclude`, edits in an ignored `node_modules/`, renames, `git replace`, a
+  `core.fsmonitor` hook), on real repositories through the real API (`test/agent-tricks.test.ts`);
+- pinning the base when a task is written, and deleting every clone;
+- the local and recorded executors (clones, timeouts including a process that leaves its group,
+  output caps, missing recordings);
 - one end-to-end run through the real server for each sample task, live and recorded;
 - the rule that the agent cannot record a verdict, whatever role it sends;
-- the local-only guard;
+- the reset rule and demo mode (off by default locally, on in the hosted demo);
+- the hosted demo's refusal of new tasks and criterion changes;
+- the local-only guard and its two ports;
 - the CLI's exit codes, including the bin under plain Node;
 - the MCP tools, in memory and over stdio;
 - the Workers entry.
@@ -275,12 +350,14 @@ The tests cover:
 | ---------------------------- | ------------------------------------------------------------------ |
 | `src/app.ts`                 | The app definition: spec shape, checks, gate policy, demo agent, labels, seed. |
 | `src/executor.ts`            | The `CommandExecutor` interface and limits.                        |
-| `src/local-executor.ts`      | Runs commands with `child_process`, a timeout and an output cap.   |
+| `src/local-executor.ts`      | Clones a repository's committed work; runs commands with `child_process`, a timeout and an output cap. |
 | `src/recorded-executor.ts`   | Replays recorded results for the hosted demo.                      |
-| `src/changed-files.ts`       | Reads the change with git.                                         |
+| `src/git.ts`                 | The hardened git settings, and pinning a task's base to a hash.    |
+| `src/changed-files.ts`       | Reads the change in a clone, from the pinned base to HEAD.         |
 | `src/api.ts`                 | The marrow server plus the agent and developer guards, under `/api`. |
-| `src/local-guard.ts`         | Refuses requests with a non-local `Host` or `Origin`.              |
+| `src/local-guard.ts`         | Refuses requests not addressed to the app's own local ports.         |
 | `src/server-node.ts`         | The local server.                                                  |
+| `src/server-config.ts`, `src/ports.ts` | The local server's port and demo mode settings, and the two ports. |
 | `src/worker.ts`              | The Workers entry for the hosted demo.                             |
 | `src/client.ts`, `src/report.ts` | The API client and text reports shared by the CLI and the MCP server. |
 | `src/cli.ts`, `src/mcp-server.ts` | The CLI and the MCP server; `bin/` starts them.              |

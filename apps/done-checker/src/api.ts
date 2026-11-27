@@ -9,7 +9,9 @@ import {
 } from '@marrow/server';
 import { createDoneCheckerApp } from './app.ts';
 import { AGENT_IDENTITY, AGENT_ROLE, REVIEWER_ROLE } from './evidence.ts';
+import { DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT_MS } from './executor.ts';
 import type { CommandExecutor } from './executor.ts';
+import { pinBase } from './git.ts';
 
 /** `local`: the checks run commands on this machine. `recorded`: they replay recorded results. */
 export type ExecutionMode = 'local' | 'recorded';
@@ -20,7 +22,11 @@ export interface DoneCheckerApiOptions {
   mode: ExecutionMode;
   /** Where the sample tasks' repositories are. */
   sampleRepoRoot: string;
-  /** Registers POST /api/reset, which puts the sample tasks back. */
+  /**
+   * Registers POST /api/reset, which removes every task and puts the sample tasks back. Only a
+   * developer may reset, never the coding agent. The hosted demo turns it on; the local server
+   * only when asked to.
+   */
   demo: boolean;
   /** Runs before a demo reset stores the sample tasks again, such as rebuilding their repositories. */
   beforeReset?: () => Promise<void>;
@@ -39,10 +45,14 @@ export interface AboutBody {
 
 export const MODE_NOTES: Record<ExecutionMode, string> = {
   local:
-    'This is the local version. Its checks run the test and build commands written in each task, on this machine, and read the git diff themselves.',
+    "This is the local version. Its checks clone the agent's committed work on this machine, run the test and build commands written in each task in the clone, and read the change there themselves.",
   recorded:
     'This hosted demo cannot run commands. Its checks replay results recorded by running the local done-checker on the invented sample project. Run it locally to re-run the commands.',
 };
+
+export const HOSTED_TASKS_REFUSAL =
+  "The hosted demo does not take new tasks or changes to a task's criteria. It replays recorded runs of the sample " +
+  "tasks and cannot run a new task's commands. Run the done-checker locally to write your own tasks.";
 
 /**
  * The done-checker's HTTP API: the Marrow server under `/api`, plus `GET /api/about` and two policy
@@ -79,6 +89,14 @@ export async function createDoneCheckerApi(options: DoneCheckerApiOptions): Prom
     return next();
   });
 
+  // The hosted demo replays recordings of the sample tasks and cannot run a new task's commands, so
+  // it takes no new task and no criterion change, from anyone. Its screens hide the form too.
+  if (options.mode === 'recorded') {
+    const hostedRefusal = (c: Context) => c.json({ error: { code: 'NOT_IN_HOSTED_DEMO', message: HOSTED_TASKS_REFUSAL } }, 403);
+    app.post('/api/jobs', hostedRefusal);
+    app.post('/api/jobs/:jobId/criteria/:criterionId', hostedRefusal);
+  }
+
   // The checks run the commands a task names, so only a developer writes or rewords a task.
   const developerOnly = async (c: Context, next: Next) => {
     if (c.req.method === 'POST' && (actsAsAgent(c) || header(c, ACTING_ROLE_HEADER) !== REVIEWER_ROLE)) {
@@ -92,16 +110,81 @@ export async function createDoneCheckerApi(options: DoneCheckerApiOptions): Prom
   app.use('/api/jobs', developerOnly);
   app.use('/api/jobs/:jobId/criteria/:criterionId', developerOnly);
 
-  if (options.demo && options.beforeReset !== undefined) {
+  // Locally, a new task's base is resolved once, here, to a full commit hash, and the hash is what
+  // the task stores. Hono cannot hand a rewritten body to next(), so this sends the rewritten
+  // request to the Marrow app itself.
+  if (options.mode === 'local') {
+    const limits = { timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS, maxOutputBytes: DEFAULT_MAX_OUTPUT_BYTES };
+    app.post('/api/jobs', async (c) => {
+      const text = await c.req.text();
+      const body = parseJson(text);
+      const fields = taskFields(body);
+      // Anything that is not a task with a repository goes on as it came; Marrow says what is wrong.
+      if (fields === null) return forward(c, marrow, '/jobs', text);
+      const pinned = await pinBase(options.executor, fields['repository'] as string, stringOrUndefined(fields['baseRef']), limits);
+      if (!pinned.ok) {
+        return c.json({ error: { code: 'SPEC_SHAPE_INVALID', message: `${pinned.reason} Correct the task and save it again.` } }, 400);
+      }
+      fields['baseRef'] = pinned.commit;
+      return forward(c, marrow, '/jobs', JSON.stringify(body));
+    });
+  }
+
+  // A reset removes every task, so only a developer may reset, and never under the agent's
+  // identity. The refusal comes before beforeReset, so a refused reset changes nothing.
+  if (options.demo) {
     const beforeReset = options.beforeReset;
     app.use('/api/reset', async (c, next) => {
-      if (c.req.method === 'POST') await beforeReset();
+      if (c.req.method !== 'POST') return next();
+      if (actsAsAgent(c) || header(c, ACTING_ROLE_HEADER) !== REVIEWER_ROLE) {
+        return refuse(
+          c,
+          `Only a developer can reset the sample tasks, because a reset removes every other task. Act as the role "${REVIEWER_ROLE}" to do this. The coding agent ("${AGENT_IDENTITY}") never can.`,
+        );
+      }
+      if (beforeReset !== undefined) await beforeReset();
       return next();
     });
   }
 
   app.route('/api', marrow);
   return app;
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The spec fields of a create-task body, when it has a repository to pin a base in. */
+function taskFields(body: unknown): Record<string, unknown> | null {
+  if (!isRecord(body) || !isRecord(body['spec']) || !isRecord(body['spec']['fields'])) return null;
+  const fields = body['spec']['fields'];
+  return typeof fields['repository'] === 'string' ? fields : null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function stringOrUndefined(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+interface FetchTarget {
+  fetch(request: Request, env?: unknown): Response | Promise<Response>;
+}
+
+/** Sends the request on to `target` at `path` with a new body, keeping its headers (the acting identity). */
+async function forward(c: Context, target: FetchTarget, path: string, body: string): Promise<Response> {
+  const url = new URL(c.req.url);
+  url.pathname = path;
+  const headers = new Headers(c.req.raw.headers);
+  headers.delete('content-length');
+  return target.fetch(new Request(url, { method: c.req.method, headers, body }), c.env);
 }
 
 function header(c: Context, name: string): string {

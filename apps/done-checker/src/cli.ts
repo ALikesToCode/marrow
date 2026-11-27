@@ -40,8 +40,9 @@ Claim options:
   --exit-code <n>        the exit code you saw when you ran the command yourself
   --output-file <path>   a file holding the output you saw; its last lines are attached
 
-The server does not use your --exit-code or output: it runs the task's own command and reads the
-git diff itself. A claim that passes waits for a developer, who accepts or returns it.
+The server does not use your --exit-code or output: it clones your committed work, runs the task's
+own commands in the clone and reads the change there. Commit before you claim: uncommitted changes
+are not part of a claim. A claim that passes waits for a developer, who accepts or returns it.
 
 Options:
   --server <url>         the API, default $MARROW_DONE_URL or http://127.0.0.1:8787/api

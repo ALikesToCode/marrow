@@ -9,12 +9,41 @@ export interface CommandRequest {
    */
   command: string;
   args?: readonly string[];
-  /** The task's repository folder. */
+  /** The folder to run in: a clone made by `clone`, or for pinning a base, the task's repository. */
   cwd: string;
   timeoutMs: number;
   /** Output beyond this many bytes is dropped from the start; the end is kept. */
   maxOutputBytes: number;
+  /**
+   * Extra environment variables, set after the local executor has dropped every inherited `GIT_*`
+   * variable. The git commands use them to switch off what a repository's own settings can run.
+   */
+  env?: Readonly<Record<string, string>>;
 }
+
+/**
+ * A fresh copy of the committed work in a task's repository, made for one check and discarded after
+ * it. The checks run the task's commands and read the change here, never in the agent's own folder,
+ * so uncommitted and ignored files, and the repository's git settings, play no part.
+ */
+export interface Clone {
+  /** The folder the copy is in. */
+  dir: string;
+  /** The full hash of the commit the copy holds: the repository's HEAD when it was copied. */
+  commit: string;
+  source: ResultSource;
+}
+
+export interface CloneRequest {
+  /** The task's repository: the top folder of a git repository. */
+  repository: string;
+  /** True for a copy with no work tree, which is enough to read the change. */
+  bare: boolean;
+  timeoutMs: number;
+  maxOutputBytes: number;
+}
+
+export type CloneResult = { ok: true; clone: Clone } | { ok: false; reason: string };
 
 export type ResultSource =
   | { kind: 'live' }
@@ -24,6 +53,11 @@ export interface CommandResult {
   /** Null when the command was stopped (timeout) or never started. */
   exitCode: number | null;
   timedOut: boolean;
+  /**
+   * True when the command was stopped at its timeout but something still held its output open after
+   * its process group was stopped: a process it started had left the group and may still be running.
+   */
+  leftRunning: boolean;
   /** Standard output and standard error interleaved, at most maxOutputBytes, the end kept. */
   output: string;
   truncated: boolean;
@@ -36,6 +70,10 @@ export interface CommandResult {
 
 export interface CommandExecutor {
   run(request: CommandRequest): Promise<CommandResult>;
+  /** Copies the committed work (HEAD) of a task's repository into a new folder. */
+  clone(request: CloneRequest): Promise<CloneResult>;
+  /** Deletes a copy made by `clone`. Never fails; a copy it did not make is left alone. */
+  discard(clone: Clone): Promise<void>;
 }
 
 export const DEFAULT_TIMEOUT_MS = 120_000;

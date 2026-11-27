@@ -8,7 +8,7 @@
       "testCommand": "node --test",
       "buildCommand": "node build.js",
       "expectedFiles": "src/price.js, test/price.test.js",
-      "baseRef": "base",
+      "baseRef": "af111cad2d62a8e3164ac66c9626941d90d5a644",
       "criteria": [
         { "id": "tests", "wording": "The tests pass." },
         { "id": "files", "wording": "The change touches src/price.js and test/price.test.js, and the agent lists exactly the files it changed." }
@@ -35,7 +35,7 @@
       "change": "slugify(title, { maxLength }) cuts the slug to at most maxLength characters and never leaves a trailing hyphen. Document the option in README.md.",
       "testCommand": "node --test",
       "expectedFiles": "src/slug.js, test/slug.test.js, README.md",
-      "baseRef": "base",
+      "baseRef": "af111cad2d62a8e3164ac66c9626941d90d5a644",
       "criteria": [
         { "id": "tests", "wording": "The tests pass." },
         { "id": "files", "wording": "The change touches src/slug.js, test/slug.test.js and README.md, and the agent lists exactly the files it changed." }
@@ -63,7 +63,7 @@
       "testCommand": "node --test",
       "buildCommand": "node build.js",
       "expectedFiles": "src/text.js, src/index.js, test/text.test.js",
-      "baseRef": "base",
+      "baseRef": "af111cad2d62a8e3164ac66c9626941d90d5a644",
       "criteria": [
         { "id": "tests", "wording": "The tests pass." },
         { "id": "build", "wording": "The build passes." },

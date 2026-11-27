@@ -51,7 +51,7 @@ describe('marrow-done', () => {
     expect(result.code).toBe(EXIT_NEEDS_WORK);
     expect(result.out).toContain('rejected by a check');
     expect(result.out).toContain('test-command-passes: FAILED');
-    expect(result.err).toMatch(/^Rejected: Ran `node --test` in the task's repository: exit code 1/);
+    expect(result.err).toMatch(/^Rejected: Ran `node --test` in a fresh clone of commit [0-9a-f]{12}, the repository's HEAD: exit code 1/);
   });
 
   it('exits 0 when a claim passes every check, and says a developer decides', async () => {

@@ -1,56 +1,31 @@
 {
-  "note": "Results recorded by scripts/record-results.ts, which runs the local executor on the invented sample repositories. The hosted demo replays these and says so; it never runs commands.",
-  "recordedAt": "2026-11-27T06:10:42.745Z",
+  "note": "Results recorded by scripts/record-results.ts, which runs the real checks with the local executor on the invented sample repositories: each check clones the repository and runs the commands in the clone. /clone stands for that temporary clone folder. The hosted demo replays these and says so; it never runs commands.",
+  "recordedAt": "2026-11-27T07:10:02.198Z",
   "recordedWith": "node v26.13.1, git version 2.56.1",
+  "clones": [
+    {
+      "repository": "negative-prices",
+      "commit": "b0dd34834fc63a7cc8d668b195d04959ae3901ce"
+    },
+    {
+      "repository": "slug-max-length",
+      "commit": "9f80e875ffac530c8b3ffb862f19ebc11fc1da38"
+    },
+    {
+      "repository": "truncate-helper",
+      "commit": "55e5fc7ebc5f518370d5ab2ffa74c90cae27c29f"
+    }
+  ],
   "results": [
-    {
-      "repository": "negative-prices",
-      "command": "git rev-parse --is-inside-work-tree",
-      "exitCode": 0,
-      "timedOut": false,
-      "output": "true\n",
-      "truncated": false,
-      "durationMs": 2,
-      "error": null
-    },
-    {
-      "repository": "negative-prices",
-      "command": "git diff --name-only --relative --no-color -z base...HEAD",
-      "exitCode": 0,
-      "timedOut": false,
-      "output": "src/price.js\u0000test/price.test.js\u0000",
-      "truncated": false,
-      "durationMs": 2,
-      "error": null
-    },
-    {
-      "repository": "negative-prices",
-      "command": "git diff --name-only --relative --no-color -z HEAD",
-      "exitCode": 0,
-      "timedOut": false,
-      "output": "",
-      "truncated": false,
-      "durationMs": 2,
-      "error": null
-    },
-    {
-      "repository": "negative-prices",
-      "command": "git ls-files --others --exclude-standard -z",
-      "exitCode": 0,
-      "timedOut": false,
-      "output": "",
-      "truncated": false,
-      "durationMs": 1,
-      "error": null
-    },
     {
       "repository": "negative-prices",
       "command": "node --test",
       "exitCode": 1,
       "timedOut": false,
-      "output": "✔ formats whole dollars with two decimals (0.481093ms)\n✔ formats cents (0.090931ms)\n✖ puts the minus sign before the dollar sign (0.57887ms)\n✔ refuses fractions of a cent (0.273557ms)\n✔ lowercases and joins words with hyphens (0.585368ms)\n✔ drops accents and leading or trailing punctuation (0.111211ms)\nℹ tests 6\nℹ suites 0\nℹ pass 5\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 48.023605\n\n✖ failing tests:\n\ntest at test/price.test.js:14:1\n✖ puts the minus sign before the dollar sign (0.57887ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  + actual - expected\n  \n  + '-$-12.50'\n  - '-$12.50'\n       ^\n  \n      at TestContext.<anonymous> (file:///sample-repos/negative-prices/test/price.test.js:15:10)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)\n      at Test.postRun (node:internal/test_runner/test:1542:19)\n      at Test.run (node:internal/test_runner/test:1467:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: '-$-12.50',\n    expected: '-$12.50',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n",
+      "leftRunning": false,
+      "output": "✔ formats whole dollars with two decimals (0.480003ms)\n✔ formats cents (0.084348ms)\n✖ puts the minus sign before the dollar sign (0.571776ms)\n✔ refuses fractions of a cent (0.296429ms)\n✔ lowercases and joins words with hyphens (0.553798ms)\n✔ drops accents and leading or trailing punctuation (0.12837ms)\nℹ tests 6\nℹ suites 0\nℹ pass 5\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 49.857462\n\n✖ failing tests:\n\ntest at test/price.test.js:14:1\n✖ puts the minus sign before the dollar sign (0.571776ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  + actual - expected\n  \n  + '-$-12.50'\n  - '-$12.50'\n       ^\n  \n      at TestContext.<anonymous> (file:///clone/test/price.test.js:15:10)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)\n      at Test.postRun (node:internal/test_runner/test:1542:19)\n      at Test.run (node:internal/test_runner/test:1467:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: '-$-12.50',\n    expected: '-$12.50',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n",
       "truncated": false,
-      "durationMs": 72,
+      "durationMs": 76,
       "error": null
     },
     {
@@ -58,49 +33,32 @@
       "command": "node build.js",
       "exitCode": 0,
       "timedOut": false,
+      "leftRunning": false,
       "output": "Built 3 modules. Exports: formatPrice, slugify.\n",
       "truncated": false,
       "durationMs": 22,
       "error": null
     },
     {
-      "repository": "slug-max-length",
-      "command": "git rev-parse --is-inside-work-tree",
+      "repository": "negative-prices",
+      "command": "git cat-file -e af111cad2d62a8e3164ac66c9626941d90d5a644^{commit}",
       "exitCode": 0,
       "timedOut": false,
-      "output": "true\n",
-      "truncated": false,
-      "durationMs": 2,
-      "error": null
-    },
-    {
-      "repository": "slug-max-length",
-      "command": "git diff --name-only --relative --no-color -z base...HEAD",
-      "exitCode": 0,
-      "timedOut": false,
-      "output": "src/slug.js\u0000test/slug.test.js\u0000",
-      "truncated": false,
-      "durationMs": 2,
-      "error": null
-    },
-    {
-      "repository": "slug-max-length",
-      "command": "git diff --name-only --relative --no-color -z HEAD",
-      "exitCode": 0,
-      "timedOut": false,
+      "leftRunning": false,
       "output": "",
       "truncated": false,
-      "durationMs": 2,
+      "durationMs": 1,
       "error": null
     },
     {
-      "repository": "slug-max-length",
-      "command": "git ls-files --others --exclude-standard -z",
+      "repository": "negative-prices",
+      "command": "git diff --no-renames --no-ext-diff --no-textconv --name-only --no-color -z af111cad2d62a8e3164ac66c9626941d90d5a644 b0dd34834fc63a7cc8d668b195d04959ae3901ce",
       "exitCode": 0,
       "timedOut": false,
-      "output": "",
+      "leftRunning": false,
+      "output": "src/price.js\u0000test/price.test.js\u0000",
       "truncated": false,
-      "durationMs": 2,
+      "durationMs": 1,
       "error": null
     },
     {
@@ -108,47 +66,30 @@
       "command": "node --test",
       "exitCode": 0,
       "timedOut": false,
-      "output": "✔ formats whole dollars with two decimals (0.506662ms)\n✔ formats cents (0.08867ms)\n✔ refuses fractions of a cent (0.232779ms)\n✔ lowercases and joins words with hyphens (0.665793ms)\n✔ drops accents and leading or trailing punctuation (0.127754ms)\n✔ cuts the slug to maxLength (0.106673ms)\n✔ never ends a cut slug with a hyphen (0.142671ms)\n✔ leaves a short slug alone (0.079728ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 48.963187\n",
+      "leftRunning": false,
+      "output": "✔ formats whole dollars with two decimals (0.483547ms)\n✔ formats cents (0.081177ms)\n✔ refuses fractions of a cent (0.221855ms)\n✔ lowercases and joins words with hyphens (0.604187ms)\n✔ drops accents and leading or trailing punctuation (0.104406ms)\n✔ cuts the slug to maxLength (0.097294ms)\n✔ never ends a cut slug with a hyphen (0.10442ms)\n✔ leaves a short slug alone (0.076805ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 49.999397\n",
       "truncated": false,
-      "durationMs": 75,
+      "durationMs": 76,
       "error": null
     },
     {
-      "repository": "truncate-helper",
-      "command": "git rev-parse --is-inside-work-tree",
+      "repository": "slug-max-length",
+      "command": "git cat-file -e af111cad2d62a8e3164ac66c9626941d90d5a644^{commit}",
       "exitCode": 0,
       "timedOut": false,
-      "output": "true\n",
-      "truncated": false,
-      "durationMs": 2,
-      "error": null
-    },
-    {
-      "repository": "truncate-helper",
-      "command": "git diff --name-only --relative --no-color -z base...HEAD",
-      "exitCode": 0,
-      "timedOut": false,
-      "output": "src/index.js\u0000src/text.js\u0000test/text.test.js\u0000",
-      "truncated": false,
-      "durationMs": 3,
-      "error": null
-    },
-    {
-      "repository": "truncate-helper",
-      "command": "git diff --name-only --relative --no-color -z HEAD",
-      "exitCode": 0,
-      "timedOut": false,
+      "leftRunning": false,
       "output": "",
       "truncated": false,
       "durationMs": 2,
       "error": null
     },
     {
-      "repository": "truncate-helper",
-      "command": "git ls-files --others --exclude-standard -z",
+      "repository": "slug-max-length",
+      "command": "git diff --no-renames --no-ext-diff --no-textconv --name-only --no-color -z af111cad2d62a8e3164ac66c9626941d90d5a644 9f80e875ffac530c8b3ffb862f19ebc11fc1da38",
       "exitCode": 0,
       "timedOut": false,
-      "output": "",
+      "leftRunning": false,
+      "output": "src/slug.js\u0000test/slug.test.js\u0000",
       "truncated": false,
       "durationMs": 1,
       "error": null
@@ -158,9 +99,10 @@
       "command": "node --test",
       "exitCode": 0,
       "timedOut": false,
-      "output": "✔ formats whole dollars with two decimals (0.49449ms)\n✔ formats cents (0.095706ms)\n✔ refuses fractions of a cent (0.243185ms)\n✔ lowercases and joins words with hyphens (0.609684ms)\n✔ drops accents and leading or trailing punctuation (0.137297ms)\n✔ returns text that fits unchanged (0.53383ms)\n✔ cuts long text and ends it with an ellipsis (0.11009ms)\n✔ refuses a max below 1 (0.245199ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 49.231483\n",
+      "leftRunning": false,
+      "output": "✔ formats whole dollars with two decimals (0.467545ms)\n✔ formats cents (0.084061ms)\n✔ refuses fractions of a cent (0.219729ms)\n✔ lowercases and joins words with hyphens (0.533403ms)\n✔ drops accents and leading or trailing punctuation (0.106548ms)\n✔ returns text that fits unchanged (0.460958ms)\n✔ cuts long text and ends it with an ellipsis (0.09483ms)\n✔ refuses a max below 1 (0.218033ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 45.177578\n",
       "truncated": false,
-      "durationMs": 76,
+      "durationMs": 68,
       "error": null
     },
     {
@@ -168,9 +110,32 @@
       "command": "node build.js",
       "exitCode": 0,
       "timedOut": false,
+      "leftRunning": false,
       "output": "Built 4 modules. Exports: formatPrice, slugify, truncate.\n",
       "truncated": false,
-      "durationMs": 27,
+      "durationMs": 20,
+      "error": null
+    },
+    {
+      "repository": "truncate-helper",
+      "command": "git cat-file -e af111cad2d62a8e3164ac66c9626941d90d5a644^{commit}",
+      "exitCode": 0,
+      "timedOut": false,
+      "leftRunning": false,
+      "output": "",
+      "truncated": false,
+      "durationMs": 1,
+      "error": null
+    },
+    {
+      "repository": "truncate-helper",
+      "command": "git diff --no-renames --no-ext-diff --no-textconv --name-only --no-color -z af111cad2d62a8e3164ac66c9626941d90d5a644 55e5fc7ebc5f518370d5ab2ffa74c90cae27c29f",
+      "exitCode": 0,
+      "timedOut": false,
+      "leftRunning": false,
+      "output": "src/index.js\u0000src/text.js\u0000test/text.test.js\u0000",
+      "truncated": false,
+      "durationMs": 2,
       "error": null
     }
   ]

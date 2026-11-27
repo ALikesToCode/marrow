@@ -1,9 +1,14 @@
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { createDoneCheckerApp } from '../src/app.ts';
 import { commandKey, tailOf } from '../src/executor.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { RecordedExecutor } from '../src/recorded-executor.ts';
 import type { RecordingFile } from '../src/recorded-executor.ts';
-import { cleanUp, tempDir } from './support.ts';
+import { ANY_CRITERION, FakeExecutor, TempRepo, cleanUp, snapshotWith, tempDir } from './support.ts';
 
 afterAll(cleanUp);
 
@@ -55,11 +60,89 @@ describe('LocalExecutor', () => {
     expect(Date.now() - started).toBeLessThan(10_000);
   });
 
+  // Each command prints the pid of a process that leaves the process group and holds the output
+  // open for 6 seconds. Before the fix, the executor waited for it and answered after 6 seconds.
+  const escapes: Array<[string, string]> = [
+    ['setsid', 'setsid sleep 6 & echo "started $!"'],
+    ['a detached child', `node -e "const c = require('node:child_process').spawn('sleep', ['6'], { detached: true, stdio: 'inherit' }); console.log('started ' + c.pid)"`],
+  ];
+  const hasSetsid = spawnSync('setsid', ['--version']).status === 0;
+
+  for (const [how, command] of escapes) {
+    it.skipIf(how === 'setsid' && !hasSetsid)(`answers soon after the timeout when ${how} keeps the output open`, async () => {
+      const started = Date.now();
+      const result = await new LocalExecutor({ graceMs: 200 }).run({ command, cwd: await tempDir(), timeoutMs: 1000, maxOutputBytes: 1024 });
+      const elapsed = Date.now() - started;
+      const pid = Number(/started (\d+)/.exec(result.output)?.[1]);
+      if (pid > 0) process.kill(pid, 'SIGKILL');
+      expect(elapsed).toBeLessThan(3000);
+      expect(result).toMatchObject({ timedOut: true, leftRunning: true, exitCode: null });
+      expect(result.output).toMatch(/started \d+/);
+    });
+  }
+
+  it('says when a process outside the group may still be running', async () => {
+    const executor = new FakeExecutor().on('npm test', { exitCode: null, timedOut: true, leftRunning: true, output: 'started' });
+    const check = createDoneCheckerApp({ executor, sampleRepoRoot: '/unused' }).evidenceKinds['tests-pass']?.[0];
+    const result = await check?.run({ evidenceKind: 'tests-pass', payload: {} }, snapshotWith({ repository: '/work/shop', testCommand: 'npm test' }), ANY_CRITERION);
+    expect(result?.passed).toBe(false);
+    expect(result?.reason).toMatch(/did not finish within 120 seconds\. Its process group was stopped, but a process it started had left the group/);
+  });
+
   it('does not run anything when the folder does not exist', async () => {
     const result = await executor.run({ command: 'echo should-not-run', cwd: '/no/such/folder/anywhere', ...limits });
     expect(result.exitCode).toBeNull();
     expect(result.error).toMatch(/does not exist/);
     expect(result.output).toBe('');
+  });
+
+  it('clones only the committed work, into a new folder that discard deletes', async () => {
+    const repo = await TempRepo.create({ 'a.txt': 'committed\n', '.gitignore': 'node_modules/\n' });
+    await repo.write({ 'a.txt': 'edited, not committed\n', 'new.txt': 'untracked\n', 'node_modules/x/index.js': 'ignored\n' });
+    const head = (await repo.git('rev-parse', 'HEAD')).trim();
+    for (const bare of [false, true]) {
+      const cloned = await executor.clone({ repository: repo.dir, bare, ...limits });
+      if (!cloned.ok) throw new Error(cloned.reason);
+      const { clone } = cloned;
+      expect(clone.commit).toBe(head);
+      expect(clone.dir.startsWith(repo.dir)).toBe(false);
+      if (!bare) {
+        expect(await readFile(join(clone.dir, 'a.txt'), 'utf8')).toBe('committed\n');
+        expect(existsSync(join(clone.dir, 'new.txt'))).toBe(false);
+        expect(existsSync(join(clone.dir, 'node_modules'))).toBe(false);
+      }
+      await executor.discard(clone);
+      expect(existsSync(clone.dir)).toBe(false);
+      expect(existsSync(dirname(clone.dir))).toBe(false);
+    }
+  });
+
+  it('refuses to clone a folder that is not the top of a git repository, or has no commit', async () => {
+    const repo = await TempRepo.create({ 'sub/a.txt': 'a\n' });
+    const plain = await tempDir();
+    const empty = await tempDir();
+    await TempRepo.open(empty).git('init', '--quiet');
+    for (const [repository, reason] of [
+      [plain, /must be the top folder of a git repository/],
+      [join(repo.dir, 'sub'), /must be the top folder of a git repository/],
+      [empty, /has no commit at HEAD/],
+      ['/no/such/folder/anywhere', /does not exist/],
+    ] as const) {
+      const cloned = await executor.clone({ repository, bare: true, ...limits });
+      expect(!cloned.ok && cloned.reason).toMatch(reason);
+    }
+  });
+
+  it('drops inherited GIT_ variables, such as a GIT_DIR pointing at another repository', async () => {
+    const saved = process.env['GIT_DIR'];
+    process.env['GIT_DIR'] = '/somewhere/else/.git';
+    try {
+      const result = await executor.run({ command: 'echo "[$GIT_DIR]"', cwd: await tempDir(), ...limits });
+      expect(result.output.trim()).toBe('[]');
+    } finally {
+      if (saved === undefined) delete process.env['GIT_DIR'];
+      else process.env['GIT_DIR'] = saved;
+    }
   });
 
   it('passes args to a program directly, without a shell', async () => {
@@ -73,6 +156,7 @@ describe('RecordedExecutor', () => {
     note: 'test',
     recordedAt: '2026-11-27T06:00:00.000Z',
     recordedWith: 'test',
+    clones: [{ repository: 'negative-prices', commit: 'b'.repeat(40) }],
     results: [
       {
         repository: 'negative-prices',
@@ -93,6 +177,16 @@ describe('RecordedExecutor', () => {
     expect(result.exitCode).toBe(1);
     expect(result.output).toBe('ℹ fail 1\n');
     expect(result.source).toEqual({ kind: 'recorded', recordedAt: '2026-11-27T06:00:00.000Z' });
+  });
+
+  it('replays the commit a recorded clone held, and makes no copy', async () => {
+    const cloned = await executor.clone({ repository: 'recorded-sample/negative-prices', bare: false, ...limits });
+    expect(cloned).toEqual({
+      ok: true,
+      clone: { dir: 'recorded-sample/negative-prices', commit: 'b'.repeat(40), source: { kind: 'recorded', recordedAt: '2026-11-27T06:00:00.000Z' } },
+    });
+    const missing = await executor.clone({ repository: '/home/someone/project', bare: true, ...limits });
+    expect(!missing.ok && missing.reason).toMatch(/hosted demo has no recording of the committed work in \/home\/someone\/project/);
   });
 
   it('says plainly that it cannot run a command it has no recording for', async () => {

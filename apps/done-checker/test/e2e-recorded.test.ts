@@ -43,7 +43,7 @@ describe('the hosted demo', () => {
         for (const claim of criterion.claims) {
           for (const result of claim.checkResults) {
             expect(result.reason).toMatch(/Replayed (a recorded run|git results recorded)/);
-            expect(result.reason).not.toMatch(/^Ran |Read the change with git/);
+            expect(result.reason).not.toMatch(/^Ran |fresh clone|Read the change/);
           }
         }
       }
@@ -56,24 +56,31 @@ describe('the hosted demo', () => {
     expect(about.modeNote).toMatch(/cannot run commands/);
   });
 
-  it('rejects a claim on a task it has no recordings for, and says why', async () => {
-    const created = await post(
-      app,
-      '/api/jobs',
-      { spec: { title: 'New task', fields: { change: 'x', repository: '/home/me/project', testCommand: 'npm test' } }, criteria: ['The tests pass.'] },
-      AS_DEVELOPER,
-    );
-    const { jobId } = (await created.json()) as { jobId: string };
-    const criterion = (await getJob(app, jobId)).criteria[0]!;
-    const response = await post(
-      app,
-      `/api/jobs/${jobId}/claims`,
-      { criterionId: criterion.id, criterionWording: criterion.wording, evidence: { evidenceKind: 'tests-pass', payload: {} } },
-      AS_AGENT,
-    );
-    expect(((await response.json()) as { claimStatus: string }).claimStatus).toBe('rejected_by_check');
-    const reason = (await getJob(app, jobId)).criteria[0]?.claims[0]?.checkResults[0]?.reason;
-    expect(reason).toMatch(/hosted demo has no recorded result for `npm test`/);
+  it('refuses new tasks and criterion changes from anyone, with a plain message', async () => {
+    const before = ((await (await app.request('/api/jobs')).json()) as { jobs: unknown[] }).jobs.length;
+    const task = { spec: { title: 'New task', fields: { change: 'x', repository: '/home/me/project', testCommand: 'npm test' } }, criteria: ['The tests pass.'] };
+    for (const headers of [AS_DEVELOPER, AS_AGENT, {}]) {
+      for (const [path, body] of [
+        ['/api/jobs', task],
+        ['/api/jobs/negative-prices/criteria/tests', { newWording: 'Anything goes.' }],
+      ] as const) {
+        const response = await post(app, path, body, headers);
+        expect(response.status).toBe(403);
+        const { error } = (await response.json()) as { error: { code: string; message: string } };
+        expect(error.code).toBe('NOT_IN_HOSTED_DEMO');
+        expect(error.message).toMatch(/hosted demo does not take new tasks/);
+      }
+    }
+    expect(((await (await app.request('/api/jobs')).json()) as { jobs: unknown[] }).jobs).toHaveLength(before);
+    expect((await getJob(app, 'negative-prices')).criteria.find((c) => c.id === 'tests')?.wording).toBe('The tests pass.');
+  });
+
+  it('stays in demo mode, and lets only a developer reset', async () => {
+    expect(((await (await app.request('/api/about')).json()) as { demo: boolean }).demo).toBe(true);
+    for (const headers of [AS_AGENT, { ...AS_AGENT, 'X-Acting-Role': 'developer' }, { 'X-Acting-Identity': 'visitor', 'X-Acting-Role': 'viewer' }]) {
+      expect((await post(app, '/api/reset', undefined, headers)).status).toBe(403);
+    }
+    expect((await post(app, '/api/reset', undefined, AS_DEVELOPER)).status).toBe(200);
   });
 
   it('keeps machine paths out of the recordings', () => {

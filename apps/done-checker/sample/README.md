@@ -8,17 +8,21 @@ what the demo agent claims. No real project, person or personal data is used.
 | `project/` | A tiny JavaScript library with tests run by `node --test` and a `node build.js` build step. It is the base commit of every sample repository. |
 | `changes/<task>/` | The files the scripted agent changed for each task, copied over the base as a second commit. |
 | `tasks.json` | The three sample tasks as a developer wrote them, and the claims the scripted agent makes. |
-| `recorded-results.json` | Results of really running the task commands on the sample repositories, replayed by the hosted demo. Written by `scripts/record-results.ts`, never by hand. |
+| `recorded-results.json` | Results of really running the checks on the sample repositories (each in a fresh clone), replayed by the hosted demo. Written by `scripts/record-results.ts`, never by hand. |
 
 `scripts/build-sample.ts` builds one throwaway git repository per task: the project as the base
 commit, tagged `base`, then the agent's change. The local server builds them in
-`.data/sample-repos/` (gitignored) when they are missing, and again on a demo reset.
+`.data/sample-repos/` (gitignored) when they are missing, and again on a demo reset. The builds use a
+fixed author, dates and hash format, so the base commit's hash never changes, and `tasks.json`
+stores that hash as each task's base, as the done-checker does when a developer writes a task. A
+build that makes a different base commit stops and prints the new hash. After changing `project/`
+on purpose, put the new hash in `tasks.json`.
 
 ## The three tasks
 
 | Task | The agent's claims | What the checks do |
 | --- | --- | --- |
-| `negative-prices` | Tests pass (it reports exit code 0); the files it changed | The test run fails (the change prints `-$-12.50`), so the tests claim is rejected. The file list matches the diff, so that claim waits for the developer. |
+| `negative-prices` | Tests pass (it reports exit code 0); the files it changed | The test run fails (the change prints `-$-12.50`), so the tests claim is rejected. The file list matches the change, so that claim waits for the developer. |
 | `slug-max-length` | Tests pass; the files it changed, including `README.md` | The tests pass. The change never touches `README.md`, which the task names and the agent lists, so the files claim is rejected by both file checks. |
 | `truncate-helper` | Tests pass; build passes; the files it changed | Every check passes. All three claims wait for the developer. |
 

@@ -70,7 +70,7 @@ describe('the MCP server', () => {
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent).toMatchObject({ status: 'rejected_by_check', passedChecks: false });
     expect(result.text).toContain('rejected by a check');
-    expect(result.text).toMatch(/Ran `node --test` in the task's repository: exit code 1/);
+    expect(result.text).toMatch(/Ran `node --test` in a fresh clone of commit [0-9a-f]{12}, the repository's HEAD: exit code 1/);
     expect(result.text).toContain("'-$-12.50'");
   });
 

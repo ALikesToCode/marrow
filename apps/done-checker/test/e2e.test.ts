@@ -55,7 +55,7 @@ describe('the seeded sample tasks', () => {
     const claim = latest(await getJob(app, 'negative-prices'), 'tests');
     const result = claim.checkResults[0];
     expect(result?.passed).toBe(false);
-    expect(result?.reason).toMatch(/^Ran `node --test` in the task's repository: exit code 1/);
+    expect(result?.reason).toMatch(/^Ran `node --test` in a fresh clone of commit [0-9a-f]{12}, the repository's HEAD: exit code 1/);
     expect(result?.reason).toContain("'-$-12.50'");
     // The agent's own report said otherwise; it is kept as evidence but not believed.
     expect(claim.evidence.payload).toMatchObject({ exitCode: 0 });
@@ -131,7 +131,7 @@ describe('the review gate', () => {
 });
 
 describe('claims from a coding agent', () => {
-  it('rejects a claim that the tests pass, then accepts the same claim once the code is fixed', async () => {
+  it('rejects a claim that the tests pass, then accepts the same claim once the fix is committed', async () => {
     const claim = { criterionId: 'tests', criterionWording: 'The tests pass.', evidence: { evidenceKind: 'tests-pass', payload: { note: 'Done.' } } };
     const before = await post(app, '/api/jobs/negative-prices/claims', claim, AS_AGENT);
     expect(((await before.json()) as { claimStatus: string }).claimStatus).toBe('rejected_by_check');
@@ -146,6 +146,12 @@ describe('claims from a coding agent', () => {
       '',
     ].join('\n');
     await writeFile(join(root, 'negative-prices', 'src', 'price.js'), fixed);
+    // Uncommitted, the fix is not part of the claim: the checks run on a clone of the last commit.
+    const uncommitted = await post(app, '/api/jobs/negative-prices/claims', claim, AS_AGENT);
+    expect(((await uncommitted.json()) as { claimStatus: string }).claimStatus).toBe('rejected_by_check');
+    expect(latest(await getJob(app, 'negative-prices'), 'tests').checkResults[0]?.reason).toContain('Only committed work counts');
+
+    await TempRepo.open(join(root, 'negative-prices')).commit('Fix the sign');
     const after = await post(app, '/api/jobs/negative-prices/claims', claim, AS_AGENT);
     expect(after.status).toBe(201);
     expect(((await after.json()) as { claimStatus: string }).claimStatus).toBe('awaiting_review');
@@ -199,7 +205,36 @@ describe('the API around the skeleton', () => {
     expect(about.modeNote).toMatch(/run the test and build commands/);
   });
 
-  it('puts the sample tasks and their repositories back on a demo reset', async () => {
+  it('refuses a reset from anyone but a developer, and never from the agent, and changes nothing', async () => {
+    const created = await post(
+      app,
+      '/api/jobs',
+      { spec: { title: 'Kept task', fields: { change: 'x', repository: (await TempRepo.create({ 'a.js': '' })).dir } }, criteria: ['Done.'] },
+      AS_DEVELOPER,
+    );
+    const { jobId } = (await created.json()) as { jobId: string };
+    let rebuilt = 0;
+    const counted = await memoryApi({
+      executor: new LocalExecutor(),
+      mode: 'local',
+      sampleRepoRoot: root,
+      demo: true,
+      beforeReset: async () => {
+        rebuilt += 1;
+      },
+    });
+    for (const headers of [AS_AGENT, { ...AS_AGENT, 'X-Acting-Role': 'developer' }, { 'X-Acting-Identity': 'someone', 'X-Acting-Role': 'agent' }, { 'X-Acting-Identity': 'visitor', 'X-Acting-Role': 'viewer' }, {}]) {
+      for (const target of [app, counted]) {
+        const response = await post(target, '/api/reset', undefined, headers);
+        expect(response.status).toBe(403);
+        expect(((await response.json()) as { error: { message: string } }).error.message).toMatch(/Only a developer can reset/);
+      }
+    }
+    expect(rebuilt).toBe(0);
+    expect((await app.request(`/api/jobs/${jobId}`)).status).toBe(200);
+  });
+
+  it('puts the sample tasks and their repositories back on a demo reset by a developer', async () => {
     const response = await post(app, '/api/reset', undefined, AS_DEVELOPER);
     expect(response.status).toBe(200);
     const job = await getJob(app, 'negative-prices');
@@ -207,6 +242,12 @@ describe('the API around the skeleton', () => {
     expect(latest(job, 'tests').status).toBe('rejected_by_check');
     expect(job.criteria.find((c) => c.id === 'tests')?.claims).toHaveLength(1);
     expect((await getJob(app, 'truncate-helper')).status).toBe('in_review');
+  });
+
+  it('has no reset route when demo mode is off', async () => {
+    const plain = await memoryApi({ executor: new LocalExecutor(), mode: 'local', sampleRepoRoot: root, demo: false });
+    expect(((await (await plain.request('/api/about')).json()) as { demo: boolean }).demo).toBe(false);
+    expect((await post(plain, '/api/reset', undefined, AS_DEVELOPER)).status).toBe(404);
   });
 
   it('answers an unknown task with 404', async () => {

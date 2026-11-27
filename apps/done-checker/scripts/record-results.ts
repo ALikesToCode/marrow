@@ -1,90 +1,147 @@
 // Records the results the hosted demo replays. It builds the sample repositories in a temporary
-// folder, runs every command the checks can ask for on each sample task with the real local
-// executor, and writes the results to sample/recorded-results.json.
+// folder and runs the real checks on every sample task, for every evidence kind, with the real local
+// executor: each check clones the repository, runs the task's commands in the clone and reads the
+// change there. Every command the checks ran, and the commit each clone held, is written to
+// sample/recorded-results.json.
 //
 //   pnpm --filter @marrow/done-checker record
 //
-// Nothing in that file is written by hand. Run this again whenever the sample changes.
+// Nothing in that file is written by hand. Run this again whenever the sample or the checks change.
 
 import { execFileSync } from 'node:child_process';
 import { realpathSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { SAMPLE_TASKS, sampleRepository } from '../src/app.ts';
-import { readChangedFiles } from '../src/changed-files.ts';
-import { DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT_MS, commandKey } from '../src/executor.ts';
-import type { CommandExecutor, CommandRequest, CommandResult } from '../src/executor.ts';
+import type { Criterion, Evidence, JobState } from '@marrow/core';
+import { SAMPLE_TASKS, createDoneCheckerApp } from '../src/app.ts';
+import { EVIDENCE_KINDS } from '../src/evidence.ts';
+import { commandKey } from '../src/executor.ts';
+import type { Clone, CloneRequest, CloneResult, CommandExecutor, CommandRequest, CommandResult } from '../src/executor.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
-import type { Recording, RecordingFile } from '../src/recorded-executor.ts';
+import type { RecordedClone, Recording, RecordingFile } from '../src/recorded-executor.ts';
 import { buildSampleReposInTemp } from '../src/sample-repos.ts';
 
 const OUTPUT = fileURLToPath(new URL('../sample/recorded-results.json', import.meta.url));
-const limits = { timeoutMs: DEFAULT_TIMEOUT_MS, maxOutputBytes: DEFAULT_MAX_OUTPUT_BYTES };
 
-/** Passes each command to the local executor and keeps what came back. */
+/** Passes everything to the local executor and keeps what came back, keyed as the demo looks it up. */
 class RecordingExecutor implements CommandExecutor {
   readonly recordings: Recording[] = [];
+  readonly clones: RecordedClone[] = [];
   readonly #inner = new LocalExecutor();
   readonly #root: string;
-  readonly #hide: Array<[string, string]>;
+  /** Each live clone folder, and the sample repository it is a copy of. */
+  readonly #cloneOf = new Map<string, string>();
 
   constructor(root: string) {
-    this.#root = root;
-    // Temporary and home folder names are machine details; keep them out of the recording.
-    this.#hide = [
-      [realpathSync(root), '/sample-repos'],
-      [root, '/sample-repos'],
-      [homedir(), '~'],
-    ];
+    this.#root = realpathSync(root);
+  }
+
+  async clone(request: CloneRequest): Promise<CloneResult> {
+    const repository = this.#repositoryName(request.repository);
+    const cloned = await this.#inner.clone(request);
+    if (!cloned.ok) throw new Error(`cloning ${repository} failed: ${cloned.reason}`);
+    const known = this.clones.find((clone) => clone.repository === repository);
+    if (known === undefined) this.clones.push({ repository, commit: cloned.clone.commit });
+    else if (known.commit !== cloned.clone.commit) throw new Error(`${repository} moved from ${known.commit} to ${cloned.clone.commit} while recording`);
+    this.#cloneOf.set(cloned.clone.dir, repository);
+    return cloned;
+  }
+
+  async discard(clone: Clone): Promise<void> {
+    this.#cloneOf.delete(clone.dir);
+    await this.#inner.discard(clone);
   }
 
   async run(request: CommandRequest): Promise<CommandResult> {
+    const repository = this.#cloneOf.get(request.cwd);
+    if (repository === undefined) throw new Error(`${commandKey(request)} ran outside a clone, in ${request.cwd}`);
     const result = await this.#inner.run(request);
-    if (result.error !== null) throw new Error(`${commandKey(request)} did not run in ${request.cwd}: ${result.error}`);
-    this.recordings.push({
-      repository: request.cwd.slice(this.#root.length + 1),
-      command: commandKey(request),
-      exitCode: result.exitCode,
-      timedOut: result.timedOut,
-      output: this.#scrub(result.output),
-      truncated: result.truncated,
-      durationMs: result.durationMs,
-      error: null,
-    });
+    if (result.error !== null) throw new Error(`${commandKey(request)} did not run in the clone of ${repository}: ${result.error}`);
+    const command = commandKey(request);
+    // Both file checks read the same change; one recording of each command is enough.
+    if (!this.recordings.some((r) => r.repository === repository && r.command === command)) {
+      this.recordings.push({
+        repository,
+        command,
+        exitCode: result.exitCode,
+        timedOut: result.timedOut,
+        leftRunning: result.leftRunning,
+        output: scrub(result.output, [
+          // Temporary and home folder names are machine details; keep them out of the recording.
+          [request.cwd, '/clone'],
+          [this.#root, '/sample-repos'],
+          [homedir(), '~'],
+        ]),
+        truncated: result.truncated,
+        durationMs: result.durationMs,
+        error: null,
+      });
+    }
     return result;
   }
 
-  #scrub(text: string): string {
-    let scrubbed = text;
-    for (const [from, to] of this.#hide) scrubbed = scrubbed.split(from).join(to);
-    return scrubbed;
+  #repositoryName(path: string): string {
+    const real = realpathSync(path);
+    if (!real.startsWith(`${this.#root}/`)) throw new Error(`${path} is not a sample repository`);
+    return real.slice(this.#root.length + 1);
   }
 }
+
+function scrub(text: string, hide: Array<[string, string]>): string {
+  let scrubbed = text;
+  for (const [from, to] of hide) scrubbed = scrubbed.split(from).join(to);
+  return scrubbed;
+}
+
+/** A job as the checks see it right after the sample seed is stored. */
+function snapshotOf(job: { id: string; spec: JobState['spec'] }): JobState {
+  return {
+    id: job.id,
+    spec: job.spec,
+    criteria: [],
+    status: 'draft',
+    createdAt: new Date().toISOString(),
+    runStartedAt: null,
+    runCompletedAt: null,
+    lastRunError: null,
+    createdBy: null,
+  };
+}
+
+/** The checks get a criterion; none of the done-checker's checks read it. */
+const CRITERION: Criterion = { id: 'c1', wording: 'A criterion.', rule: null, claims: [], satisfied: false, changedBy: null };
 
 const { root } = await buildSampleReposInTemp();
 const recorder = new RecordingExecutor(root);
 try {
-  for (const task of SAMPLE_TASKS) {
-    const repository = sampleRepository(root, task.id);
-    // Read the diff first: the build writes dist/, which the sample's .gitignore leaves out anyway.
-    const diff = await readChangedFiles(recorder, repository, task.baseRef, limits);
-    if (!diff.ok) throw new Error(`reading the diff of ${task.id} failed: ${diff.reason}`);
-    for (const command of [task.testCommand, task.buildCommand]) {
-      if (command !== undefined) await recorder.run({ command, cwd: repository, ...limits });
+  const appDef = createDoneCheckerApp({ executor: recorder, sampleRepoRoot: root });
+  for (const job of appDef.seedDefinition.jobs) {
+    const task = SAMPLE_TASKS.find((t) => t.id === job.id);
+    const snapshot = snapshotOf(job);
+    // Every kind on every task, so a claim the sample does not make still finds its recording.
+    for (const kind of EVIDENCE_KINDS) {
+      const claimed = task?.claims.find((claim) => claim.evidenceKind === kind);
+      const evidence: Evidence = { evidenceKind: kind, payload: claimed?.payload ?? (kind === 'files-changed' ? { files: [] } : {}) };
+      for (const check of appDef.evidenceKinds[kind] ?? []) {
+        const result = await check.run(evidence, snapshot, CRITERION);
+        console.log(`${job.id}\t${check.name}\t${result.passed ? 'passed' : 'rejected'}`);
+      }
     }
   }
 
   const file: RecordingFile = {
     note:
-      'Results recorded by scripts/record-results.ts, which runs the local executor on the invented sample ' +
-      'repositories. The hosted demo replays these and says so; it never runs commands.',
+      'Results recorded by scripts/record-results.ts, which runs the real checks with the local executor on the invented ' +
+      'sample repositories: each check clones the repository and runs the commands in the clone. /clone stands for that ' +
+      'temporary clone folder. The hosted demo replays these and says so; it never runs commands.',
     recordedAt: new Date().toISOString(),
     recordedWith: `node ${process.version}, ${execFileSync('git', ['--version'], { encoding: 'utf8' }).trim()}`,
+    clones: recorder.clones,
     results: recorder.recordings,
   };
   await writeFile(OUTPUT, `${JSON.stringify(file, null, 2)}\n`);
-  console.log(`Recorded ${recorder.recordings.length} results for ${SAMPLE_TASKS.length} sample tasks in ${OUTPUT}.`);
+  console.log(`Recorded ${recorder.recordings.length} results and ${recorder.clones.length} clones for ${SAMPLE_TASKS.length} sample tasks in ${OUTPUT}.`);
 } finally {
   await rm(root, { recursive: true, force: true });
 }

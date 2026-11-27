@@ -3,9 +3,9 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
-import type { JobState } from '@marrow/core';
+import type { Criterion, JobState } from '@marrow/core';
 import { commandKey } from '../src/executor.ts';
-import type { CommandExecutor, CommandRequest, CommandResult } from '../src/executor.ts';
+import type { Clone, CloneRequest, CloneResult, CommandExecutor, CommandRequest, CommandResult } from '../src/executor.ts';
 
 const run = promisify(execFile);
 
@@ -28,6 +28,11 @@ export class TempRepo {
 
   private constructor(dir: string) {
     this.dir = dir;
+  }
+
+  /** An existing repository, such as a sample repository. */
+  static open(dir: string): TempRepo {
+    return new TempRepo(dir);
   }
 
   /** Creates the repository with `files` as its first commit, tagged `base`. */
@@ -57,7 +62,7 @@ export class TempRepo {
     const { stdout } = await run('git', ['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], {
       cwd: this.dir,
       env: {
-        ...process.env,
+        ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))),
         GIT_CONFIG_GLOBAL: '/dev/null',
         GIT_CONFIG_NOSYSTEM: '1',
         GIT_CEILING_DIRECTORIES: dirname(this.dir),
@@ -71,10 +76,27 @@ export class TempRepo {
   }
 }
 
-/** An executor that returns scripted results and remembers every request. */
+/** The commit every FakeExecutor clone holds. */
+export const FAKE_HEAD = 'c'.repeat(40);
+
+/**
+ * An executor that returns scripted results and remembers every request. Its clones make no
+ * folder: each is named /fake-clones/<n>, holds FAKE_HEAD, and is listed in `clones` and `discarded`.
+ */
 export class FakeExecutor implements CommandExecutor {
   readonly requests: CommandRequest[] = [];
+  readonly clones: CloneRequest[] = [];
+  readonly discarded: string[] = [];
   readonly #results = new Map<string, Partial<CommandResult>>();
+
+  async clone(request: CloneRequest): Promise<CloneResult> {
+    this.clones.push(request);
+    return { ok: true, clone: { dir: `/fake-clones/${this.clones.length}`, commit: FAKE_HEAD, source: { kind: 'live' } } };
+  }
+
+  async discard(clone: Clone): Promise<void> {
+    this.discarded.push(clone.dir);
+  }
 
   /** Scripts the result for a command line, as `commandKey` writes it. */
   on(command: string, result: Partial<CommandResult>): this {
@@ -88,6 +110,7 @@ export class FakeExecutor implements CommandExecutor {
     return {
       exitCode: 0,
       timedOut: false,
+      leftRunning: false,
       output: '',
       truncated: false,
       durationMs: 1,
@@ -99,6 +122,9 @@ export class FakeExecutor implements CommandExecutor {
 }
 
 /** A job snapshot with the given spec fields, as a check receives it. */
+/** A criterion for calling a check directly; the done-checker's checks do not read it. */
+export const ANY_CRITERION: Criterion = { id: 'c1', wording: 'A criterion.', rule: null, claims: [], satisfied: false, changedBy: null };
+
 export function snapshotWith(fields: Record<string, string>): JobState {
   return {
     id: 'job-1',
