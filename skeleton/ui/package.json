@@ -8,14 +8,19 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@marrow/core": "workspace:*",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.13",
     "@types/node": "^22.0.0",
     "@types/react": "^19.1.6",
     "@types/react-dom": "^19.1.5",
     "@vitejs/plugin-react": "^4.5.2",
+    "jsdom": "^31.0.1",
     "typescript": "^7.0.2",
     "vite": "^6.3.5",
     "vitest": "^3.2.4"
