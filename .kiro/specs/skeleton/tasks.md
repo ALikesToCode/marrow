@@ -134,11 +134,11 @@ Implementation of the Marrow skeleton across three packages: `@marrow/core` (pur
   - [x] 13.3 — Run `pnpm test` and `pnpm typecheck` from root; confirm both pass
   - _Requirements: 18_
 
-- [ ] 14. Server — MemoryAdapter
+- [x] 14. Server — MemoryAdapter
   - **Files:** `skeleton/server/src/adapters/memory.ts`
   - Implement `MemoryAdapter` as described in the design: `Map<Id, JobEvent[]>`; `appendBatch` with `expectedSeq` conflict guard; `readEvents` returning `JOB_NOT_FOUND` for unknown jobs; `listJobs`; `clear`.
-  - [~] 14.1 — Write `MemoryAdapter` class with all four `StorageAdapter` methods
-  - [~] 14.2 — Write `adapters/memory.test.ts`: `appendBatch` happy path and conflict; `readEvents` unknown job; `listJobs`; `clear`
+  - [x] 14.1 — Write `MemoryAdapter` class with all four `StorageAdapter` methods
+  - [x] 14.2 — Write `adapters/memory.test.ts`: `appendBatch` happy path and conflict; `readEvents` unknown job; `listJobs`; `clear`
   - _Requirements: 11_
 
 - [ ] 15. Server — SQLite adapter
