@@ -1,5 +1,5 @@
 import { commandKey } from './executor.ts';
-import type { CommandExecutor, CommandRequest, CommandResult } from './executor.ts';
+import type { Clone, CloneRequest, CloneResult, CommandExecutor, CommandRequest, CommandResult } from './executor.ts';
 
 /** One command result captured by `scripts/record-results.ts` from a real local run. */
 export interface Recording {
@@ -17,10 +17,17 @@ export interface Recording {
   error: string | null;
 }
 
+/** The commit a sample repository's clone held when the recordings were made. */
+export interface RecordedClone {
+  repository: string;
+  commit: string;
+}
+
 export interface RecordingFile {
   note: string;
   recordedAt: string;
   recordedWith: string;
+  clones: RecordedClone[];
   results: Recording[];
 }
 
@@ -32,6 +39,7 @@ export interface RecordingFile {
  */
 export class RecordedExecutor implements CommandExecutor {
   readonly #byKey = new Map<string, Recording>();
+  readonly #clones = new Map<string, string>();
   readonly #recordedAt: string;
   readonly #repoRoot: string;
 
@@ -42,7 +50,29 @@ export class RecordedExecutor implements CommandExecutor {
     for (const recording of file.results) {
       this.#byKey.set(keyOf(recording.repository, recording.command), recording);
     }
+    for (const clone of file.clones ?? []) this.#clones.set(clone.repository, clone.commit);
   }
+
+  /**
+   * Makes no copy. Returns the commit the recorded clone held, and the repository itself as the
+   * folder, so the commands that follow find their recordings.
+   */
+  async clone(request: CloneRequest): Promise<CloneResult> {
+    const repository = this.#relative(request.repository);
+    const commit = repository === null ? undefined : this.#clones.get(repository);
+    if (commit === undefined) {
+      return {
+        ok: false,
+        reason:
+          `The hosted demo has no recording of the committed work in ${request.repository}. ` +
+          'It replays recorded runs of the sample tasks only and cannot run git or any command. ' +
+          "Run the done-checker locally to check this task's repository.",
+      };
+    }
+    return { ok: true, clone: { dir: request.repository, commit, source: { kind: 'recorded', recordedAt: this.#recordedAt } } };
+  }
+
+  async discard(_clone: Clone): Promise<void> {}
 
   async run(request: CommandRequest): Promise<CommandResult> {
     const source = { kind: 'recorded' as const, recordedAt: this.#recordedAt };

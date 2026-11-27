@@ -10,7 +10,7 @@ const DEFAULT_CRITERIA = [
 ].join('\n');
 
 interface Field {
-  name: 'change' | 'repository' | 'baseRef' | 'testCommand' | 'buildCommand' | 'expectedFiles';
+  name: 'change' | 'repository' | 'baseRef' | 'setupCommand' | 'testCommand' | 'buildCommand' | 'expectedFiles';
   label: string;
   hint: string;
   required?: boolean;
@@ -22,16 +22,17 @@ const FIELDS: Field[] = [
   {
     name: 'repository',
     label: 'Repository folder',
-    hint: "The full path of the repository's top folder (the one that holds .git) on this machine. The commands run here.",
+    hint: "The full path of the repository's top folder (the one that holds .git) on this machine. The checks clone its committed work and run the commands in the clone.",
     required: true,
   },
   {
     name: 'baseRef',
     label: 'Base commit (optional)',
-    hint: "A branch, tag or commit. Saving stores its commit hash, so it cannot move later. Left empty, the base is the repository's HEAD now. Commits after it count as the change, with uncommitted and new files.",
+    hint: "A branch, tag or commit. Saving stores its commit hash, so it cannot move later. Left empty, the base is the repository's HEAD now. The change is every file that differs between the base and the agent's last commit; uncommitted changes do not count.",
   },
-  { name: 'testCommand', label: 'Test command (optional)', hint: 'Run by the checks for a "tests pass" claim, for example: pnpm test' },
-  { name: 'buildCommand', label: 'Build command (optional)', hint: 'Run by the checks for a "build passes" claim.' },
+  { name: 'setupCommand', label: 'Setup command (optional)', hint: 'Run in the clone before the test or build command, for example: npm ci' },
+  { name: 'testCommand', label: 'Test command (optional)', hint: 'Run in the clone for a "tests pass" claim, for example: pnpm test' },
+  { name: 'buildCommand', label: 'Build command (optional)', hint: 'Run in the clone for a "build passes" claim.' },
   { name: 'expectedFiles', label: 'Files the change must touch (optional)', hint: 'Paths relative to the repository, separated by commas or new lines.', multiline: true },
 ];
 
@@ -70,8 +71,8 @@ export function NewTask({ client, onCreated }: { client: ApiClient; onCreated: (
     <section className="marrow-ui dc-new-task" aria-labelledby={`${formId}-title`}>
       <h2 id={`${formId}-title`}>Write a task</h2>
       <p>
-        The checks run the commands you write here, in the repository folder, on this machine. Only the developer role can save a
-        task.
+        The checks run the commands you write here on this machine, in a fresh clone of the agent's committed work. Only the
+        developer role can save a task.
       </p>
       <form onSubmit={submit} className="dc-form">
         <div className="marrow-field">

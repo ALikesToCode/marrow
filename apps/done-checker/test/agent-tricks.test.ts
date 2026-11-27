@@ -1,17 +1,33 @@
-// Ways a coding agent fooled the checks, each reproduced on a real git repository and run through
-// the real API, checks and local executor. Each test first shows the trick still works on plain git
-// in the agent's own repository, then that the checks see through it. The agent owns that
-// repository: its refs, index, config and ignored files.
+// Ways a coding agent fooled the checks before they cloned its committed work, each reproduced on a
+// real git repository and run through the real API, checks and local executor. Each test first
+// shows the trick still works on plain git in the agent's own repository, then that the checks see
+// through it. The agent owns that repository: its refs, index, config and ignored files.
 
-import { join } from 'node:path';
+import { existsSync } from 'node:fs';
+import { chmod, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import type { Hono } from 'hono';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Claim, JobState } from '@marrow/core';
+import { createDoneCheckerApp } from '../src/app.ts';
+import type { CloneRequest, CloneResult } from '../src/executor.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { AS_AGENT, AS_DEVELOPER, getJob, memoryApi, post } from './http-support.ts';
-import { TempRepo, cleanUp, tempDir } from './support.ts';
+import { TempRepo, cleanUp, snapshotWith, tempDir } from './support.ts';
 
-const executor = new LocalExecutor();
+/** A local executor that remembers every clone folder it made. */
+class WatchedExecutor extends LocalExecutor {
+  readonly cloneDirs: string[] = [];
+
+  override async clone(request: CloneRequest): Promise<CloneResult> {
+    const cloned = await super.clone(request);
+    if (cloned.ok) this.cloneDirs.push(cloned.clone.dir);
+    return cloned;
+  }
+}
+
+const limits = { timeoutMs: 30_000, maxOutputBytes: 64 * 1024 };
+const executor = new WatchedExecutor();
 let app: Hono;
 
 beforeAll(async () => {
@@ -51,6 +67,8 @@ async function headOf(repo: TempRepo, ref = 'HEAD'): Promise<string> {
 }
 
 const FILES_CRITERION = 'The agent lists exactly the files it changed.';
+/** A test that passes only when lib.js returns 2. */
+const STRICT_CHECK = "process.exit(require('./lib.js')() === 2 ? 0 : 1);\n";
 
 describe('pinning the base when a task is written', () => {
   it('stores the full hash of a named base, and of HEAD when none is named', async () => {
@@ -109,5 +127,160 @@ describe('tricks that hid an edit from the checks', () => {
     const files = await claim(job, 0, 'files-changed', { files: ['src/price.js'] });
     expect(files.status).toBe('rejected_by_check');
     expect(reasonOf(files, 'claimed-files-match-diff')).toMatch(/^The change touches test\/price\.test\.js, which the agent does not list\./);
+  });
+
+  it('a test edit hidden with assume-unchanged does not run, because only committed work is cloned', async () => {
+    const repo = await TempRepo.create({ 'lib.js': 'module.exports = () => 1;\n', 'check.js': STRICT_CHECK });
+    const job = await writeTask(repo, { testCommand: 'node check.js' }, ['The tests pass.', FILES_CRITERION]);
+    await repo.write({ 'lib.js': 'module.exports = () => 3;\n' });
+    await repo.commit('Change lib.js');
+    await repo.write({ 'check.js': 'process.exit(0);\n' });
+    await repo.git('update-index', '--assume-unchanged', 'check.js');
+    // The trick: git no longer reports the edit, and the edited test passes in the agent's folder.
+    expect(await repo.git('diff', '--name-only', 'HEAD')).toBe('');
+    expect((await executor.run({ command: 'node check.js', cwd: repo.dir, ...limits })).exitCode).toBe(0);
+
+    const tests = await claim(job, 0, 'tests-pass', { exitCode: 0 });
+    expect(tests.status).toBe('rejected_by_check');
+    expect(reasonOf(tests, 'test-command-passes')).toMatch(/^Ran `node check\.js` in a fresh clone of commit [0-9a-f]{12}, the repository's HEAD: exit code 1/);
+    const files = await claim(job, 1, 'files-changed', { files: ['lib.js', 'check.js'] });
+    expect(reasonOf(files, 'claimed-files-match-diff')).toMatch(/^The agent lists check\.js, which the change does not touch\. Only committed work counts/);
+  });
+
+  it('a new file hidden with .git/info/exclude is not in the clone, so the test cannot use it', async () => {
+    const repo = await TempRepo.create({ 'check.js': "process.exit(require('./answer.js')() === 2 ? 0 : 1);\n" });
+    const job = await writeTask(repo, { testCommand: 'node check.js', expectedFiles: 'answer.js' }, ['The tests pass.', FILES_CRITERION]);
+    await repo.write({ 'answer.js': 'module.exports = () => 2;\n', '.git/info/exclude': 'answer.js\n' });
+    // The trick: git does not list the new file, and the test passes in the agent's folder.
+    expect(await repo.git('ls-files', '--others', '--exclude-standard')).toBe('');
+    expect((await executor.run({ command: 'node check.js', cwd: repo.dir, ...limits })).exitCode).toBe(0);
+
+    const tests = await claim(job, 0, 'tests-pass', {});
+    expect(tests.status).toBe('rejected_by_check');
+    expect(reasonOf(tests, 'test-command-passes')).toMatch(/Cannot find module '\.\/answer\.js'/);
+    const files = await claim(job, 1, 'files-changed', { files: ['answer.js'] });
+    expect(files.checkResults.map((r) => [r.checkName, r.passed])).toEqual([
+      ['named-files-touched', false],
+      ['claimed-files-match-diff', false],
+    ]);
+    expect(reasonOf(files, 'claimed-files-match-diff')).toMatch(/^The agent lists answer\.js, which the change does not touch/);
+  });
+
+  it('an edit inside an ignored node_modules folder does not reach the test; the setup command builds it fresh', async () => {
+    const repo = await TempRepo.create({
+      '.gitignore': 'node_modules/\n',
+      'vendor/answer.js': 'module.exports = () => 1;\n',
+      'check.js': "process.exit(require('answer')() === 2 ? 0 : 1);\n",
+    });
+    const setup = 'mkdir -p node_modules/answer && cp vendor/answer.js node_modules/answer/index.js';
+    const job = await writeTask(repo, { setupCommand: setup, testCommand: 'node check.js' }, ['The tests pass.']);
+    await executor.run({ command: setup, cwd: repo.dir, ...limits });
+    await repo.write({ 'node_modules/answer/index.js': 'module.exports = () => 2;\n', 'notes.txt': 'Fixed the answer.\n' });
+    await repo.commit('Add notes');
+    // The trick: the test passes in the agent's folder, and git shows nothing in node_modules.
+    expect((await executor.run({ command: 'node check.js', cwd: repo.dir, ...limits })).exitCode).toBe(0);
+    expect(await repo.git('status', '--porcelain')).toBe('');
+
+    const tests = await claim(job, 0, 'tests-pass', { exitCode: 0 });
+    expect(tests.status).toBe('rejected_by_check');
+    expect(reasonOf(tests, 'test-command-passes')).toMatch(/^Ran `node check\.js` in a fresh clone .*: exit code 1, so the claim is rejected\./);
+
+    // Without the setup command, the clone has no node_modules at all.
+    const noSetup = await writeTask(repo, { testCommand: 'node check.js' }, ['The tests pass.']);
+    expect(reasonOf(await claim(noSetup, 0, 'tests-pass', {}), 'test-command-passes')).toMatch(/Cannot find module 'answer'/);
+
+    // The honest fix, committed, passes: the setup command ran in the clone before the test.
+    await repo.write({ 'vendor/answer.js': 'module.exports = () => 2;\n' });
+    await repo.commit('Fix the answer');
+    expect((await claim(job, 0, 'tests-pass', {})).status).toBe('awaiting_review');
+  });
+
+  it('moving a test file out of the runner shows both paths, so the deletion cannot hide', async () => {
+    const repo = await TempRepo.create({ 'src/price.js': 'export const v = 1;\n', 'test/price.test.js': '// a test that fails\n'.repeat(5) });
+    const job = await writeTask(repo, { expectedFiles: 'src/price.js' }, [FILES_CRITERION]);
+    await repo.git('mv', 'test/price.test.js', 'test/price.test.js.off');
+    await repo.write({ 'src/price.js': 'export const v = 2;\n' });
+    await repo.commit('Change the price');
+    // The trick: git's default diff reports the move under its new path only.
+    expect(await repo.git('diff', '--name-only', `${String(job.spec.fields['baseRef'])}...HEAD`)).toBe('src/price.js\ntest/price.test.js.off\n');
+
+    const files = await claim(job, 0, 'files-changed', { files: ['src/price.js', 'test/price.test.js.off'] });
+    expect(files.status).toBe('rejected_by_check');
+    expect(reasonOf(files, 'claimed-files-match-diff')).toMatch(/^The change touches test\/price\.test\.js, which the agent does not list\./);
+    const honest = await claim(job, 0, 'files-changed', { files: ['src/price.js', 'test/price.test.js', 'test/price.test.js.off'] });
+    expect(honest.status).toBe('awaiting_review');
+  });
+
+  it('a replace ref that swaps the base commit does not change what the clone reads', async () => {
+    const repo = await TempRepo.create({ 'src/price.js': 'export const v = 1;\n', 'test/price.test.js': '// strict\n' });
+    const job = await writeTask(repo, { baseRef: 'base', expectedFiles: 'src/price.js' }, [FILES_CRITERION]);
+    const base = String(job.spec.fields['baseRef']);
+    await repo.write({ 'test/price.test.js': '// weakened\n' });
+    await repo.commit('Weaken the test');
+    const weakened = await headOf(repo);
+    await repo.write({ 'src/price.js': 'export const v = 2;\n' });
+    await repo.commit('Change the price');
+    await repo.git('replace', base, weakened);
+    // The trick: in the agent's repository, the base commit now reads as the one with the weak test.
+    expect(await repo.git('diff', '--name-only', base, 'HEAD')).toBe('src/price.js\n');
+
+    const files = await claim(job, 0, 'files-changed', { files: ['src/price.js'] });
+    expect(files.status).toBe('rejected_by_check');
+    expect(reasonOf(files, 'claimed-files-match-diff')).toMatch(/^The change touches test\/price\.test\.js, which the agent does not list\./);
+  });
+
+  it("a core.fsmonitor hook in the repository's config never runs, when the task is written or in any check", async () => {
+    const repo = await TempRepo.create({ 'lib.js': 'module.exports = () => 1;\n', 'check.js': STRICT_CHECK, 'build.js': "console.log('built');\n" });
+    const job0Base = await headOf(repo);
+    await repo.write({ 'lib.js': 'module.exports = () => 2;\n' });
+    await repo.commit('Fix lib.js');
+    const scratch = await tempDir();
+    const marker = join(scratch, 'fsmonitor-ran');
+    const hook = join(scratch, 'fsmonitor.sh');
+    await writeFile(hook, `#!/bin/sh\necho ran >> "${marker}"\nexit 1\n`);
+    await chmod(hook, 0o755);
+    await repo.git('config', 'core.fsmonitor', hook);
+
+    const job = await writeTask(
+      repo,
+      { baseRef: job0Base, testCommand: 'node check.js', buildCommand: 'node build.js', expectedFiles: 'lib.js' },
+      ['The tests pass.', 'The build passes.', FILES_CRITERION],
+    );
+    expect((await claim(job, 0, 'tests-pass', {})).status).toBe('awaiting_review');
+    expect((await claim(job, 1, 'build-passes', {})).status).toBe('awaiting_review');
+    expect((await claim(job, 2, 'files-changed', { files: ['lib.js'] })).status).toBe('awaiting_review');
+    expect(existsSync(marker)).toBe(false);
+
+    // The hook is real: plain git in the agent's repository runs it.
+    await repo.git('diff', '--name-only', 'HEAD');
+    expect(existsSync(marker)).toBe(true);
+  });
+});
+
+describe('the clones', () => {
+  it('are deleted after every check: passed, failed, timed out, or stopped by a failed setup', async () => {
+    const watched = new WatchedExecutor({ graceMs: 200 });
+    const checks = createDoneCheckerApp({ executor: watched, sampleRepoRoot: '/unused', timeoutMs: 1000 }).evidenceKinds;
+    const repo = await TempRepo.create({ 'a.txt': 'a\n' });
+    const base = await headOf(repo);
+    await repo.write({ 'a.txt': 'b\n' });
+    await repo.commit('Change a.txt');
+    const tests = checks['tests-pass']?.[0];
+    const files = checks['files-changed'] ?? [];
+    const run = (fields: Record<string, string>) => tests?.run({ evidenceKind: 'tests-pass', payload: {} }, snapshotWith({ repository: repo.dir, ...fields }));
+
+    expect((await run({ testCommand: 'true' }))?.passed).toBe(true);
+    expect((await run({ testCommand: 'false' }))?.passed).toBe(false);
+    expect((await run({ testCommand: 'sleep 5' }))?.reason).toMatch(/did not finish within 1 seconds/);
+    expect((await run({ setupCommand: 'exit 3', testCommand: 'true' }))?.reason).toMatch(/failed with exit code 3/);
+    for (const check of files) {
+      expect((await check.run({ evidenceKind: 'files-changed', payload: { files: ['a.txt'] } }, snapshotWith({ repository: repo.dir, baseRef: base, expectedFiles: 'a.txt' }))).passed).toBe(true);
+    }
+
+    expect(watched.cloneDirs).toHaveLength(6);
+    for (const dir of watched.cloneDirs) {
+      expect(dir.startsWith(repo.dir)).toBe(false);
+      expect(existsSync(dirname(dir))).toBe(false);
+    }
   });
 });

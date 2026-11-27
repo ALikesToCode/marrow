@@ -1,7 +1,10 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { stat } from 'node:fs/promises';
-import type { CommandExecutor, CommandRequest, CommandResult } from './executor.ts';
+import { mkdtemp, realpath, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import type { Clone, CloneRequest, CloneResult, CommandExecutor, CommandRequest, CommandResult } from './executor.ts';
+import { describeGitFailure, gitRequest, isCommitHash } from './git.ts';
 
 /** How long a stopped command may take to close its output before the executor answers anyway. */
 export const DEFAULT_GRACE_MS = 1000;
@@ -15,16 +18,66 @@ export interface LocalExecutorOptions {
  * Runs commands on this machine with child processes, for the local server.
  *
  * The checks pass only commands written in the task spec (and fixed git commands), never anything
- * from a claim's evidence. Each command runs in its own process group, and only the end of its
+ * from a claim's evidence. They run them in a clone made by `clone`, not in the agent's folder.
+ * Each command runs in its own process group, and only the end of its
  * output is kept. At the timeout the whole group is killed. A process that left the group (with
  * `setsid`, say) is out of reach and may keep running; it may also hold the output open, so the
  * executor waits a short grace period for the output to close and then answers anyway.
  */
 export class LocalExecutor implements CommandExecutor {
   readonly #graceMs: number;
+  /** The clone folders this executor made and has not discarded yet. */
+  readonly #clones = new Set<string>();
 
   constructor(options: LocalExecutorOptions = {}) {
     this.#graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
+  }
+
+  /**
+   * Clones the repository's HEAD into a new temporary folder with `git clone --no-local`, which
+   * copies objects through git's own transfer instead of copying the agent's .git folder. The clone
+   * gets a fresh config and no hooks (`--template=`), and fetches branches and tags only, never
+   * `refs/replace`. Uncommitted changes, untracked files and ignored folders such as node_modules
+   * are not copied.
+   */
+  async clone(request: CloneRequest): Promise<CloneResult> {
+    const repository = request.repository.trim();
+    const folder = await describeFolder(repository);
+    if (folder !== null) return { ok: false, reason: folder };
+    const limits = { timeoutMs: request.timeoutMs, maxOutputBytes: request.maxOutputBytes };
+
+    // realpath, so that paths in command output match the folder (macOS links /var to /private/var).
+    const parent = await realpath(await mkdtemp(join(tmpdir(), 'marrow-done-clone-')));
+    const dir = join(parent, 'repo');
+    const fail = async (reason: string): Promise<CloneResult> => {
+      await removeFolder(parent);
+      return { ok: false, reason };
+    };
+
+    const args = ['clone', '--no-local', '--quiet', '--template=', ...(request.bare ? ['--bare'] : []), '--', repository, dir];
+    const cloned = await this.run(gitRequest(args, parent, limits));
+    if (cloned.error !== null) return fail(`Could not copy the committed work of ${repository}: ${cloned.error}`);
+    if (cloned.timedOut) {
+      return fail(`Copying the committed work of ${repository} with git clone did not finish within ${Math.round(request.timeoutMs / 1000)} seconds.`);
+    }
+    if (cloned.exitCode !== 0) {
+      return fail(
+        `Could not copy the committed work of ${repository} with git clone (${describeGitFailure(cloned)}). ` +
+          'The repository must be the top folder of a git repository (the folder that holds .git).',
+      );
+    }
+    const head = await this.run(gitRequest(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], dir, limits));
+    const commit = head.output.trim();
+    if (head.exitCode !== 0 || !isCommitHash(commit)) {
+      return fail(`The repository ${repository} has no commit at HEAD, so there is no committed work to check.`);
+    }
+    this.#clones.add(dir);
+    return { ok: true, clone: { dir, commit, source: { kind: 'live' } } };
+  }
+
+  async discard(clone: Clone): Promise<void> {
+    if (!this.#clones.delete(clone.dir)) return;
+    await removeFolder(dirname(clone.dir));
   }
 
   async run(request: CommandRequest): Promise<CommandResult> {
@@ -135,6 +188,15 @@ function commandEnv(extra: Readonly<Record<string, string>> | undefined): NodeJS
   delete env['NODE_TEST_CONTEXT'];
   delete env['FORCE_COLOR'];
   return { ...env, ...extra };
+}
+
+/** Deletes a temporary folder. A folder that cannot be removed is left; the check still answers. */
+async function removeFolder(path: string): Promise<void> {
+  try {
+    await rm(path, { recursive: true, force: true, maxRetries: 2 });
+  } catch {
+    // Nothing the check can do about it; the folder is under the system's temporary folder.
+  }
 }
 
 function stopGroup(child: ChildProcess): void {

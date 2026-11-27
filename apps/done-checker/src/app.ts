@@ -3,8 +3,10 @@
 //
 // A developer writes a task: what to change, the repository, the test and build commands and the
 // files the change must touch. A coding agent claims each criterion is met. The checks below do not
-// trust the claim: they run the commands written in the task, in the task's repository, and read the
-// git diff themselves. A check can only reject. Every claim that survives waits for a developer.
+// trust the claim: they clone the agent's committed work into a fresh folder, run the commands
+// written in the task there, and read the change from the task's pinned base commit themselves.
+// Uncommitted changes are not part of a claim. A check can only reject. Every claim that survives
+// waits for a developer.
 
 import { err, ok } from '@marrow/core';
 import type {
@@ -28,7 +30,7 @@ import type { ChangedFiles } from './changed-files.ts';
 import { AGENT_IDENTITY, REVIEWER_ROLE, normalisePath, parseFileList } from './evidence.ts';
 import type { EvidenceKind } from './evidence.ts';
 import { DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT_MS, tailOf } from './executor.ts';
-import type { CommandExecutor, CommandResult, ResultSource } from './executor.ts';
+import type { Clone, CommandExecutor, CommandResult, ResultSource } from './executor.ts';
 
 // ── 1. Spec shape: what the developer writes ──────────────────────────────────────────────────
 
@@ -37,6 +39,8 @@ export const SPEC_SHAPE: FieldDescriptor[] = [
   { name: 'repository', type: 'string', required: true },
   // Pinned to a full commit hash when the task is written (src/api.ts), so the agent cannot move it.
   { name: 'baseRef', type: 'string', required: false },
+  // Runs in the clone before the test or build command, such as `npm ci`.
+  { name: 'setupCommand', type: 'string', required: false },
   { name: 'testCommand', type: 'string', required: false },
   { name: 'buildCommand', type: 'string', required: false },
   { name: 'expectedFiles', type: 'string', required: false },
@@ -48,7 +52,7 @@ export const SPEC_SHAPE: FieldDescriptor[] = [
 
 export const GATE_POLICY: GatePolicy = { allowedRoles: [REVIEWER_ROLE], allowSelfReview: false };
 
-// ── 3. Checks: rerun the task's commands and read the diff ────────────────────────────────────
+// ── 3. Checks: rerun the task's commands and read the change, in a fresh clone ────────────────
 
 interface CheckDeps {
   executor: CommandExecutor;
@@ -57,8 +61,9 @@ interface CheckDeps {
 }
 
 /**
- * Runs the task's test or build command and rejects on any exit code but 0. The command and the
- * folder come from the task spec. The claim's evidence (what the agent says it ran) is not read.
+ * Runs the task's test or build command in a fresh clone of the agent's committed work, after the
+ * task's setup command if it has one, and rejects on any exit code but 0. The commands and the
+ * repository come from the task spec. The claim's evidence (what the agent says it ran) is not read.
  */
 function commandCheck(
   name: string,
@@ -73,30 +78,55 @@ function commandCheck(
       if (command === undefined) {
         return rejected(name, `The task names no ${what} command, so this claim cannot be checked. Add a ${what} command to the task.`);
       }
-      const result = await deps.executor.run({
-        command,
-        cwd: specField(snapshot, 'repository') ?? '',
-        timeoutMs: deps.timeoutMs,
-        maxOutputBytes: deps.maxOutputBytes,
-      });
-      return judgeRun(name, command, result, deps.timeoutMs);
+      const limits = { timeoutMs: deps.timeoutMs, maxOutputBytes: deps.maxOutputBytes };
+      const cloned = await deps.executor.clone({ repository: specField(snapshot, 'repository') ?? '', bare: false, ...limits });
+      if (!cloned.ok) return rejected(name, cloned.reason);
+      const { clone } = cloned;
+      try {
+        const setup = specField(snapshot, 'setupCommand');
+        if (setup !== undefined) {
+          const prepared = await deps.executor.run({ command: setup, cwd: clone.dir, ...limits });
+          const problem = judgeSetup(setup, command, prepared, clone, deps.timeoutMs);
+          if (problem !== null) return rejected(name, problem);
+        }
+        const result = await deps.executor.run({ command, cwd: clone.dir, ...limits });
+        return judgeRun(name, command, result, clone, deps.timeoutMs);
+      } finally {
+        await deps.executor.discard(clone);
+      }
     },
   };
 }
 
-function judgeRun(name: string, command: string, result: CommandResult, timeoutMs: number): CheckResult {
+function judgeRun(name: string, command: string, result: CommandResult, clone: Clone, timeoutMs: number): CheckResult {
   if (result.error !== null) return rejected(name, `\`${command}\` did not run. ${result.error}`);
-  const how = describeRun(command, result.source);
+  const how = describeRun(command, result.source, clone);
+  const note = committedOnlyNote(result.source);
   if (result.timedOut) {
-    const stopped = result.leftRunning
-      ? 'Its process group was stopped, but a process it started had left the group and still held its output open, so that process may still be running.'
-      : 'It was stopped, with every process in its process group.';
-    return rejected(name, `${how}: it did not finish within ${Math.round(timeoutMs / 1000)} seconds. ${stopped}${outputTail(result, 30)}`);
+    return rejected(name, `${how}: it did not finish within ${seconds(timeoutMs)} seconds. ${stoppedNote(result)}${note}${outputTail(result, 30)}`);
   }
   if (result.exitCode !== 0) {
-    return rejected(name, `${how}: exit code ${String(result.exitCode)}, so the claim is rejected.${outputTail(result, 30)}`);
+    return rejected(name, `${how}: exit code ${String(result.exitCode)}, so the claim is rejected.${note}${outputTail(result, 30)}`);
   }
-  return passed(name, `${how}: exit code 0.${outputTail(result, 6)}`);
+  return passed(name, `${how}: exit code 0.${note}${outputTail(result, 6)}`);
+}
+
+/** Null when the setup command succeeded, otherwise the reason the claim is rejected. */
+function judgeSetup(setup: string, command: string, result: CommandResult, clone: Clone, timeoutMs: number): string | null {
+  const skipped = `so \`${command}\` was not run and the claim is rejected.`;
+  if (result.error !== null) return `The setup command \`${setup}\` did not run, ${skipped} ${result.error}`;
+  const how = `The setup command \`${setup}\`, run ${where(result.source, clone)},`;
+  if (result.timedOut) {
+    return `${how} did not finish within ${seconds(timeoutMs)} seconds, ${skipped} ${stoppedNote(result)}${outputTail(result, 30)}`;
+  }
+  if (result.exitCode !== 0) return `${how} failed with exit code ${String(result.exitCode)}, ${skipped}${outputTail(result, 30)}`;
+  return null;
+}
+
+function stoppedNote(result: CommandResult): string {
+  return result.leftRunning
+    ? 'Its process group was stopped, but a process it started had left the group and still held its output open, so that process may still be running.'
+    : 'It was stopped, with every process in its process group.';
 }
 
 /**
@@ -142,11 +172,13 @@ function claimedFilesCheck(deps: CheckDeps): Check {
       const lines = [describeDiff(diff), `Listed by the agent: ${listFiles(claimed)}`, `Changed: ${listFiles(diff.files)}`];
       if (notChanged.length > 0 || notListed.length > 0) {
         const problems: string[] = [];
-        if (notChanged.length > 0) problems.push(`The agent lists ${listFiles(notChanged)}, which the change does not touch.`);
+        if (notChanged.length > 0) {
+          problems.push(`The agent lists ${listFiles(notChanged)}, which the change does not touch. Only committed work counts: an uncommitted change is not part of the claim.`);
+        }
         if (notListed.length > 0) problems.push(`The change touches ${listFiles(notListed)}, which the agent does not list.`);
         return rejected(name, [...problems, ...lines].join('\n'));
       }
-      return passed(name, ["The agent's list matches the diff.", ...lines].join('\n'));
+      return passed(name, ["The agent's list matches the change.", ...lines].join('\n'));
     },
   };
 }
@@ -233,6 +265,7 @@ export const LABELS: Record<string, string> = {
   'field.change': 'What to change',
   'field.repository': 'Repository',
   'field.baseRef': 'Base commit',
+  'field.setupCommand': 'Setup command',
   'field.testCommand': 'Test command',
   'field.buildCommand': 'Build command',
   'field.expectedFiles': 'Files the change must touch',
@@ -264,6 +297,7 @@ export interface SampleTask {
   expectedFiles?: string;
   /** A full commit hash: the sample repositories are built the same way every time. */
   baseRef?: string;
+  setupCommand?: string;
   criteria: Array<{ id: string; wording: string }>;
   claims: SampleClaim[];
 }
@@ -293,7 +327,7 @@ export function sampleRepository(repoRoot: string, taskId: string): string {
 
 function sampleFields(task: SampleTask, repoRoot: string): Record<string, string> {
   const fields: Record<string, string> = { change: task.change, repository: sampleRepository(repoRoot, task.id) };
-  for (const name of ['baseRef', 'testCommand', 'buildCommand', 'expectedFiles'] as const) {
+  for (const name of ['baseRef', 'setupCommand', 'testCommand', 'buildCommand', 'expectedFiles'] as const) {
     const value = task[name];
     if (value !== undefined) fields[name] = value;
   }
@@ -357,20 +391,31 @@ function rejected(checkName: string, reason: string): CheckResult {
   return { checkName, passed: false, reason };
 }
 
-/** Says plainly whether the command ran just now or a recording was replayed. */
-function describeRun(command: string, source: ResultSource): string {
+/** Says plainly whether the command ran just now, and where, or a recording was replayed. */
+function describeRun(command: string, source: ResultSource, clone: Clone): string {
   if (source.kind === 'recorded') {
     return `Replayed a recorded run of \`${command}\` (recorded ${dayOf(source.recordedAt)} by the local done-checker on the sample repository; the hosted demo does not run commands)`;
   }
-  return `Ran \`${command}\` in the task's repository`;
+  return `Ran \`${command}\` ${where(source, clone)}`;
+}
+
+function where(source: ResultSource, clone: Clone): string {
+  return source.kind === 'recorded' ? 'in the recorded run' : `in a fresh clone of commit ${shortHash(clone.commit)}, the repository's HEAD`;
+}
+
+function committedOnlyNote(source: ResultSource): string {
+  return source.kind === 'recorded' ? '' : '\nOnly committed work counts: the clone leaves out uncommitted changes and ignored files such as node_modules.';
 }
 
 function describeDiff(diff: ChangedFiles): string {
   if (diff.source.kind === 'recorded') {
     return `Replayed git results recorded ${dayOf(diff.source.recordedAt)} by the local done-checker (the hosted demo does not run git).`;
   }
-  const committed = diff.base === null ? '' : `commits since ${diff.base}, `;
-  return `Read the change with git in the task's repository: ${committed}uncommitted changes and new files.`;
+  return (
+    `Read the change in a fresh clone: every file that differs between the task's base commit ${shortHash(diff.base)} ` +
+    `and HEAD ${shortHash(diff.commit)} (git diff --no-renames, so a moved file shows both paths). ` +
+    'Uncommitted changes are not part of the claim.'
+  );
 }
 
 function outputTail(result: CommandResult, lines: number): string {
@@ -383,6 +428,14 @@ function listFiles(files: readonly string[]): string {
   if (files.length === 0) return '(none)';
   const shown = files.slice(0, 25).join(', ');
   return files.length > 25 ? `${shown} and ${files.length - 25} more` : shown;
+}
+
+function shortHash(hash: string): string {
+  return hash.slice(0, 12);
+}
+
+function seconds(ms: number): number {
+  return Math.round(ms / 1000);
 }
 
 function dayOf(iso: string): string {

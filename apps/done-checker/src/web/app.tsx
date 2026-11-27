@@ -100,8 +100,8 @@ export function App() {
           <h1>Check a coding agent’s “done” before you sign it off</h1>
           <p className="dc-lede">
             You write the task: what to change, the test and build commands, and the files the change must touch. The coding agent
-            claims each criterion is met. The checks do not take its word: they run your commands in the repository and read the git
-            diff themselves, and reject any claim the results contradict. Every claim that survives waits for you to accept or return
+            claims each criterion is met. The checks do not take its word: they clone the agent’s committed work, run your commands in
+            the clone and read the change themselves, and reject any claim the results contradict. Every claim that survives waits for you to accept or return
             it, with a reason. The agent can submit claims but cannot record a verdict.
           </p>
           <ModeBanner about={about} />

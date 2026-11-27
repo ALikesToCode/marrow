@@ -1,9 +1,10 @@
-// The git commands the done-checker runs, and the settings they run with. Nothing here imports
-// Node, so it loads in Cloudflare Workers; the commands themselves run through a CommandExecutor.
+// The git commands the checks run, and the settings they run with. Nothing here imports Node, so it
+// loads in Cloudflare Workers; the commands themselves run through a CommandExecutor.
 //
 // The agent works in the task's repository, so everything in it is the agent's: its refs, its
-// config, its index and its hooks. Git commands that use these settings ignore what a repository's
-// own config would run, and pinning resolves a task's base once, when the task is written.
+// config, its index and its hooks. The checks therefore read the change in a fresh clone (see
+// LocalExecutor.clone), and every git command they run uses the settings below, which a
+// repository cannot override.
 
 import type { CommandExecutor, CommandRequest, CommandResult } from './executor.ts';
 

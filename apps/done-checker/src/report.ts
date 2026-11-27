@@ -98,6 +98,7 @@ export function formatTask(task: JobState): string {
     ['change', 'What to change'],
     ['repository', 'Repository'],
     ['baseRef', 'Base commit'],
+    ['setupCommand', 'Setup command'],
     ['testCommand', 'Test command'],
     ['buildCommand', 'Build command'],
     ['expectedFiles', 'Files the change must touch'],

@@ -43,7 +43,7 @@ describe('the hosted demo', () => {
         for (const claim of criterion.claims) {
           for (const result of claim.checkResults) {
             expect(result.reason).toMatch(/Replayed (a recorded run|git results recorded)/);
-            expect(result.reason).not.toMatch(/^Ran |Read the change with git/);
+            expect(result.reason).not.toMatch(/^Ran |fresh clone|Read the change/);
           }
         }
       }

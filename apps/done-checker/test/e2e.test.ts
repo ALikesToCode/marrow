@@ -55,7 +55,7 @@ describe('the seeded sample tasks', () => {
     const claim = latest(await getJob(app, 'negative-prices'), 'tests');
     const result = claim.checkResults[0];
     expect(result?.passed).toBe(false);
-    expect(result?.reason).toMatch(/^Ran `node --test` in the task's repository: exit code 1/);
+    expect(result?.reason).toMatch(/^Ran `node --test` in a fresh clone of commit [0-9a-f]{12}, the repository's HEAD: exit code 1/);
     expect(result?.reason).toContain("'-$-12.50'");
     // The agent's own report said otherwise; it is kept as evidence but not believed.
     expect(claim.evidence.payload).toMatchObject({ exitCode: 0 });
@@ -131,7 +131,7 @@ describe('the review gate', () => {
 });
 
 describe('claims from a coding agent', () => {
-  it('rejects a claim that the tests pass, then accepts the same claim once the code is fixed', async () => {
+  it('rejects a claim that the tests pass, then accepts the same claim once the fix is committed', async () => {
     const claim = { criterionId: 'tests', criterionWording: 'The tests pass.', evidence: { evidenceKind: 'tests-pass', payload: { note: 'Done.' } } };
     const before = await post(app, '/api/jobs/negative-prices/claims', claim, AS_AGENT);
     expect(((await before.json()) as { claimStatus: string }).claimStatus).toBe('rejected_by_check');
@@ -146,6 +146,12 @@ describe('claims from a coding agent', () => {
       '',
     ].join('\n');
     await writeFile(join(root, 'negative-prices', 'src', 'price.js'), fixed);
+    // Uncommitted, the fix is not part of the claim: the checks run on a clone of the last commit.
+    const uncommitted = await post(app, '/api/jobs/negative-prices/claims', claim, AS_AGENT);
+    expect(((await uncommitted.json()) as { claimStatus: string }).claimStatus).toBe('rejected_by_check');
+    expect(latest(await getJob(app, 'negative-prices'), 'tests').checkResults[0]?.reason).toContain('Only committed work counts');
+
+    await TempRepo.open(join(root, 'negative-prices')).commit('Fix the sign');
     const after = await post(app, '/api/jobs/negative-prices/claims', claim, AS_AGENT);
     expect(after.status).toBe(201);
     expect(((await after.json()) as { claimStatus: string }).claimStatus).toBe('awaiting_review');

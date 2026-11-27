@@ -45,7 +45,7 @@ export interface AboutBody {
 
 export const MODE_NOTES: Record<ExecutionMode, string> = {
   local:
-    'This is the local version. Its checks run the test and build commands written in each task, on this machine, and read the git diff themselves.',
+    "This is the local version. Its checks clone the agent's committed work on this machine, run the test and build commands written in each task in the clone, and read the change there themselves.",
   recorded:
     'This hosted demo cannot run commands. Its checks replay results recorded by running the local done-checker on the invented sample project. Run it locally to re-run the commands.',
 };

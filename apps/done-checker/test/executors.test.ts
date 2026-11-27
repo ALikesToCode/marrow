@@ -1,11 +1,14 @@
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createDoneCheckerApp } from '../src/app.ts';
 import { commandKey, tailOf } from '../src/executor.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { RecordedExecutor } from '../src/recorded-executor.ts';
 import type { RecordingFile } from '../src/recorded-executor.ts';
-import { FakeExecutor, cleanUp, snapshotWith, tempDir } from './support.ts';
+import { FakeExecutor, TempRepo, cleanUp, snapshotWith, tempDir } from './support.ts';
 
 afterAll(cleanUp);
 
@@ -93,6 +96,43 @@ describe('LocalExecutor', () => {
     expect(result.output).toBe('');
   });
 
+  it('clones only the committed work, into a new folder that discard deletes', async () => {
+    const repo = await TempRepo.create({ 'a.txt': 'committed\n', '.gitignore': 'node_modules/\n' });
+    await repo.write({ 'a.txt': 'edited, not committed\n', 'new.txt': 'untracked\n', 'node_modules/x/index.js': 'ignored\n' });
+    const head = (await repo.git('rev-parse', 'HEAD')).trim();
+    for (const bare of [false, true]) {
+      const cloned = await executor.clone({ repository: repo.dir, bare, ...limits });
+      if (!cloned.ok) throw new Error(cloned.reason);
+      const { clone } = cloned;
+      expect(clone.commit).toBe(head);
+      expect(clone.dir.startsWith(repo.dir)).toBe(false);
+      if (!bare) {
+        expect(await readFile(join(clone.dir, 'a.txt'), 'utf8')).toBe('committed\n');
+        expect(existsSync(join(clone.dir, 'new.txt'))).toBe(false);
+        expect(existsSync(join(clone.dir, 'node_modules'))).toBe(false);
+      }
+      await executor.discard(clone);
+      expect(existsSync(clone.dir)).toBe(false);
+      expect(existsSync(dirname(clone.dir))).toBe(false);
+    }
+  });
+
+  it('refuses to clone a folder that is not the top of a git repository, or has no commit', async () => {
+    const repo = await TempRepo.create({ 'sub/a.txt': 'a\n' });
+    const plain = await tempDir();
+    const empty = await tempDir();
+    await TempRepo.open(empty).git('init', '--quiet');
+    for (const [repository, reason] of [
+      [plain, /must be the top folder of a git repository/],
+      [join(repo.dir, 'sub'), /must be the top folder of a git repository/],
+      [empty, /has no commit at HEAD/],
+      ['/no/such/folder/anywhere', /does not exist/],
+    ] as const) {
+      const cloned = await executor.clone({ repository, bare: true, ...limits });
+      expect(!cloned.ok && cloned.reason).toMatch(reason);
+    }
+  });
+
   it('drops inherited GIT_ variables, such as a GIT_DIR pointing at another repository', async () => {
     const saved = process.env['GIT_DIR'];
     process.env['GIT_DIR'] = '/somewhere/else/.git';
@@ -116,6 +156,7 @@ describe('RecordedExecutor', () => {
     note: 'test',
     recordedAt: '2026-11-27T06:00:00.000Z',
     recordedWith: 'test',
+    clones: [{ repository: 'negative-prices', commit: 'b'.repeat(40) }],
     results: [
       {
         repository: 'negative-prices',
@@ -136,6 +177,16 @@ describe('RecordedExecutor', () => {
     expect(result.exitCode).toBe(1);
     expect(result.output).toBe('ℹ fail 1\n');
     expect(result.source).toEqual({ kind: 'recorded', recordedAt: '2026-11-27T06:00:00.000Z' });
+  });
+
+  it('replays the commit a recorded clone held, and makes no copy', async () => {
+    const cloned = await executor.clone({ repository: 'recorded-sample/negative-prices', bare: false, ...limits });
+    expect(cloned).toEqual({
+      ok: true,
+      clone: { dir: 'recorded-sample/negative-prices', commit: 'b'.repeat(40), source: { kind: 'recorded', recordedAt: '2026-11-27T06:00:00.000Z' } },
+    });
+    const missing = await executor.clone({ repository: '/home/someone/project', bare: true, ...limits });
+    expect(!missing.ok && missing.reason).toMatch(/hosted demo has no recording of the committed work in \/home\/someone\/project/);
   });
 
   it('says plainly that it cannot run a command it has no recording for', async () => {

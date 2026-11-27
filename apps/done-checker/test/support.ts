@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import type { JobState } from '@marrow/core';
 import { commandKey } from '../src/executor.ts';
-import type { CommandExecutor, CommandRequest, CommandResult } from '../src/executor.ts';
+import type { Clone, CloneRequest, CloneResult, CommandExecutor, CommandRequest, CommandResult } from '../src/executor.ts';
 
 const run = promisify(execFile);
 
@@ -76,10 +76,27 @@ export class TempRepo {
   }
 }
 
-/** An executor that returns scripted results and remembers every request. */
+/** The commit every FakeExecutor clone holds. */
+export const FAKE_HEAD = 'c'.repeat(40);
+
+/**
+ * An executor that returns scripted results and remembers every request. Its clones make no
+ * folder: each is named /fake-clones/<n>, holds FAKE_HEAD, and is listed in `clones` and `discarded`.
+ */
 export class FakeExecutor implements CommandExecutor {
   readonly requests: CommandRequest[] = [];
+  readonly clones: CloneRequest[] = [];
+  readonly discarded: string[] = [];
   readonly #results = new Map<string, Partial<CommandResult>>();
+
+  async clone(request: CloneRequest): Promise<CloneResult> {
+    this.clones.push(request);
+    return { ok: true, clone: { dir: `/fake-clones/${this.clones.length}`, commit: FAKE_HEAD, source: { kind: 'live' } } };
+  }
+
+  async discard(clone: Clone): Promise<void> {
+    this.discarded.push(clone.dir);
+  }
 
   /** Scripts the result for a command line, as `commandKey` writes it. */
   on(command: string, result: Partial<CommandResult>): this {

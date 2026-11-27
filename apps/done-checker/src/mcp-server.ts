@@ -15,9 +15,10 @@ const REVIEW_NOTE =
 
 export const INSTRUCTIONS =
   'The done-checker holds coding tasks written by a developer. Read a task with get_task, do the work, ' +
-  'then claim each done criterion with submit_claim. The done-checker does not take your word: it runs ' +
-  "the task's own test and build commands and reads the git diff itself, and rejects a claim they " +
-  `contradict. ${REVIEW_NOTE}`;
+  'commit it, then claim each done criterion with submit_claim. The done-checker does not take your word: ' +
+  "it clones the repository's committed work, runs the task's own test and build commands in the clone and " +
+  "reads the change from the task's base commit itself, and rejects a claim they contradict. Uncommitted " +
+  `changes are not part of a claim. ${REVIEW_NOTE}`;
 
 type ToolText = { content: Array<{ type: 'text'; text: string }>; structuredContent?: Record<string, unknown>; isError?: boolean };
 
@@ -63,11 +64,13 @@ export function createMcpServer(client: DoneCheckerClient): McpServer {
     {
       title: 'Claim a criterion is met',
       description:
-        'Claim that one done criterion of a task is met. The done-checker checks the claim before ' +
-        "storing it: for tests-pass and build-passes it runs the task's own command in the task's " +
-        'repository and rejects the claim on a failing exit code; for files-changed it reads the git ' +
-        'diff and rejects the claim if a file the task names is untouched or your list differs from ' +
-        'the diff. What you report about your own run is shown to the developer but never used by the ' +
+        'Claim that one done criterion of a task is met. Commit your work first: the checks read only ' +
+        'committed work, in a fresh clone of the repository. The done-checker checks the claim before ' +
+        "storing it: for tests-pass and build-passes it runs the task's setup command and then its test " +
+        'or build command in the clone and rejects the claim on a failing exit code; for files-changed ' +
+        "it lists every file that differs between the task's base commit and HEAD (a moved file counts " +
+        'under both paths) and rejects the claim if a file the task names is untouched or your list ' +
+        'differs. What you report about your own run is shown to the developer but never used by the ' +
         `checks. ${REVIEW_NOTE}`,
       inputSchema: {
         taskId: z.string().min(1).describe('The task id'),
