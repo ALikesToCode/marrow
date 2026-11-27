@@ -1,0 +1,159 @@
+// The done-checker MCP server (stdio) for coding agents. It talks to the done-checker API over
+// HTTP as the coding agent. Its tools fetch tasks, submit claims and report status. No tool records
+// a verdict: a developer accepts or returns every claim that passes the checks.
+
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import * as z from 'zod';
+import { DoneCheckerClient, ServerError, configFromEnv } from './client.ts';
+import { EVIDENCE_KINDS, normalisePath } from './evidence.ts';
+import { claimIsClear, formatClaim, formatTask, formatTaskLine, taskStatus } from './report.ts';
+
+const REVIEW_NOTE =
+  'A developer reviews every claim that passes the checks and accepts or returns it with a reason. ' +
+  'You cannot record a verdict, and passing the checks does not make a task done.';
+
+export const INSTRUCTIONS =
+  'The done-checker holds coding tasks written by a developer. Read a task with get_task, do the work, ' +
+  'then claim each done criterion with submit_claim. The done-checker does not take your word: it runs ' +
+  "the task's own test and build commands and reads the git diff itself, and rejects a claim they " +
+  `contradict. ${REVIEW_NOTE}`;
+
+type ToolText = { content: Array<{ type: 'text'; text: string }>; structuredContent?: Record<string, unknown>; isError?: boolean };
+
+export function createMcpServer(client: DoneCheckerClient): McpServer {
+  const server = new McpServer({ name: 'marrow-done-checker', version: '0.1.0' }, { instructions: INSTRUCTIONS });
+
+  server.registerTool(
+    'list_tasks',
+    {
+      title: 'List tasks',
+      description: `List the coding tasks a developer wrote, with each task's id, status and title. ${REVIEW_NOTE}`,
+      annotations: { readOnlyHint: true },
+    },
+    () =>
+      guarded(async () => {
+        const tasks = await client.listTasks();
+        return text(tasks.length === 0 ? 'No tasks yet.' : tasks.map(formatTaskLine).join('\n'), {
+          tasks: tasks.map((task) => ({ id: task.id, title: task.spec.title, status: task.status })),
+        });
+      }),
+  );
+
+  server.registerTool(
+    'get_task',
+    {
+      title: 'Read a task',
+      description:
+        'Read one task as the developer wrote it: what to change, the repository, the test and build ' +
+        'commands, the files the change must touch, and each done criterion with the status of its ' +
+        `latest claim. Read it before you claim. ${REVIEW_NOTE}`,
+      inputSchema: { taskId: z.string().min(1).describe('The task id, from list_tasks') },
+      annotations: { readOnlyHint: true },
+    },
+    ({ taskId }) =>
+      guarded(async () => {
+        const task = await client.getTask(taskId);
+        return text(formatTask(task), { task });
+      }),
+  );
+
+  server.registerTool(
+    'submit_claim',
+    {
+      title: 'Claim a criterion is met',
+      description:
+        'Claim that one done criterion of a task is met. The done-checker checks the claim before ' +
+        "storing it: for tests-pass and build-passes it runs the task's own command in the task's " +
+        'repository and rejects the claim on a failing exit code; for files-changed it reads the git ' +
+        'diff and rejects the claim if a file the task names is untouched or your list differs from ' +
+        'the diff. What you report about your own run is shown to the developer but never used by the ' +
+        `checks. ${REVIEW_NOTE}`,
+      inputSchema: {
+        taskId: z.string().min(1).describe('The task id'),
+        criterionId: z.string().min(1).describe('The criterion id from get_task, or its number (1 for the first)'),
+        kind: z.enum(EVIDENCE_KINDS).describe('tests-pass, build-passes or files-changed'),
+        files: z
+          .array(z.string())
+          .optional()
+          .describe('For files-changed: every file you changed, relative to the repository'),
+        note: z.string().max(1000).optional().describe('A short note for the developer'),
+        exitCode: z.number().int().optional().describe('The exit code you saw when you ran the command yourself'),
+        outputTail: z.string().max(4000).optional().describe('The last lines of output you saw'),
+      },
+    },
+    (args) =>
+      guarded(async () => {
+        const payload: Record<string, unknown> = {};
+        if (args.note !== undefined) payload['note'] = args.note;
+        if (args.kind === 'files-changed') {
+          payload['files'] = (args.files ?? []).map(normalisePath).filter((file) => file !== '');
+        } else {
+          if (args.exitCode !== undefined) payload['exitCode'] = args.exitCode;
+          if (args.outputTail !== undefined) payload['outputTail'] = args.outputTail;
+        }
+        const { criterion, claim } = await client.submitClaim(args.taskId, args.criterionId, {
+          evidenceKind: args.kind,
+          payload,
+        });
+        return text(formatClaim(criterion, claim), {
+          claimId: claim.id,
+          criterionId: criterion.id,
+          status: claim.status,
+          passedChecks: claimIsClear(claim),
+          checks: claim.checkResults,
+        });
+      }),
+  );
+
+  server.registerTool(
+    'get_status',
+    {
+      title: 'Task status',
+      description:
+        'Show where each done criterion of a task stands: no claim yet, rejected by a check (with the ' +
+        "reason), waiting for a developer, or accepted or returned (with the developer's reason). " +
+        `Only a developer's acceptance of every criterion makes a task done. ${REVIEW_NOTE}`,
+      inputSchema: { taskId: z.string().min(1).describe('The task id') },
+      annotations: { readOnlyHint: true },
+    },
+    ({ taskId }) =>
+      guarded(async () => {
+        const task = await client.getTask(taskId);
+        const status = taskStatus(task);
+        const summary = status.done
+          ? 'Done: a developer accepted every criterion.'
+          : status.clear
+            ? 'Every criterion has a claim that passed its checks. A developer decides the rest.'
+            : `Needs work:\n${status.problems.map((p) => `- ${p}`).join('\n')}`;
+        return text([...status.lines, '', summary].join('\n'), {
+          taskId: task.id,
+          status: task.status,
+          clear: status.clear,
+          done: status.done,
+          problems: status.problems,
+        });
+      }),
+  );
+
+  return server;
+}
+
+function text(body: string, structured: Record<string, unknown>): ToolText {
+  return { content: [{ type: 'text', text: body }], structuredContent: structured };
+}
+
+async function guarded(work: () => Promise<ToolText>): Promise<ToolText> {
+  try {
+    return await work();
+  } catch (thrown: unknown) {
+    const message = thrown instanceof ServerError ? `${thrown.message} (${thrown.code})` : String(thrown);
+    return { content: [{ type: 'text', text: message }], isError: true };
+  }
+}
+
+/** Entry point for bin/marrow-done-mcp.js: serve the tools over stdio. */
+export async function main(): Promise<void> {
+  const server = createMcpServer(new DoneCheckerClient(configFromEnv(process.env)));
+  await server.connect(new StdioServerTransport());
+}

@@ -5,14 +5,16 @@
   "description": "Checks a coding agent's done claim: re-runs the task's commands, reads the git diff, and holds every surviving claim for a developer to accept or return.",
   "type": "module",
   "bin": {
-    "marrow-done": "./bin/marrow-done.js"
+    "marrow-done": "./bin/marrow-done.js",
+    "marrow-done-mcp": "./bin/marrow-done-mcp.js"
   },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "sample": "tsx scripts/build-sample.ts",
     "server": "tsx src/server-node.ts",
-    "record": "tsx scripts/record-results.ts"
+    "record": "tsx scripts/record-results.ts",
+    "mcp": "node bin/marrow-done-mcp.js"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
