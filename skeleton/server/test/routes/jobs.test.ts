@@ -1,0 +1,155 @@
+import { describe, expect, it } from 'vitest';
+import { MemoryAdapter } from '../../src/adapters/memory';
+import { createApp } from '../../src/factory';
+import { WORDING_1, WORDING_2, call, makeServer, newJob } from '../support/http';
+import { REVIEWER, SEED_JOB_ID, stubApp } from '../support/stub-app';
+
+const spec = { title: 'Invented report', fields: { programme: 'Sample programme' } };
+
+describe('POST /jobs', () => {
+  it('creates a draft job and returns its id', async () => {
+    const { app } = await makeServer();
+    const created = await call(app, 'POST', '/jobs', {
+      body: { spec: { ...spec, fields: { programme: 'P', pages: 12, dueDate: '2026-12-01', urgent: true } }, criteria: [WORDING_1] },
+    });
+    expect(created.status).toBe(201);
+    expect(created.body).toEqual({ jobId: expect.any(String), status: 'draft' });
+  });
+
+  it.each([
+    [{ spec: { title: 'T', fields: {} }, criteria: [WORDING_1] }, "'spec.fields.programme' is required"],
+    [{ spec: { title: 'T', fields: { programme: 'P', pages: 'twelve' } }, criteria: [WORDING_1] }, "'spec.fields.pages' has the wrong format. Expected a finite number"],
+    [{ spec: { title: 'T', fields: { programme: 'P', dueDate: '2026-02-30' } }, criteria: [WORDING_1] }, "'spec.fields.dueDate' has the wrong format. Expected a date in the form YYYY-MM-DD"],
+    [{ spec: { title: 'T', fields: { programme: 'P', urgent: 'yes' } }, criteria: [WORDING_1] }, "'spec.fields.urgent' has the wrong format. Expected true or false"],
+    [{ spec: { title: 'T', fields: { programme: 'P', colour: 'red' } }, criteria: [WORDING_1] }, "'spec.fields.colour' is not part of this app's spec"],
+    [{ spec: { title: '', fields: { programme: 'P' } }, criteria: [WORDING_1] }, "'spec.title' is missing or blank"],
+    [{ spec: { title: 'T', fields: { programme: 'P' } }, criteria: [] }, "'criteria' must list at least one criterion"],
+    [{ spec: { title: 'T', fields: { programme: 'P' } }, criteria: [WORDING_1, '  '] }, "'criteria[1]' is missing or blank"],
+    [{ criteria: [WORDING_1] }, "'spec' is missing"],
+  ])('responds 400 SPEC_SHAPE_INVALID naming the field and the expected format (%#)', async (body, fragment) => {
+    const { app } = await makeServer();
+    const reply = await call(app, 'POST', '/jobs', { body });
+    expect(reply.status).toBe(400);
+    expect(reply.body.error.code).toBe('SPEC_SHAPE_INVALID');
+    expect(reply.body.error.message).toContain(fragment);
+  });
+
+  it('responds 400 INVALID_REQUEST to a body that is not JSON', async () => {
+    const { app } = await makeServer();
+    const reply = await call(app, 'POST', '/jobs', { rawBody: '{not json' });
+    expect(reply.status).toBe(400);
+    expect(reply.body.error.code).toBe('INVALID_REQUEST');
+  });
+});
+
+describe('GET /jobs and GET /jobs/:jobId', () => {
+  it('lists the seed job and created jobs with their creation time', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    const listed = await call(app, 'GET', '/jobs');
+    expect(listed.status).toBe(200);
+    expect(listed.body.jobs).toEqual(
+      expect.arrayContaining([
+        { id: SEED_JOB_ID, createdAt: expect.any(String) },
+        { id: job.id, createdAt: job.createdAt },
+      ]),
+    );
+  });
+
+  it('returns the full state derived from the log', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    expect(job).toMatchObject({
+      status: 'draft',
+      spec: { title: 'Invented report', fields: { programme: 'Sample programme' } },
+      criteria: [
+        { wording: WORDING_1, claims: [], satisfied: false },
+        { wording: WORDING_2, claims: [], satisfied: false },
+      ],
+      runStartedAt: null,
+      lastRunError: null,
+    });
+  });
+
+  it('includes claims, check results and verdicts for a seeded job', async () => {
+    const { app } = await makeServer();
+    const seed = await call(app, 'GET', `/jobs/${SEED_JOB_ID}`);
+    expect(seed.status).toBe(200);
+    expect(seed.body.status).toBe('in_review');
+    expect(seed.body.criteria[0].claims[0]).toMatchObject({
+      status: 'rejected_by_check',
+      checkResults: [
+        { checkName: 'quote-present', passed: true },
+        { checkName: 'quote-not-flagged', passed: false, reason: 'The quote is not in the document.' },
+      ],
+      verdict: null,
+    });
+  });
+
+  it('responds 404 JOB_NOT_FOUND naming the missing id', async () => {
+    const { app } = await makeServer();
+    const reply = await call(app, 'GET', '/jobs/no-such-job');
+    expect(reply.status).toBe(404);
+    expect(reply.body.error.code).toBe('JOB_NOT_FOUND');
+    expect(reply.body.error.message).toContain('no-such-job');
+  });
+
+  it('lets any identity, or none, read jobs', async () => {
+    const { app } = await makeServer();
+    expect((await call(app, 'GET', '/jobs')).status).toBe(200);
+    expect((await call(app, 'GET', `/jobs/${SEED_JOB_ID}`, { as: { identity: 'any-agent', role: 'agent' } })).status).toBe(200);
+  });
+
+  it('responds 500 STORAGE_ERROR when storage fails', async () => {
+    const storage = new MemoryAdapter();
+    const { app } = await makeServer({ storage });
+    storage.listJobs = async () => ({ ok: false, error: { code: 'STORAGE_ERROR', message: 'disk unavailable' } });
+    const reply = await call(app, 'GET', '/jobs');
+    expect(reply.status).toBe(500);
+    expect(reply.body.error).toEqual({
+      code: 'STORAGE_ERROR',
+      message: expect.stringContaining('Disk unavailable.'),
+    });
+  });
+
+  it('responds 500 REPLAY_ERROR when a stored log cannot be replayed', async () => {
+    const storage = new MemoryAdapter();
+    const { app } = await makeServer({ storage });
+    await storage.appendBatch('broken', [{ kind: 'agent-run-started', id: 'e1', occurredAt: '2026-11-01T00:00:00.000Z', jobId: 'broken' }], 0);
+    await storage.appendBatch('broken', [{ kind: 'claim-submitted', id: 'e2', occurredAt: '2026-11-01T00:00:00.000Z', jobId: 'broken', claimId: 'x', criterionId: 'none', criterionWording: 'w', submitterIdentity: 'a', evidence: { evidenceKind: 'k', payload: null }, expectedChecks: ['c'] }], 1);
+    const reply = await call(app, 'GET', '/jobs/broken');
+    expect(reply.status).toBe(500);
+    expect(reply.body.error.code).toBe('REPLAY_ERROR');
+  });
+});
+
+describe('every request', () => {
+  it('calls the identity provider on every request', async () => {
+    let calls = 0;
+    const app = await createApp(new MemoryAdapter(), stubApp(), () => {
+      calls += 1;
+      return REVIEWER;
+    });
+    await call(app, 'GET', '/jobs');
+    await call(app, 'GET', `/jobs/${SEED_JOB_ID}`);
+    await call(app, 'GET', '/nowhere');
+    expect(calls).toBe(3);
+  });
+
+  it('answers an unknown path with a 404 error body', async () => {
+    const { app } = await makeServer();
+    const reply = await call(app, 'GET', '/nowhere');
+    expect(reply.status).toBe(404);
+    expect(reply.body.error.code).toBe('NOT_FOUND');
+  });
+
+  it('answers an unexpected failure with a 500 error body', async () => {
+    const app = await createApp(new MemoryAdapter(), stubApp(), () => {
+      throw new Error('identity service down');
+    });
+    const reply = await call(app, 'GET', '/jobs');
+    expect(reply.status).toBe(500);
+    expect(reply.body.error.code).toBe('INTERNAL_ERROR');
+    expect(reply.body.error.message).toContain('identity service down');
+  });
+});

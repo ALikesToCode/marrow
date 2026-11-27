@@ -1,0 +1,98 @@
+import { Hono } from 'hono';
+import { validateAppDefinition } from '@marrow/core';
+import type { AppDefinition, AppError, ErrorCode, IdentityProvider, StorageAdapter } from '@marrow/core';
+import { errorResponse } from './http-errors';
+import { newId, nowIso } from './ids';
+import type { ServerDeps, ServerEnv } from './job-store';
+import { hasMetaStore } from './meta-store';
+import { describeThrown } from './plain-data';
+import { registerClaimRoutes } from './routes/claims';
+import { registerCriterionRoutes } from './routes/criteria';
+import { registerJobRoutes } from './routes/jobs';
+import { registerResetRoute } from './routes/reset';
+import { registerRunRoutes } from './routes/runs';
+import { registerVerdictRoutes } from './routes/verdicts';
+import { appendSeedJobs } from './seed-loader';
+import { validateSeedAtStartup } from './validate-seed';
+
+export interface CreateAppOptions {
+  /** Registers POST /reset. Without it, that path does not exist and returns 404. */
+  demo?: boolean;
+}
+
+/** Thrown by `createApp` when the app definition, seed data or storage cannot be used. */
+export class StartupError extends Error {
+  readonly code: ErrorCode;
+
+  constructor(error: AppError) {
+    super(`Marrow could not start: ${error.message}`);
+    this.name = 'StartupError';
+    this.code = error.code;
+  }
+}
+
+/**
+ * Creates the Marrow HTTP API for one app.
+ *
+ * Start-up, before the app is returned: validate the app definition, validate the seed data and
+ * run its claims through the checks, then store any seed job not already in storage. Any failure
+ * rejects with a `StartupError` that says what is wrong.
+ *
+ * The returned Hono app uses only Web-standard APIs, so it runs on Node and on Cloudflare Workers.
+ * A Worker should create it once per isolate and reuse it, since start-up reads storage.
+ */
+export async function createApp(
+  storage: StorageAdapter,
+  appDef: AppDefinition,
+  identityProvider: IdentityProvider,
+  opts: CreateAppOptions = {},
+): Promise<Hono<ServerEnv>> {
+  const valid = validateAppDefinition(appDef);
+  if (!valid.ok) throw new StartupError(valid.error);
+  if (typeof appDef.agentIdentity !== 'string' || appDef.agentIdentity.trim() === '') {
+    throw new StartupError({ code: 'IDENTITY_MISSING', message: 'the app definition has no agentIdentity' });
+  }
+
+  const seedJobs = await validateSeedAtStartup(appDef);
+  if (!seedJobs.ok) throw new StartupError(seedJobs.error);
+
+  if (opts.demo === true && !hasMetaStore(storage)) {
+    throw new StartupError({
+      code: 'STORAGE_ERROR',
+      message: 'demo reset needs a storage adapter that can record the reset time (setMeta and getMeta)',
+    });
+  }
+
+  const seeded = await appendSeedJobs(storage, seedJobs.value);
+  if (!seeded.ok) throw new StartupError(seeded.error);
+
+  const deps: ServerDeps = { storage, appDef, newId, now: nowIso };
+  const app = new Hono<ServerEnv>();
+
+  app.use('*', async (c, next) => {
+    const acting = identityProvider({ header: (name) => c.req.header(name) });
+    c.set('acting', {
+      identity: typeof acting?.identity === 'string' ? acting.identity : '',
+      role: typeof acting?.role === 'string' ? acting.role : '',
+    });
+    await next();
+  });
+
+  registerJobRoutes(app, deps);
+  registerRunRoutes(app, deps);
+  registerClaimRoutes(app, deps);
+  registerVerdictRoutes(app, deps);
+  registerCriterionRoutes(app, deps);
+  if (opts.demo === true && hasMetaStore(storage)) {
+    registerResetRoute(app, { ...deps, storage });
+  }
+
+  app.notFound((c) =>
+    errorResponse(c, { code: 'NOT_FOUND', message: `there is no route for ${c.req.method} ${c.req.path}` }),
+  );
+  app.onError((thrown, c) =>
+    errorResponse(c, { code: 'INTERNAL_ERROR', message: `the server failed unexpectedly: ${describeThrown(thrown)}` }),
+  );
+
+  return app;
+}
