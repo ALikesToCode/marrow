@@ -141,14 +141,14 @@ Implementation of the Marrow skeleton across three packages: `@marrow/core` (pur
   - [x] 14.2 — Write `adapters/memory.test.ts`: `appendBatch` happy path and conflict; `readEvents` unknown job; `listJobs`; `clear`
   - _Requirements: 11_
 
-- [ ] 15. Server — SQLite adapter
+- [x] 15. Server — SQLite adapter
   - **Files:** `skeleton/server/src/adapters/sqlite.ts`, `skeleton/server/test/adapters/sqlite.test.ts`
   - Implement `SqliteAdapter` using `node:sqlite` (`DatabaseSync`). Create the `events` and `meta` tables from `SCHEMA_SQL`. Implement `appendBatch` using sequential inserts with `seq = expectedSeq + i`, catching uniqueness violations as `CONFLICT`. Implement `readEvents` (ORDER BY seq ASC), `listJobs` (seq = 0 rows), `clear`. Guard constructor with a Node version check (≥ 22.5).
-  - [~] 15.1 — Write `SCHEMA_SQL` constant (events table with PK, meta table)
-  - [~] 15.2 — Implement `SqliteAdapter` constructor with version guard and schema init
-  - [~] 15.3 — Implement `appendBatch` with uniqueness-violation conflict detection
-  - [~] 15.4 — Implement `readEvents`, `listJobs`, `clear`
-  - [~] 15.5 — Write `sqlite.test.ts` using a temporary file: same cases as memory test plus uniqueness conflict
+  - [x] 15.1 — Write `SCHEMA_SQL` constant (events table with PK, meta table)
+  - [x] 15.2 — Implement `SqliteAdapter` constructor with version guard and schema init
+  - [x] 15.3 — Implement `appendBatch` with uniqueness-violation conflict detection
+  - [x] 15.4 — Implement `readEvents`, `listJobs`, `clear`
+  - [x] 15.5 — Write `sqlite.test.ts` using a temporary file: same cases as memory test plus uniqueness conflict
   - _Requirements: 11_
 
 - [ ] 16. Server — D1 adapter
