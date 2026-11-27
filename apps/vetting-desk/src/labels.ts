@@ -4,7 +4,7 @@
  */
 export const OFFICER_WORDING: Readonly<Record<string, string>> = {
   claimRejectedByCheckLabel: 'Turned away by a check',
-  claimAwaitingReviewLabel: 'Waiting for your decision',
+  claimAwaitingReviewLabel: 'Waiting for the officer',
   claimRetiredLabel: 'Retired (the criterion was reworded)',
   criterionNoClaimLabel: 'No claim yet',
   noClaimsForCriterion: 'The agent has made no claim for this criterion.',

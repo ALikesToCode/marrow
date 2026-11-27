@@ -38,7 +38,7 @@ export const vettingDesk: AppDefinition = {
   labels: {
     jobListTitle: 'Deliverables to vet',
     jobDetailTitle: 'Deliverable',
-    reviewQueueTitle: 'Claims waiting for your decision',
+    reviewQueueTitle: 'Claims waiting for the officer',
     claimSubmittedLabel: 'Checks running',
     claimAcceptedLabel: 'Accepted',
     claimReturnedLabel: 'Returned',
