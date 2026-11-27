@@ -17,7 +17,10 @@ The done-checker is the second app built on the Marrow skeleton (`skeleton/`). C
 
 ## What the checks do
 
-A claim names a criterion and one kind of evidence. The checks for that kind run on the server.
+Each criterion takes one kind of evidence, which the developer sets when writing the task: the
+criterion's rule. A claim names a criterion and gives evidence of that kind, and the checks for that
+kind run on the server. A claim of any other kind is refused with `EVIDENCE_KIND_NOT_ALLOWED` before
+any check runs, so the agent cannot prove "The tests pass." with a file list and skip the test run.
 
 | Evidence kind   | Check                      | Rejects the claim when                                                         |
 | --------------- | -------------------------- | ------------------------------------------------------------------------------ |

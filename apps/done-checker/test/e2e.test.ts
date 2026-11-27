@@ -44,9 +44,11 @@ describe('the seeded sample tasks', () => {
   for (const task of SAMPLE_TASKS) {
     for (const claim of task.claims) {
       const expected = claim.expect === 'review' ? 'awaiting_review' : 'rejected_by_check';
-      it(`${task.id}: the ${claim.evidenceKind} claim for "${claim.criterionId}" is ${expected}`, async () => {
+      const kind = task.criteria.find((c) => c.id === claim.criterionId)?.evidenceKind;
+      it(`${task.id}: the ${kind} claim for "${claim.criterionId}" is ${expected}`, async () => {
         const job = await getJob(app, task.id);
         expect(latest(job, claim.criterionId).status).toBe(expected);
+        expect(latest(job, claim.criterionId).evidence.evidenceKind).toBe(kind);
       });
     }
   }

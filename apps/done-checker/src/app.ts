@@ -199,6 +199,7 @@ function claimedFiles(evidence: Evidence): string[] | null {
 // A real coding agent claims through the marrow-done CLI or the MCP server. This runner is only for
 // the "Run the demo agent" button on the sample tasks: it claims again, with its scripted evidence,
 // each criterion whose latest claim was rejected, returned or retired, or that has no claim yet.
+// The evidence is of the kind the criterion's rule names: the developer chose it, not the agent.
 
 export class DemoAgentRunner implements AgentRunner {
   readonly #script: ReadonlyMap<string, ReadonlyMap<string, Evidence>>;
@@ -217,9 +218,10 @@ export class DemoAgentRunner implements AgentRunner {
     }
     const claims: ClaimInput[] = [];
     for (const criterion of snapshot.criteria) {
-      const evidence = plan.get(criterion.id);
-      if (evidence !== undefined && needsClaim(criterion)) {
-        claims.push({ criterionId: criterion.id, criterionWording: criterion.wording, evidence });
+      const scripted = plan.get(criterion.id);
+      if (scripted !== undefined && needsClaim(criterion)) {
+        const evidenceKind = criterion.rule?.evidenceKind ?? scripted.evidenceKind;
+        claims.push({ criterionId: criterion.id, criterionWording: criterion.wording, evidence: { ...scripted, evidenceKind } });
       }
     }
     if (claims.length === 0) {
@@ -282,7 +284,7 @@ export const LABELS: Record<string, string> = {
 
 interface SampleClaim {
   criterionId: string;
-  evidenceKind: EvidenceKind;
+  /** Claimed as evidence of the kind the criterion takes. */
   payload: Record<string, unknown>;
   expect: 'review' | 'rejected';
   why?: string;
@@ -298,7 +300,8 @@ export interface SampleTask {
   /** A full commit hash: the sample repositories are built the same way every time. */
   baseRef?: string;
   setupCommand?: string;
-  criteria: Array<{ id: string; wording: string }>;
+  /** Each criterion with the one evidence kind that proves it, as the developer set it. */
+  criteria: Array<{ id: string; wording: string; evidenceKind: EvidenceKind }>;
   claims: SampleClaim[];
 }
 
@@ -310,12 +313,12 @@ export function sampleSeed(repoRoot: string): SeedDefinition {
     jobs: SAMPLE_TASKS.map((task) => ({
       id: task.id,
       spec: { title: task.title, fields: sampleFields(task, repoRoot) },
-      criteria: task.criteria,
+      criteria: task.criteria.map(({ id, wording, evidenceKind }) => ({ id, wording, rule: { evidenceKind, params: {} } })),
       claims: task.claims.map((claim) => ({
         criterionId: claim.criterionId,
         criterionWording: task.criteria.find((criterion) => criterion.id === claim.criterionId)?.wording ?? '',
         submitterIdentity: AGENT_IDENTITY,
-        evidence: { evidenceKind: claim.evidenceKind, payload: claim.payload },
+        evidence: sampleEvidence(task, claim),
       })),
     })),
   };
@@ -334,12 +337,16 @@ function sampleFields(task: SampleTask, repoRoot: string): Record<string, string
   return fields;
 }
 
+/** A sample claim's payload, as evidence of the kind its criterion takes. */
+function sampleEvidence(task: SampleTask, claim: SampleClaim): Evidence {
+  const criterion = task.criteria.find((c) => c.id === claim.criterionId);
+  if (criterion === undefined) throw new Error(`Sample task ${task.id} claims criterion ${claim.criterionId}, which it does not have.`);
+  return { evidenceKind: criterion.evidenceKind, payload: claim.payload };
+}
+
 function demoScript(): Record<string, Record<string, Evidence>> {
   return Object.fromEntries(
-    SAMPLE_TASKS.map((task) => [
-      task.id,
-      Object.fromEntries(task.claims.map((claim) => [claim.criterionId, { evidenceKind: claim.evidenceKind, payload: claim.payload }])),
-    ]),
+    SAMPLE_TASKS.map((task) => [task.id, Object.fromEntries(task.claims.map((claim) => [claim.criterionId, sampleEvidence(task, claim)]))]),
   );
 }
 

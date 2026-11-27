@@ -7,7 +7,7 @@ what the demo agent claims. No real project, person or personal data is used.
 | --- | --- |
 | `project/` | A tiny JavaScript library with tests run by `node --test` and a `node build.js` build step. It is the base commit of every sample repository. |
 | `changes/<task>/` | The files the scripted agent changed for each task, copied over the base as a second commit. |
-| `tasks.json` | The three sample tasks as a developer wrote them, and the claims the scripted agent makes. |
+| `tasks.json` | The three sample tasks as a developer wrote them, each criterion with the one evidence kind that proves it, and the claims the scripted agent makes. |
 | `recorded-results.json` | Results of really running the checks on the sample repositories (each in a fresh clone), replayed by the hosted demo. Written by `scripts/record-results.ts`, never by hand. |
 
 `scripts/build-sample.ts` builds one throwaway git repository per task: the project as the base
@@ -26,8 +26,11 @@ on purpose, put the new hash in `tasks.json`.
 | `slug-max-length` | Tests pass; the files it changed, including `README.md` | The tests pass. The change never touches `README.md`, which the task names and the agent lists, so the files claim is rejected by both file checks. |
 | `truncate-helper` | Tests pass; build passes; the files it changed | Every check passes. All three claims wait for the developer. |
 
-Each claim in `tasks.json` has an `expect` field (`review` or `rejected`), which the tests use to
-check that the false claims are rejected and the honest ones reach the review queue.
+Each criterion in `tasks.json` names its `evidenceKind`, which the seed stores as the criterion's
+rule. A claim carries only its payload: the scripted agent claims with the kind its criterion takes,
+since the server refuses any other kind. Each claim has an `expect` field (`review` or `rejected`),
+which the tests use to check that the false claims are rejected and the honest ones reach the review
+queue.
 
 After changing anything here, run `pnpm --filter @marrow/done-checker record` so the hosted demo
 replays results of the current sample.

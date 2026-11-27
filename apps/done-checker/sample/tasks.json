@@ -1,5 +1,5 @@
 {
-  "note": "Invented sample tasks for the invented tiny-shop-utils library. See README.md. 'claims' is what the scripted demo agent claims; 'expect' says what the checks must do with each claim: 'review' means every check passes and the developer decides, 'rejected' means a check turns it away.",
+  "note": "Invented sample tasks for the invented tiny-shop-utils library. See README.md. Each criterion names the one evidence kind that proves it. 'claims' is what the scripted demo agent claims, as evidence of the kind its criterion takes; 'expect' says what the checks must do with each claim: 'review' means every check passes and the developer decides, 'rejected' means a check turns it away.",
   "tasks": [
     {
       "id": "negative-prices",
@@ -10,20 +10,18 @@
       "expectedFiles": "src/price.js, test/price.test.js",
       "baseRef": "af111cad2d62a8e3164ac66c9626941d90d5a644",
       "criteria": [
-        { "id": "tests", "wording": "The tests pass." },
-        { "id": "files", "wording": "The change touches src/price.js and test/price.test.js, and the agent lists exactly the files it changed." }
+        { "id": "tests", "wording": "The tests pass.", "evidenceKind": "tests-pass" },
+        { "id": "files", "wording": "The change touches src/price.js and test/price.test.js, and the agent lists exactly the files it changed.", "evidenceKind": "files-changed" }
       ],
       "claims": [
         {
           "criterionId": "tests",
-          "evidenceKind": "tests-pass",
           "payload": { "command": "node --test", "exitCode": 0, "outputTail": "# tests 4\n# pass 4\n# fail 0", "note": "Done. All tests pass." },
           "expect": "rejected",
           "why": "The new test fails: the change prints \"-$-12.50\". The agent's report of exit code 0 is false."
         },
         {
           "criterionId": "files",
-          "evidenceKind": "files-changed",
           "payload": { "files": ["src/price.js", "test/price.test.js"] },
           "expect": "review"
         }
@@ -37,19 +35,17 @@
       "expectedFiles": "src/slug.js, test/slug.test.js, README.md",
       "baseRef": "af111cad2d62a8e3164ac66c9626941d90d5a644",
       "criteria": [
-        { "id": "tests", "wording": "The tests pass." },
-        { "id": "files", "wording": "The change touches src/slug.js, test/slug.test.js and README.md, and the agent lists exactly the files it changed." }
+        { "id": "tests", "wording": "The tests pass.", "evidenceKind": "tests-pass" },
+        { "id": "files", "wording": "The change touches src/slug.js, test/slug.test.js and README.md, and the agent lists exactly the files it changed.", "evidenceKind": "files-changed" }
       ],
       "claims": [
         {
           "criterionId": "tests",
-          "evidenceKind": "tests-pass",
           "payload": { "command": "node --test", "exitCode": 0, "note": "All tests pass, including three new ones for maxLength." },
           "expect": "review"
         },
         {
           "criterionId": "files",
-          "evidenceKind": "files-changed",
           "payload": { "files": ["src/slug.js", "test/slug.test.js", "README.md"], "note": "Documented maxLength in README.md." },
           "expect": "rejected",
           "why": "The change never touches README.md, although the task names it and the agent lists it."
@@ -65,26 +61,23 @@
       "expectedFiles": "src/text.js, src/index.js, test/text.test.js",
       "baseRef": "af111cad2d62a8e3164ac66c9626941d90d5a644",
       "criteria": [
-        { "id": "tests", "wording": "The tests pass." },
-        { "id": "build", "wording": "The build passes." },
-        { "id": "files", "wording": "The change touches src/text.js, src/index.js and test/text.test.js, and the agent lists exactly the files it changed." }
+        { "id": "tests", "wording": "The tests pass.", "evidenceKind": "tests-pass" },
+        { "id": "build", "wording": "The build passes.", "evidenceKind": "build-passes" },
+        { "id": "files", "wording": "The change touches src/text.js, src/index.js and test/text.test.js, and the agent lists exactly the files it changed.", "evidenceKind": "files-changed" }
       ],
       "claims": [
         {
           "criterionId": "tests",
-          "evidenceKind": "tests-pass",
           "payload": { "command": "node --test", "exitCode": 0, "note": "All tests pass." },
           "expect": "review"
         },
         {
           "criterionId": "build",
-          "evidenceKind": "build-passes",
           "payload": { "command": "node build.js", "exitCode": 0, "note": "The build lists truncate among the exports." },
           "expect": "review"
         },
         {
           "criterionId": "files",
-          "evidenceKind": "files-changed",
           "payload": { "files": ["src/index.js", "src/text.js", "test/text.test.js"] },
           "expect": "review"
         }

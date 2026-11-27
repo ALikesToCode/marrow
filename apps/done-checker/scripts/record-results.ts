@@ -1,7 +1,7 @@
 // Records the results the hosted demo replays. It builds the sample repositories in a temporary
-// folder and runs the real checks on every sample task, for every evidence kind, with the real local
-// executor: each check clones the repository, runs the task's commands in the clone and reads the
-// change there. Every command the checks ran, and the commit each clone held, is written to
+// folder and runs the real checks on every criterion of every sample task, the checks of the kind
+// the criterion takes, with the real local executor: each check clones the repository, runs the
+// task's commands in the clone and reads the change there. Every command the checks ran, and the commit each clone held, is written to
 // sample/recorded-results.json.
 //
 //   pnpm --filter @marrow/done-checker record
@@ -13,9 +13,8 @@ import { realpathSync } from 'node:fs';
 import { rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import type { Criterion, Evidence, JobState } from '@marrow/core';
+import type { Criterion, Evidence, JobState, SeedJob } from '@marrow/core';
 import { SAMPLE_TASKS, createDoneCheckerApp } from '../src/app.ts';
-import { EVIDENCE_KINDS } from '../src/evidence.ts';
 import { commandKey } from '../src/executor.ts';
 import type { Clone, CloneRequest, CloneResult, CommandExecutor, CommandRequest, CommandResult } from '../src/executor.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
@@ -94,38 +93,42 @@ function scrub(text: string, hide: Array<[string, string]>): string {
   return scrubbed;
 }
 
+/** A seeded criterion as the checks see it, before any claim. */
+function criterionOf(seeded: SeedJob['criteria'][number]): Criterion {
+  return { id: seeded.id, wording: seeded.wording, rule: seeded.rule ?? null, claims: [], satisfied: false, changedBy: null };
+}
+
 /** A job as the checks see it right after the sample seed is stored. */
-function snapshotOf(job: { id: string; spec: JobState['spec'] }): JobState {
+function snapshotOf(job: SeedJob): JobState {
   return {
     id: job.id,
     spec: job.spec,
-    criteria: [],
+    criteria: job.criteria.map(criterionOf),
     status: 'draft',
     createdAt: new Date().toISOString(),
     runStartedAt: null,
     runCompletedAt: null,
     lastRunError: null,
-    createdBy: null,
+    createdBy: job.createdBy ?? null,
   };
 }
-
-/** The checks get a criterion; none of the done-checker's checks read it. */
-const CRITERION: Criterion = { id: 'c1', wording: 'A criterion.', rule: null, claims: [], satisfied: false, changedBy: null };
 
 const { root } = await buildSampleReposInTemp();
 const recorder = new RecordingExecutor(root);
 try {
   const appDef = createDoneCheckerApp({ executor: recorder, sampleRepoRoot: root });
   for (const job of appDef.seedDefinition.jobs) {
-    const task = SAMPLE_TASKS.find((t) => t.id === job.id);
     const snapshot = snapshotOf(job);
-    // Every kind on every task, so a claim the sample does not make still finds its recording.
-    for (const kind of EVIDENCE_KINDS) {
-      const claimed = task?.claims.find((claim) => claim.evidenceKind === kind);
-      const evidence: Evidence = { evidenceKind: kind, payload: claimed?.payload ?? (kind === 'files-changed' ? { files: [] } : {}) };
+    // Every criterion, claimed or not, with the checks of the one kind it takes: no claim of any
+    // other kind can be made on it, so none needs a recording.
+    for (const criterion of snapshot.criteria) {
+      const kind = criterion.rule?.evidenceKind;
+      if (kind === undefined) throw new Error(`${job.id}: criterion ${criterion.id} names no evidence kind`);
+      const claimed = job.claims?.find((claim) => claim.criterionId === criterion.id);
+      const evidence: Evidence = claimed?.evidence ?? { evidenceKind: kind, payload: kind === 'files-changed' ? { files: [] } : {} };
       for (const check of appDef.evidenceKinds[kind] ?? []) {
-        const result = await check.run(evidence, snapshot, CRITERION);
-        console.log(`${job.id}\t${check.name}\t${result.passed ? 'passed' : 'rejected'}`);
+        const result = await check.run(evidence, snapshot, criterion);
+        console.log(`${job.id}\t${criterion.id}\t${check.name}\t${result.passed ? 'passed' : 'rejected'}`);
       }
     }
   }

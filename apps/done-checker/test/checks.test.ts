@@ -313,6 +313,17 @@ describe('DemoAgentRunner', () => {
     expect(again.ok && again.value.map((c) => c.criterionId)).toEqual(['tests', 'files']);
   });
 
+  it("claims with the evidence kind the criterion's rule names, whatever its script says", async () => {
+    const state = job('task-a', { tests: [], files: [] });
+    const files = state.criteria[1]!;
+    files.rule = { evidenceKind: 'files-changed', params: {} };
+    const result = await runner.run(state);
+    expect(result.ok && result.value.map((c) => [c.criterionId, c.evidence.evidenceKind])).toEqual([
+      ['tests', 'tests-pass'],
+      ['files', 'files-changed'],
+    ]);
+  });
+
   it('makes no claim when nothing needs one, and knows only the sample tasks', async () => {
     const none = await runner.run(job('task-a', { tests: ['accepted'], files: ['awaiting_review'] }));
     expect(none.ok).toBe(false);
