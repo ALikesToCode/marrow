@@ -23,7 +23,8 @@ export function PersonaBar({ store }: { store: ActingAsStore }) {
                 onChange={() => setActingAs(persona.acting)}
               />
               <span className="vd-persona__text">
-                <strong>{persona.label}</strong> <span className="vd-persona__can">{persona.can}</span>
+                <strong className="vd-persona__label">{persona.label}</strong>{' '}
+                <span className="vd-persona__can">{persona.can}</span>
               </span>
             </label>
           );

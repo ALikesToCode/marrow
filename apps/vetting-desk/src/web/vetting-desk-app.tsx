@@ -30,6 +30,12 @@ const TITLES: Record<Route['name'], string> = {
 
 const allowedRoles = vettingDesk.gatePolicy.allowedRoles;
 
+/** The app's wording, with officer words for the parts of the shared screens app.ts leaves to the defaults. */
+const labels: Readonly<Record<string, string>> = {
+  ...vettingDesk.labels,
+  overviewHeading: 'Where the checklist stands',
+};
+
 /** The vetting desk: a short header, the act-as switch, and one of the shared Marrow screens. */
 export function VettingDeskApp() {
   const route = routeOf(window.location.pathname);
@@ -39,15 +45,27 @@ export function VettingDeskApp() {
   }, [route.name]);
 
   return (
-    <LabelsProvider labels={vettingDesk.labels}>
+    <LabelsProvider labels={labels}>
       <a className="vd-skip" href="#main">
         Skip to the main content
       </a>
+      <section className="vd-demo" aria-labelledby="vd-demo-title">
+        <div className="vd-demo__inner">
+          <p id="vd-demo-title" className="vd-demo__tag">
+            <span>Demo controls</span>
+          </p>
+          <PersonaBar store={actingAs} />
+          <ResetControl />
+        </div>
+      </section>
       <header className="vd-header">
-        <div className="vd-header__top">
-          <h1 className="vd-brand">
-            <a href="/">Vetting desk</a>
-          </h1>
+        <div className="vd-header__inner">
+          <div className="vd-brand">
+            <h1 className="vd-brand__name">
+              <a href="/">Vetting desk</a>
+            </h1>
+            <p className="vd-brand__on">built on marrow</p>
+          </div>
           <nav aria-label="Main">
             <ul className="vd-nav">
               <li>
@@ -63,22 +81,28 @@ export function VettingDeskApp() {
             </ul>
           </nav>
         </div>
-        <p className="vd-intro">
-          Each deliverable comes with a checklist. The officer who writes it gives each item a rule: the kind of
-          evidence it takes and where in the deliverable to look. Every claim on an item with no rule is turned
-          away. An agent reads the deliverable and claims each item with the kind of evidence its rule names. Checks read the deliverable itself and turn away a claim
-          whose quote is not in the section the rule names, whose figures are not the column the rule names or
-          do not add up to the stated total, or whose date, read after the label the rule names, is after the
-          due date. You decide every claim that is left: accept it, or return it with a reason. A deliverable is
-          signed off only when you have accepted a claim for every item.
-        </p>
-        <div className="vd-header__controls">
-          <PersonaBar store={actingAs} />
-          <ResetControl />
-        </div>
       </header>
-      <main id="main" className="vd-main">
+      <main id="main" className={route.name === 'jobs' ? 'vd-main vd-main--home' : 'vd-main'}>
         <Screen route={route} />
+        {route.name === 'jobs' && (
+          <aside className="vd-about" aria-labelledby="vd-about-title">
+            <h2 id="vd-about-title">How the desk works</h2>
+            <p>
+              Each deliverable comes with a checklist. The officer who writes it gives each item a rule: the kind of
+              evidence it takes and where in the deliverable to look. Every claim on an item with no rule is turned
+              away. An agent reads the deliverable and claims each item with the kind of evidence its rule names.
+            </p>
+            <p>
+              Checks read the deliverable itself and turn away a claim whose quote is not in the section the rule
+              names, whose figures are not the column the rule names or do not add up to the stated total, or whose
+              date, read after the label the rule names, is after the due date.
+            </p>
+            <p>
+              You decide every claim that is left: accept it, or return it with a reason. A deliverable is signed off
+              only when you have accepted a claim for every item.
+            </p>
+          </aside>
+        )}
       </main>
       <footer className="vd-footer">
         <p>All programmes, organisations, places, people and figures here are invented for the demo.</p>
@@ -163,7 +187,7 @@ function ResetControl() {
     <div className="vd-reset">
       <button
         type="button"
-        className="marrow-button"
+        className="marrow-button vd-reset__button"
         onClick={() => void reset()}
         disabled={phase.kind === 'resetting'}
       >

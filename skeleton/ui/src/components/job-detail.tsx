@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { ApiError, type ApiClient } from '../api-client';
 import { criterionStatus } from '../derive';
-import { claimAnchorId, formatDateTime, labelFor } from '../format';
+import { claimAnchorId, criterionAnchorId, formatDateTime, labelFor } from '../format';
 import type { ActingAsStore } from '../hooks/use-acting-as';
 import { useJob } from '../hooks/use-job';
 import { useLabels } from '../hooks/use-labels';
 import { lastUpdatedOf, shownData } from '../hooks/use-polled-fetch';
-import type { Criterion, Decision, EvidenceRenderers, JobState } from '../types';
+import type { Claim, Criterion, Decision, EvidenceRenderers, JobState } from '../types';
 import { ActingAsBar } from './acting-as-bar';
 import { ClaimRow } from './claim-row';
 import { ErrorBanner } from './error-banner';
@@ -134,8 +134,13 @@ function JobBody({
         </div>
       </dl>
 
+
+      {job.criteria.length > 0 && <Overview criteria={job.criteria} />}
+
+      <RunPanel job={job} client={client} refetch={refetch} />
+
       {fields.length > 0 && (
-        <section className="marrow-job-detail__section">
+        <section className="marrow-job-detail__section marrow-job-detail__spec">
           <Heading level={3}>{labels.specHeading}</Heading>
           <dl className="marrow-fields">
             {fields.map(([name, value]) => (
@@ -148,9 +153,7 @@ function JobBody({
         </section>
       )}
 
-      <RunPanel job={job} client={client} refetch={refetch} />
-
-      <section className="marrow-job-detail__section">
+      <section className="marrow-job-detail__section marrow-job-detail__criteria">
         <Heading level={3}>{labels.criteriaHeading}</Heading>
         {job.criteria.length === 0 ? (
           <p className="marrow-empty">{labels.noCriteria}</p>
@@ -172,6 +175,57 @@ function JobBody({
   );
 }
 
+/**
+ * Every criterion in one short list with its status, and for one turned away by a check, the
+ * checks that failed. Each links to the criterion below, where the claims and the form are.
+ */
+function Overview({ criteria }: { criteria: readonly Criterion[] }) {
+  const labels = useLabels();
+  const headingId = useId();
+  return (
+    <section className="marrow-job-detail__section marrow-overview" aria-labelledby={headingId}>
+      <Heading level={3} id={headingId}>
+        {labels.overviewHeading}
+      </Heading>
+      <ol className="marrow-overview__list">
+        {criteria.map((criterion) => {
+          const status = criterionStatus(criterion);
+          const failed =
+            status === 'rejected_by_check'
+              ? (latestCountingClaim(criterion)?.checkResults ?? []).filter((result) => !result.passed)
+              : [];
+          return (
+            <li key={criterion.id} className="marrow-overview__item" data-status={status}>
+              <a
+                className="marrow-overview__link"
+                href={`#${encodeURIComponent(criterionAnchorId(criterion.id))}`}
+              >
+                {criterion.wording}
+              </a>
+              <StatusBadge status={status} />
+              {failed.length > 0 && (
+                <p className="marrow-overview__why">
+                  {labels.overviewFailedChecks}{' '}
+                  {failed.map((result) => labelFor(labels, 'check', result.checkName)).join('; ')}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
+/** The claim that sets an unsatisfied criterion's status: its latest one that still counts. */
+function latestCountingClaim(criterion: Criterion): Claim | undefined {
+  for (let i = criterion.claims.length - 1; i >= 0; i--) {
+    const claim = criterion.claims[i];
+    if (claim && claim.status !== 'retired') return claim;
+  }
+  return undefined;
+}
+
 function CriterionBlock({
   criterion,
   evidenceRenderers,
@@ -184,28 +238,34 @@ function CriterionBlock({
   const labels = useLabels();
   const headingId = useId();
   return (
-    <section className="marrow-criterion" aria-labelledby={headingId}>
+    <section
+      className="marrow-criterion"
+      id={criterionAnchorId(criterion.id)}
+      aria-labelledby={headingId}
+    >
       <Heading level={4} id={headingId} className="marrow-criterion__wording">
         {criterion.wording}
       </Heading>
       <p className="marrow-criterion__status">
         {labels.statusLabel}: <StatusBadge status={criterionStatus(criterion)} />
       </p>
-      <p className="marrow-criterion__rule">
-        {labels.ruleEvidenceKindLabel}:{' '}
-        {criterion.rule
-          ? labelFor(labels, 'evidenceKind', criterion.rule.evidenceKind)
-          : labels.ruleAnyEvidenceKind}
-      </p>
-      {criterion.rule && Object.keys(criterion.rule.params).length > 0 && (
-        <ul className="marrow-criterion__params" aria-label={labels.ruleParamsLabel}>
-          {Object.entries(criterion.rule.params).map(([name, value]) => (
-            <li key={name}>
-              <code>{name}</code>: {String(value)}
-            </li>
-          ))}
-        </ul>
-      )}
+      <div className="marrow-criterion__rule-box">
+        <p className="marrow-criterion__rule">
+          {labels.ruleEvidenceKindLabel}:{' '}
+          {criterion.rule
+            ? labelFor(labels, 'evidenceKind', criterion.rule.evidenceKind)
+            : labels.ruleAnyEvidenceKind}
+        </p>
+        {criterion.rule && Object.keys(criterion.rule.params).length > 0 && (
+          <ul className="marrow-criterion__params" aria-label={labels.ruleParamsLabel}>
+            {Object.entries(criterion.rule.params).map(([name, value]) => (
+              <li key={name}>
+                <code>{name}</code>: {String(value)}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       {typeof criterion.changedBy === 'string' && (
         <p className="marrow-criterion__changed-by">
           {labels.criterionChangedByLabel} {criterion.changedBy}
@@ -297,7 +357,13 @@ function RunPanel({
         </p>
       )}
       {canStart && (
-        <button type="button" className="marrow-button" onClick={() => void start()}>
+        <button
+          type="button"
+          className={
+            job.status === 'draft' ? 'marrow-button marrow-button--primary' : 'marrow-button'
+          }
+          onClick={() => void start()}
+        >
           {labels.startRunButton}
         </button>
       )}

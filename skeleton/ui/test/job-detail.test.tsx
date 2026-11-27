@@ -148,6 +148,24 @@ describe('JobDetail', () => {
     expect(screen.getByText('Written by').nextSibling?.textContent).toBe('Not recorded');
   });
 
+  it('lists where each criterion stands first, with the checks that turned a claim away', async () => {
+    setup(() => [reportJob()]);
+    await screen.findByRole('heading', { level: 2, name: 'Sample monthly report' });
+    const overview = screen.getByRole('region', { name: 'Where each criterion stands' });
+    const items = within(overview).getAllByRole('listitem');
+    expect(items.map((item) => item.textContent)).toEqual([
+      'The report includes a summary section.?Awaiting review',
+      'The session counts add up to the stated total.✗Rejected by a checkFailed: totals-match',
+      'Every action item has a due date.↩Returned',
+    ]);
+    // Each criterion links to its own section further down.
+    const link = within(overview).getByRole('link', {
+      name: 'The session counts add up to the stated total.',
+    });
+    const target = document.getElementById(decodeURIComponent(link.getAttribute('href')?.slice(1) ?? ''));
+    expect(target).toBe(criterionSection('The session counts add up to the stated total.'));
+  });
+
   it('shows every criterion with the status of its latest claim that still counts', async () => {
     setup(() => [reportJob()]);
     await screen.findByRole('heading', { level: 2, name: 'Sample monthly report' });

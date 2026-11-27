@@ -55,6 +55,8 @@ export const DEFAULT_LABELS = {
   criteriaHeading: 'Criteria',
   noCriteria: 'This job has no criteria.',
   noClaimsForCriterion: 'No claim has been submitted for this criterion.',
+  overviewHeading: 'Where each criterion stands',
+  overviewFailedChecks: 'Failed:',
   runHeading: 'Agent run',
   runNotStarted: 'No agent run yet.',
   runStartedAtLabel: 'Started',

@@ -1,14 +1,84 @@
-/* Done-checker styling on top of @marrow/ui/styles.css. Plain on purpose. */
+/*
+ * Done-checker: a developer tool. Dark, dense and precise: monospace for commands, output, ids
+ * and paths; small sans for the words around them.
+ * The shared screens are themed only through the --marrow-* properties below; the dc-* classes
+ * style this app's own parts. Colour only repeats what the text already says.
+ */
+
+:root {
+  color-scheme: dark;
+
+  --dc-page: #0d1117;
+  --dc-bar: #11161e;
+  --dc-max: 76rem;
+  --dc-link: #8cc8ff;
+
+  --marrow-font: system-ui, -apple-system, 'Segoe UI', 'Noto Sans', sans-serif;
+  --marrow-mono: 'JetBrains Mono', 'Fira Code', 'SF Mono', ui-monospace, 'Cascadia Mono', Menlo, Consolas,
+    'DejaVu Sans Mono', monospace;
+  --marrow-label-font: var(--marrow-mono);
+  --marrow-label-size: 0.75rem;
+  --marrow-label-transform: none;
+  --marrow-label-tracking: 0;
+  --marrow-heading-weight: 650;
+  --marrow-font-size: 0.9375rem;
+  --marrow-line-height: 1.5;
+  --marrow-title-size: 1.5rem;
+
+  --marrow-text: #e6edf3;
+  --marrow-muted: #9ba7b4;
+  --marrow-bg: var(--dc-page);
+  --marrow-card-bg: #151b23;
+  --marrow-surface: #1d2430;
+  --marrow-border: #2e3744;
+  --marrow-control-border: #75808f;
+  --marrow-accent: #58a6ff;
+  --marrow-accent-text: #04111f;
+  --marrow-link: var(--dc-link);
+  --marrow-danger: #ff9b94;
+  --marrow-danger-bg: #3a1619;
+  --marrow-success: #6fdd8b;
+  --marrow-success-bg: #10291a;
+  --marrow-attention: #f0c75e;
+  --marrow-attention-bg: #31270e;
+  --marrow-neutral: #bcc6d1;
+  --marrow-neutral-bg: #222a35;
+  --marrow-code-bg: #090c11;
+  --marrow-code-text: #d7dee7;
+  --marrow-field-font: var(--marrow-mono);
+  --marrow-field-size: 0.875em;
+  --marrow-check-reason-font: var(--marrow-mono);
+  --marrow-check-reason-size: 0.8125rem;
+  --marrow-check-reason-space: pre-wrap;
+  --marrow-check-reason-bg: #090c11;
+  --marrow-check-reason-text: #d7dee7;
+  --marrow-check-reason-pad: 0.5rem 0.75rem;
+  --marrow-demo-bg: #161c25;
+  --marrow-demo-border: #75808f;
+  --marrow-radius: 4px;
+  --marrow-gap: 0.875rem;
+  --marrow-screen-max: var(--dc-max);
+  --focus-ring: 3px solid #8cc8ff;
+}
+
+html {
+  background: var(--dc-page);
+}
 
 body {
   margin: 0;
-  background: var(--marrow-bg);
+  background: var(--dc-page);
+  color: var(--marrow-text);
 }
 
 .dc-app {
-  max-width: 72rem;
-  margin: 0 auto;
-  padding: 1.5rem 1rem 4rem;
+  min-height: 100vh;
+  font-variant-ligatures: none;
+}
+
+.dc-app code,
+.dc-app pre {
+  font-variant-ligatures: none;
 }
 
 .dc-skip {
@@ -19,49 +89,261 @@ body {
 .dc-skip:focus {
   left: 1rem;
   top: 1rem;
+  z-index: 10;
   padding: 0.5rem 0.75rem;
-  background: var(--marrow-bg);
-  border: 1px solid var(--marrow-border);
+  background: var(--marrow-card-bg);
+  border: 1px solid var(--marrow-control-border);
 }
+
+/* Demo controls: hatched, dashed and labelled, above the product, so nobody takes the switcher
+   for a sign-in. */
+
+.dc-demo {
+  border-bottom: 1px dashed var(--marrow-demo-border);
+  background:
+    repeating-linear-gradient(135deg, transparent 0 12px, rgb(255 255 255 / 0.025) 12px 24px),
+    var(--marrow-demo-bg);
+  font-size: 0.8125rem;
+}
+
+.dc-demo__inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 1.25rem;
+  max-width: var(--dc-max);
+  margin: 0 auto;
+  padding: 0.5rem 1rem;
+}
+
+.dc-demo__tag {
+  margin: 0;
+}
+
+.dc-demo__tag span {
+  display: inline-block;
+  padding: 0.05rem 0.5rem;
+  border: 1px dashed var(--marrow-demo-border);
+  border-radius: 999px;
+  font-family: var(--marrow-mono);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--marrow-muted);
+  white-space: nowrap;
+}
+
+.dc-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.625rem;
+  flex: 1 1 36rem;
+  min-width: 0;
+}
+
+.dc-presets__label {
+  font-weight: 700;
+}
+
+.dc-presets__options {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+/* Pressed is filled and bold, the others outlined: the state is not colour alone. */
+.dc-preset {
+  font: inherit;
+  min-height: 2rem;
+  padding: 0.15rem 0.625rem;
+  border: 1px solid var(--marrow-border);
+  border-radius: var(--marrow-radius);
+  background: transparent;
+  color: var(--marrow-text);
+  cursor: pointer;
+}
+
+.dc-preset:hover {
+  border-color: var(--marrow-control-border);
+}
+
+.dc-preset[aria-pressed='true'] {
+  border-color: var(--marrow-text);
+  background: var(--marrow-text);
+  color: var(--dc-page);
+  font-weight: 700;
+}
+
+.dc-presets__note {
+  font-weight: 400;
+  font-size: 0.75rem;
+  opacity: 0.85;
+}
+
+.dc-preset[aria-pressed='false'] .dc-presets__note {
+  color: var(--marrow-muted);
+  opacity: 1;
+}
+
+.dc-presets__disclaimer {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.75rem;
+  color: var(--marrow-muted);
+}
+
+.dc-reset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.dc-button {
+  font: inherit;
+  font-weight: 600;
+  min-height: 2rem;
+  padding: 0.15rem 0.75rem;
+  border: 1px solid var(--marrow-control-border);
+  border-radius: var(--marrow-radius);
+  background: var(--marrow-card-bg);
+  color: var(--marrow-text);
+  cursor: pointer;
+}
+
+.dc-button:hover:not(:disabled) {
+  background: var(--marrow-surface);
+}
+
+.dc-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* Product bar */
 
 .dc-header {
-  display: grid;
-  gap: 0.75rem;
-  padding-bottom: 1.25rem;
-  margin-bottom: 1.5rem;
   border-bottom: 1px solid var(--marrow-border);
+  background: var(--dc-bar);
 }
 
-.dc-header h1 {
-  margin: 0;
-  font-size: 1.6rem;
-  line-height: 1.25;
+.dc-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1.5rem;
+  max-width: var(--dc-max);
+  margin: 0 auto;
+  padding: 0.5rem 1rem;
 }
 
 .dc-brand {
   margin: 0;
+  font-family: var(--marrow-mono);
+  font-size: 1.0625rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.dc-brand a {
+  color: var(--marrow-text);
+  text-decoration: none;
+}
+
+.dc-brand__on {
   color: var(--marrow-muted);
-  font-size: 0.875rem;
-  letter-spacing: 0.02em;
+  font-weight: 400;
+}
+
+.dc-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.125rem;
+}
+
+.dc-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.5rem;
+  padding: 0 0.75rem;
+  border-bottom: 2px solid transparent;
+  color: var(--marrow-muted);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.dc-nav a:hover {
+  color: var(--marrow-text);
+  text-decoration: underline;
+}
+
+/* The current tab is bright and underlined, not only coloured. */
+.dc-nav a[aria-current='page'] {
+  border-bottom-color: var(--marrow-accent);
+  color: var(--marrow-text);
+}
+
+.dc-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0 0 0 auto;
+  padding: 0.1rem 0.6rem;
+  border: 1px solid var(--marrow-border);
+  border-radius: 999px;
+  font-family: var(--marrow-mono);
+  font-size: 0.75rem;
+  color: var(--marrow-muted);
+}
+
+.dc-mode__dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--marrow-success);
+}
+
+.dc-mode--recorded .dc-mode__dot {
+  background: var(--marrow-attention);
+}
+
+.dc-hero {
+  display: grid;
+  gap: 0.625rem;
+  max-width: var(--dc-max);
+  margin: 0 auto;
+  padding: 1.25rem 1rem 1.5rem;
+}
+
+.dc-hero__title {
+  margin: 0;
+  font-size: 1.625rem;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
 }
 
 .dc-lede {
   margin: 0;
-  max-width: 60rem;
+  max-width: 64rem;
+  color: var(--marrow-muted);
 }
 
 .dc-banner {
   margin: 0;
-  padding: 0.6rem 0.8rem;
+  max-width: 64rem;
+  padding: 0.5rem 0.75rem;
   border: 1px solid var(--marrow-border);
-  border-left-width: 4px;
+  border-left-width: 3px;
   border-radius: var(--marrow-radius);
-  background: var(--marrow-surface);
+  background: var(--marrow-card-bg);
+  font-size: 0.875rem;
 }
 
 .dc-banner--recorded {
   border-left-color: var(--marrow-attention);
-  background: var(--marrow-attention-bg);
 }
 
 .dc-banner--local {
@@ -69,72 +351,34 @@ body {
 }
 
 .dc-banner--problem {
-  border-left-color: var(--marrow-danger);
+  border-color: var(--marrow-danger);
   background: var(--marrow-danger-bg);
 }
 
-.dc-nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 1.25rem;
+/* Outside the task list's intro, the problem banner lines up with the page column. */
+.dc-header > .dc-banner--problem {
+  box-sizing: border-box;
+  width: calc(100% - 2rem);
+  max-width: var(--dc-max);
+  margin: 0.25rem auto 0.75rem;
 }
 
-.dc-nav a {
-  color: var(--marrow-accent);
-  font-weight: 600;
-}
-
-.dc-nav a[aria-current='page'] {
-  color: var(--marrow-text);
-  text-decoration-thickness: 3px;
-}
-
-.dc-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.dc-presets {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.dc-presets__label {
-  font-weight: 600;
-}
-
-.dc-presets__note {
-  font-weight: 400;
-  font-size: 0.875rem;
-}
-
-.dc-reset {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+.dc-main {
+  max-width: var(--dc-max);
+  margin: 0 auto;
+  padding: 1.25rem 1rem 4rem;
 }
 
 .dc-main:focus {
   outline: none;
 }
 
-/* Check reasons hold the command's real output and the file lists, line by line. */
-.dc-app .marrow-check__reason {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font-family: var(--marrow-mono);
-  font-size: 0.8125rem;
-  line-height: 1.45;
-}
+/* Evidence the agent gives: what it says it ran, as it says it. */
 
 .dc-report {
   display: grid;
   gap: 0.5rem;
+  min-width: 0;
 }
 
 .dc-report p {
@@ -147,18 +391,20 @@ body {
 
 .dc-report__facts {
   display: grid;
-  gap: 0.35rem;
+  gap: 0.25rem;
   margin: 0;
 }
 
 .dc-report__facts div {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   gap: 0.5rem;
 }
 
 .dc-report__facts dt {
   color: var(--marrow-muted);
+  font-size: 0.875rem;
 }
 
 .dc-report__facts dt::after {
@@ -167,10 +413,22 @@ body {
 
 .dc-report__facts dd {
   margin: 0;
+  min-width: 0;
+}
+
+.dc-report__facts dd > code {
+  padding: 0.05rem 0.4rem;
+  border: 1px solid var(--marrow-border);
+  border-radius: var(--marrow-radius);
+  background: var(--marrow-code-bg);
 }
 
 .dc-report__output {
   flex-direction: column;
+}
+
+.dc-report__output dd {
+  width: 100%;
 }
 
 .dc-report pre {
@@ -178,24 +436,45 @@ body {
   padding: 0.5rem 0.75rem;
   max-height: 16rem;
   overflow: auto;
-  background: var(--marrow-surface);
+  background: var(--marrow-code-bg);
+  color: var(--marrow-code-text);
   border: 1px solid var(--marrow-border);
   border-radius: var(--marrow-radius);
   font-size: 0.8125rem;
 }
 
 .dc-report__files {
+  display: grid;
+  gap: 0.125rem;
   margin: 0;
-  padding-left: 1.25rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--marrow-border);
+  border-radius: var(--marrow-radius);
+  background: var(--marrow-code-bg);
+  list-style: none;
 }
 
 .dc-report__trust {
   color: var(--marrow-muted);
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
 }
 
+/* Write a task */
+
 .dc-new-task {
-  max-width: 44rem;
+  display: grid;
+  gap: 0.75rem;
+  max-width: 48rem;
+}
+
+.dc-new-task h2 {
+  margin: 0;
+  font-size: var(--marrow-title-size);
+}
+
+.dc-new-task > p {
+  margin: 0;
+  color: var(--marrow-muted);
 }
 
 .dc-form {
@@ -209,20 +488,36 @@ body {
   width: 100%;
   box-sizing: border-box;
   font: inherit;
+  min-height: 2.5rem;
   padding: 0.4rem 0.5rem;
   border: 1px solid var(--marrow-control-border);
   border-radius: var(--marrow-radius);
+  background: var(--marrow-code-bg);
+  color: var(--marrow-text);
+}
+
+.dc-form input:not(.dc-input--prose),
+.dc-form textarea {
+  font-family: var(--marrow-mono);
+  font-size: 0.875rem;
 }
 
 .dc-form button[type='submit'] {
   justify-self: start;
   font: inherit;
-  font-weight: 600;
+  font-weight: 700;
+  min-height: 2.5rem;
   padding: 0.5rem 1rem;
   color: var(--marrow-accent-text);
   background: var(--marrow-accent);
   border: 0;
   border-radius: var(--marrow-radius);
+  cursor: pointer;
+}
+
+.dc-form button[type='submit']:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
 }
 
 .dc-criteria {
@@ -230,16 +525,17 @@ body {
   gap: 0.75rem;
   margin: 0;
   padding: 0.75rem 1rem 1rem;
-  border: 1px solid var(--marrow-control-border);
+  border: 1px solid var(--marrow-border);
   border-radius: var(--marrow-radius);
+  background: var(--marrow-card-bg);
 }
 
 .dc-criteria legend {
-  font-weight: 600;
+  font-weight: 700;
   padding: 0 0.25rem;
 }
 
-.dc-criteria > .marrow-button {
+.dc-criteria > .dc-add {
   justify-self: start;
 }
 
@@ -263,9 +559,35 @@ body {
 .dc-hint {
   margin: 0.25rem 0 0;
   color: var(--marrow-muted);
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
 }
 
 .dc-problem {
   color: var(--marrow-danger);
+}
+
+@media (max-width: 40rem) {
+  .dc-bar {
+    gap: 0.25rem 1rem;
+  }
+
+  .dc-mode {
+    margin-left: 0;
+  }
+
+  .dc-nav a {
+    padding: 0 0.5rem;
+  }
+
+  .dc-hero__title {
+    font-size: 1.375rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .dc-nav a,
+  .dc-preset,
+  .dc-button {
+    transition: background-color 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+  }
 }

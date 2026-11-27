@@ -111,7 +111,12 @@ export function ClaimRow({
                 <strong className="marrow-check__result">
                   {result.passed ? labels.checkPassed : labels.checkFailed}
                 </strong>
-                {result.reason && <span className="marrow-check__reason">. {result.reason}</span>}
+                {result.reason && (
+                  <span className="marrow-check__reason">
+                    <span className="marrow-visually-hidden">. </span>
+                    {result.reason}
+                  </span>
+                )}
               </li>
             ))}
             {missingChecks.map((name) => (

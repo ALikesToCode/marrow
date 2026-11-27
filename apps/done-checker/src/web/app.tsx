@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import {
+  ACTING_AS_DISCLAIMER,
   ApiError,
   JobDetail,
   JobList,
@@ -95,33 +96,51 @@ export function App() {
         <a className="dc-skip" href="#main">
           Skip to the content
         </a>
-        <header className="dc-header">
-          <p className="dc-brand">Marrow · Done-checker</p>
-          <h1>Check a coding agent’s “done” before you sign it off</h1>
-          <p className="dc-lede">
-            You write the task: what to change, the test and build commands, and the files the change must touch. The coding agent
-            claims each criterion is met. The checks do not take its word: they clone the agent’s committed work, run your commands in
-            the clone and read the change themselves, and reject any claim the results contradict. Every claim that survives waits for you to accept or return
-            it, with a reason. The agent can submit claims but cannot record a verdict.
-          </p>
-          <ModeBanner about={about} />
-          <nav className="dc-nav" aria-label="Done-checker">
-            <NavLink href="/" current={route.name === 'tasks'}>
-              Tasks
-            </NavLink>
-            <NavLink href="/review" current={route.name === 'review'}>
-              Review queue
-            </NavLink>
-            {local && (
-              <NavLink href="/new" current={route.name === 'new'}>
-                Write a task
-              </NavLink>
-            )}
-          </nav>
-          <div className="dc-toolbar">
+        <section className="dc-demo" aria-labelledby="dc-demo-title">
+          <div className="dc-demo__inner">
+            <p id="dc-demo-title" className="dc-demo__tag">
+              <span>Demo controls</span>
+            </p>
             <PresetBar store={actingAs} />
             {about.status === 'ok' && about.about.demo && <ResetButton local={local} />}
           </div>
+        </section>
+        <header className="dc-header">
+          <div className="dc-bar">
+            <h1 className="dc-brand">
+              <a href="/">
+                <span className="dc-brand__on">marrow /</span> done-checker
+              </a>
+            </h1>
+            <nav className="dc-nav" aria-label="Done-checker">
+              <NavLink href="/" current={route.name === 'tasks'}>
+                Tasks
+              </NavLink>
+              <NavLink href="/review" current={route.name === 'review'}>
+                Review queue
+              </NavLink>
+              {local && (
+                <NavLink href="/new" current={route.name === 'new'}>
+                  Write a task
+                </NavLink>
+              )}
+            </nav>
+            {route.name !== 'tasks' && <ModeChip about={about} />}
+          </div>
+          {route.name === 'tasks' ? (
+            <div className="dc-hero">
+              <p className="dc-hero__title">Check a coding agent’s “done” before you sign it off</p>
+              <p className="dc-lede">
+                You write the task: what to change, the test and build commands, and the files the change must touch. The coding agent
+                claims each criterion is met. The checks do not take its word: they clone the agent’s committed work, run your commands
+                in the clone and read the change themselves, and reject any claim the results contradict. Every claim that survives
+                waits for you to accept or return it, with a reason. The agent can submit claims but cannot record a verdict.
+              </p>
+              <ModeBanner about={about} />
+            </div>
+          ) : (
+            about.status === 'error' && <ModeBanner about={about} />
+          )}
         </header>
         <main id="main" tabIndex={-1} className="dc-main">
           {route.name === 'tasks' && <JobList client={client} />}
@@ -163,6 +182,18 @@ function NavLink({ href, current, children }: { href: string; current: boolean; 
   );
 }
 
+/** The mode in a few words, for pages other than the task list, which shows it in full. */
+function ModeChip({ about }: { about: AboutState }) {
+  if (about.status !== 'ok') return null;
+  const recorded = about.about.mode === 'recorded';
+  return (
+    <p className={`dc-mode ${recorded ? 'dc-mode--recorded' : 'dc-mode--local'}`}>
+      <span className="dc-mode__dot" aria-hidden="true" />
+      {recorded ? 'Hosted demo, recorded results' : 'Local version, live runs'}
+    </p>
+  );
+}
+
 function ModeBanner({ about }: { about: AboutState }) {
   if (about.status === 'loading') return null;
   if (about.status === 'error') {
@@ -182,24 +213,30 @@ function ModeBanner({ about }: { about: AboutState }) {
 
 function PresetBar({ store }: { store: ActingAsStore }) {
   const { actingAs: current, setActingAs } = useActingAs(store);
+  const noteId = useId();
   return (
-    <div className="dc-presets" role="group" aria-label="Act as">
+    <div className="dc-presets" role="group" aria-label="Act as" aria-describedby={noteId}>
       <span className="dc-presets__label">Act as:</span>
-      {PRESETS.map((preset) => {
-        const pressed = current.identity === preset.identity && current.role === preset.role;
-        return (
-          <button
-            key={preset.role}
-            type="button"
-            className="marrow-button"
-            aria-pressed={pressed}
-            onClick={() => setActingAs({ identity: preset.identity, role: preset.role })}
-          >
-            {preset.label}
-            <span className="dc-presets__note"> ({preset.note})</span>
-          </button>
-        );
-      })}
+      <span className="dc-presets__options">
+        {PRESETS.map((preset) => {
+          const pressed = current.identity === preset.identity && current.role === preset.role;
+          return (
+            <button
+              key={preset.role}
+              type="button"
+              className="dc-preset"
+              aria-pressed={pressed}
+              onClick={() => setActingAs({ identity: preset.identity, role: preset.role })}
+            >
+              {preset.label}
+              <span className="dc-presets__note"> ({preset.note})</span>
+            </button>
+          );
+        })}
+      </span>
+      <p id={noteId} className="dc-presets__disclaimer">
+        {ACTING_AS_DISCLAIMER}
+      </p>
     </div>
   );
 }
@@ -226,7 +263,7 @@ function ResetButton({ local }: { local: boolean }) {
 
   return (
     <div className="dc-reset">
-      <button type="button" className="marrow-button" onClick={reset} disabled={state === 'busy'}>
+      <button type="button" className="dc-button" onClick={reset} disabled={state === 'busy'}>
         {state === 'busy' ? 'Resetting…' : 'Reset the sample tasks'}
       </button>
       {state === 'failed' && (

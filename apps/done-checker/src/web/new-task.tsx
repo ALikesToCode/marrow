@@ -101,7 +101,13 @@ export function NewTask({ client, onCreated }: { client: ApiClient; onCreated: (
       <form onSubmit={submit} className="dc-form">
         <div className="marrow-field">
           <label htmlFor={`${formId}-name`}>Title</label>
-          <input id={`${formId}-name`} required value={title} onChange={(e) => setTitle(e.target.value)} />
+          <input
+            id={`${formId}-name`}
+            className="dc-input--prose"
+            required
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
         </div>
         {FIELDS.map((field) => {
           const id = `${formId}-${field.name}`;
@@ -136,6 +142,7 @@ export function NewTask({ client, onCreated }: { client: ApiClient; onCreated: (
                   <label htmlFor={`${id}-wording`}>Criterion {index + 1}</label>
                   <input
                     id={`${id}-wording`}
+                    className="dc-input--prose"
                     required
                     value={row.wording}
                     onChange={(e) => updateCriterion(row.key, { wording: e.target.value })}
@@ -167,7 +174,7 @@ export function NewTask({ client, onCreated }: { client: ApiClient; onCreated: (
               </div>
             );
           })}
-          <button type="button" className="marrow-button" onClick={addCriterion}>
+          <button type="button" className="marrow-button dc-add" onClick={addCriterion}>
             Add a criterion
           </button>
         </fieldset>
