@@ -94,6 +94,29 @@ describe('ReviewQueue', () => {
     expect(screen.getByRole('group', { name: 'Acting as' })).toBeDefined();
   });
 
+  it('leaves out a done job, even one whose log still holds a claim awaiting review', async () => {
+    // Logs stored before the server took one claim at a time per criterion can hold such a claim.
+    const base = doneJob();
+    const [outline] = base.criteria;
+    if (!outline) throw new Error('missing criterion');
+    const leftover: JobState = {
+      ...base,
+      criteria: [
+        {
+          ...outline,
+          claims: [
+            ...outline.claims,
+            claim({ id: 'clm-outline-2', criterionId: outline.id, criterionWording: outline.wording }),
+          ],
+        },
+      ],
+    };
+    const { client, store } = setup(() => [leftover, draftJob()]);
+    render(<ReviewQueue client={client} actingAsStore={store} allowedRoles={['reviewer']} />);
+    expect(await screen.findByText('Nothing to review.')).toBeDefined();
+    expect(screen.queryByText('Sample training module')).toBeNull();
+  });
+
   it('counts several awaiting claims on one job', async () => {
     const base = reportJob();
     const [first] = base.criteria;

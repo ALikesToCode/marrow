@@ -16,10 +16,14 @@ export function criterionStatus(criterion: Criterion): CriterionStatus {
   return 'no_claim';
 }
 
-/** Jobs with at least one claim awaiting review, each with those claims. */
+/**
+ * Jobs with at least one claim awaiting review, each with those claims. A done job is left out:
+ * it takes no more verdicts, so nothing on it can be reviewed.
+ */
 export function buildReviewQueue(jobs: readonly JobState[]): ReviewQueueEntry[] {
   const entries: ReviewQueueEntry[] = [];
   for (const job of jobs) {
+    if (job.status === 'done') continue;
     const awaiting = job.criteria.flatMap((criterion) =>
       criterion.claims
         .filter((claim) => claim.status === 'awaiting_review')
