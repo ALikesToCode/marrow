@@ -1,5 +1,5 @@
 {
-  "note": "Invented sample jobs. See README.md.",
+  "note": "Invented sample jobs. See README.md. Each criterion's rule is set by the officer who wrote the checklist: the evidence kind it takes, and the params the checks read.",
   "jobs": [
     {
       "id": "job-module-3",
@@ -7,12 +7,18 @@
       "deliverable": "deliverables/module-3-classroom-assessment.md",
       "deliverableCode": "D-014",
       "dueDate": "2026-10-15",
+      "createdBy": "officer-1",
       "criteria": [
-        { "id": "m3-objectives", "wording": "The module states at least three learning objectives that a teacher can be observed doing." },
-        { "id": "m3-duration", "wording": "The session plan adds up to 180 minutes." },
-        { "id": "m3-assessment", "wording": "The module includes an assessment task with a stated pass condition." },
-        { "id": "m3-languages", "wording": "Materials are provided in English and Hindi." },
-        { "id": "m3-trial", "wording": "The module was trialled with at least 30 teachers and the report says what changed as a result." }
+        { "id": "m3-objectives", "wording": "The module states at least three learning objectives that a teacher can be observed doing.",
+          "rule": { "evidenceKind": "quoted-passage", "params": {} } },
+        { "id": "m3-duration", "wording": "The session plan adds up to 180 minutes.",
+          "rule": { "evidenceKind": "figure-sum", "params": {} } },
+        { "id": "m3-assessment", "wording": "The module includes an assessment task with a stated pass condition.",
+          "rule": { "evidenceKind": "quoted-passage", "params": {} } },
+        { "id": "m3-languages", "wording": "Materials are provided in English and Hindi.",
+          "rule": { "evidenceKind": "quoted-passage", "params": {} } },
+        { "id": "m3-trial", "wording": "The module was trialled with at least 30 teachers and the report says what changed as a result.",
+          "rule": { "evidenceKind": "quoted-passage", "params": {} } }
       ]
     },
     {
@@ -21,12 +27,18 @@
       "deliverable": "deliverables/monthly-report-october.md",
       "deliverableCode": "D-021",
       "dueDate": "2026-11-05",
+      "createdBy": "officer-1",
       "criteria": [
-        { "id": "oct-ontime", "wording": "The report was submitted on or before the due date." },
-        { "id": "oct-totals", "wording": "The district figures add up to the stated total of teachers trained." },
-        { "id": "oct-target", "wording": "The report compares teachers trained with the monthly target." },
-        { "id": "oct-spend", "wording": "The report includes a section on expenditure against budget." },
-        { "id": "oct-risks", "wording": "Each issue listed has a dated action." }
+        { "id": "oct-ontime", "wording": "The report was submitted on or before the due date.",
+          "rule": { "evidenceKind": "date-not-after", "params": {} } },
+        { "id": "oct-totals", "wording": "The district figures add up to the stated total of teachers trained.",
+          "rule": { "evidenceKind": "figure-sum", "params": {} } },
+        { "id": "oct-target", "wording": "The report compares teachers trained with the monthly target.",
+          "rule": { "evidenceKind": "quoted-passage", "params": {} } },
+        { "id": "oct-spend", "wording": "The report includes a section on expenditure against budget.",
+          "rule": { "evidenceKind": "quoted-passage", "params": {} } },
+        { "id": "oct-risks", "wording": "Each issue listed has a dated action.",
+          "rule": { "evidenceKind": "quoted-passage", "params": {} } }
       ]
     },
     {
@@ -35,10 +47,14 @@
       "deliverable": "deliverables/school-visit-summary.md",
       "deliverableCode": "D-023",
       "dueDate": "2026-11-10",
+      "createdBy": "officer-1",
       "criteria": [
-        { "id": "vis-count", "wording": "The summary covers at least 10 school visits." },
-        { "id": "vis-method", "wording": "The summary says how schools were chosen." },
-        { "id": "vis-recs", "wording": "The recommendations follow from what was observed." }
+        { "id": "vis-count", "wording": "The summary covers at least 10 school visits.",
+          "rule": { "evidenceKind": "quoted-passage", "params": {} } },
+        { "id": "vis-method", "wording": "The summary says how schools were chosen.",
+          "rule": { "evidenceKind": "quoted-passage", "params": {} } },
+        { "id": "vis-recs", "wording": "The recommendations follow from what was observed.",
+          "rule": { "evidenceKind": "quoted-passage", "params": {} } }
       ]
     }
   ]

@@ -8,9 +8,14 @@ and every number are made up for the demo. No real programme document or persona
 | `deliverables/module-3-classroom-assessment.md` | A training module that meets its checklist |
 | `deliverables/monthly-report-october.md` | A monthly report with two gaps for the checks to catch |
 | `deliverables/school-visit-summary.md` | A visit summary with one criterion a person must judge |
-| `jobs.json` | The task spec and acceptance criteria for each deliverable |
-| `agent-script.json` | What the scripted demo agent claims for each criterion, including false claims |
+| `jobs.json` | The task spec, the officer who wrote it, and each acceptance criterion with its rule |
+| `agent-script.json` | The evidence the scripted demo agent gives for each criterion, including false claims |
 | `seed-claims.json` | One earlier, rejected attempt that is already on record when the demo starts |
+
+Each criterion in `jobs.json` has a rule, as the officer who wrote the checklist set it: the
+evidence kind the criterion takes, and the params the checks read. The agent's claims carry no
+evidence kind; the scripted agent claims with the kind the rule names, and the server refuses any
+other kind.
 
 `agent-script.json` marks each claim with what should happen to it (`expect`), so the tests can
 check that the false claims are rejected and the honest ones reach the review queue.

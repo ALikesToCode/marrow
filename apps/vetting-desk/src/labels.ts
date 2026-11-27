@@ -31,10 +31,13 @@ export const OFFICER_WORDING: Readonly<Record<string, string>> = {
   'field.deliverableCode': 'Deliverable code',
   'field.dueDate': 'Due date',
 
+  ruleAnyEvidenceKind: 'None, so every claim on this item is turned away',
+
   'evidenceKind.quoted-passage': 'Quoted passage',
   'evidenceKind.figure-sum': 'Figures and their total',
   'evidenceKind.date-not-after': 'Date against the due date',
 
+  'check.criterion-has-rule': 'The item has a rule for this evidence',
   'check.cites-job-deliverable': 'Cites the deliverable in the job spec',
   'check.quote-in-deliverable': 'Quote is in the deliverable',
   'check.section-exists': 'Section exists',

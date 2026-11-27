@@ -2,6 +2,7 @@ import type { AppDefinition } from '@marrow/core';
 import { dateMatchesQuote, onOrBeforeDueDate } from './checks/date-checks';
 import { citesJobDeliverable, quoteInDeliverable } from './checks/deliverable-checks';
 import { figuresAddUp, figuresMatchTable, sectionExists, totalIsQuoted } from './checks/figure-checks';
+import { criterionHasRule } from './checks/rule';
 import { OFFICER_WORDING } from './labels';
 import { ScriptedVettingAgent } from './runner';
 import { AGENT_SCRIPT, SAMPLE_JOBS } from './sample';
@@ -20,15 +21,17 @@ export const vettingDesk: AppDefinition = {
     { name: 'dueDate', type: 'date', required: true },
   ],
 
-  // Scripted demo agent: claims each criterion with quotes from sample/agent-script.json.
+  // Scripted demo agent: claims each criterion with the evidence kind its rule names and the
+  // evidence in sample/agent-script.json.
   agentRunner: new ScriptedVettingAgent(AGENT_SCRIPT, SAMPLE_JOBS),
   agentIdentity: AGENT_IDENTITY,
 
+  // The officer gives each criterion a rule: one of these kinds, and where the checks look.
   // Checks can only reject. A claim that passes them all waits for the officer.
   evidenceKinds: {
-    'quoted-passage': [citesJobDeliverable, quoteInDeliverable],
-    'figure-sum': [citesJobDeliverable, sectionExists, figuresMatchTable, quoteInDeliverable, totalIsQuoted, figuresAddUp],
-    'date-not-after': [citesJobDeliverable, quoteInDeliverable, dateMatchesQuote, onOrBeforeDueDate],
+    'quoted-passage': [criterionHasRule, citesJobDeliverable, quoteInDeliverable],
+    'figure-sum': [criterionHasRule, citesJobDeliverable, sectionExists, figuresMatchTable, quoteInDeliverable, totalIsQuoted, figuresAddUp],
+    'date-not-after': [criterionHasRule, citesJobDeliverable, quoteInDeliverable, dateMatchesQuote, onOrBeforeDueDate],
   },
 
   // Only an officer decides, never on their own claim. The agent's identity always acts with the

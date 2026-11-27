@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { AGENT_IDENTITY, vettingDesk } from '../src/app';
 import { SAMPLE_FILES } from '../src/generated/sample-files';
 import { AGENT_SCRIPT, SAMPLE_JOBS, SEEDED_CLAIMS, deliverableText } from '../src/sample';
 
@@ -28,6 +29,21 @@ describe('the bundled sample data', () => {
   it('scripts every sample criterion exactly once, and nothing else', () => {
     const criteria = SAMPLE_JOBS.flatMap((job) => job.criteria.map((criterion) => criterion.id)).sort();
     expect(AGENT_SCRIPT.map((entry) => entry.criterionId).sort()).toEqual(criteria);
+  });
+
+  it('gives every sample criterion a rule with an evidence kind the app registers', () => {
+    for (const job of SAMPLE_JOBS) {
+      for (const criterion of job.criteria) {
+        expect(Object.keys(vettingDesk.evidenceKinds), criterion.id).toContain(criterion.rule.evidenceKind);
+      }
+    }
+  });
+
+  it('names an officer, never the agent, as the author of each sample checklist', () => {
+    for (const job of SAMPLE_JOBS) {
+      expect(job.createdBy.trim().toLowerCase(), job.id).not.toBe(AGENT_IDENTITY);
+      expect(job.createdBy, job.id).toMatch(/^officer-/);
+    }
   });
 
   it('seeds only claims for criteria of the job they name', () => {

@@ -1,3 +1,4 @@
+import type { CriterionRule } from '@marrow/core';
 import { SAMPLE_FILES } from './generated/sample-files';
 
 /**
@@ -11,18 +12,22 @@ export interface SampleJob {
   deliverable: string;
   deliverableCode: string;
   dueDate: string;
-  criteria: Array<{ id: string; wording: string }>;
+  /** The officer named as the author of the checklist. Never the agent. */
+  createdBy: string;
+  /** Each criterion's rule: the evidence kind it takes and the params the checks read. */
+  criteria: Array<{ id: string; wording: string; rule: CriterionRule }>;
 }
 
 /** What should happen to a scripted claim: every check passes, a check rejects it, or no claim. */
 export type Expectation = 'review' | 'rejected' | 'no-claim';
 
-/** One scripted claim: the evidence kind and payload the agent submits for a criterion. */
+/**
+ * One scripted claim: the evidence fields the agent submits for a criterion. The evidence kind is
+ * not in the script: the agent claims with the kind the criterion's rule names.
+ */
 export interface ScriptedClaim {
   criterionId: string;
-  /** null when the agent makes no claim for this criterion. */
-  evidenceKind: string | null;
-  /** The evidence fields from the script, without the bookkeeping fields. */
+  /** The evidence fields from the script, without the bookkeeping fields. Empty for "no-claim". */
   payload: Record<string, unknown>;
   expect: Expectation;
   why: string | null;
@@ -33,7 +38,7 @@ export interface SeededClaim extends ScriptedClaim {
   jobId: string;
 }
 
-const BOOKKEEPING = new Set(['criterionId', 'jobId', 'kind', 'expect', 'why']);
+const BOOKKEEPING = new Set(['criterionId', 'jobId', 'expect', 'why']);
 
 function readJson(name: string): Record<string, unknown> {
   const text = SAMPLE_FILES[name];
@@ -65,11 +70,32 @@ function parseJob(value: unknown, where: string): SampleJob {
     deliverable: text(value['deliverable'], `${where}.deliverable`),
     deliverableCode: text(value['deliverableCode'], `${where}.deliverableCode`),
     dueDate: text(value['dueDate'], `${where}.dueDate`),
+    createdBy: text(value['createdBy'], `${where}.createdBy`),
     criteria: list(value['criteria'], `${where}.criteria`).map((criterion, i) => {
       const at = `${where}.criteria[${i}]`;
       if (!isRecord(criterion)) throw new Error(`${at} must be an object.`);
-      return { id: text(criterion['id'], `${at}.id`), wording: text(criterion['wording'], `${at}.wording`) };
+      return {
+        id: text(criterion['id'], `${at}.id`),
+        wording: text(criterion['wording'], `${at}.wording`),
+        rule: parseRule(criterion['rule'], `${at}.rule`),
+      };
     }),
+  };
+}
+
+/** Every sample criterion has a rule: the officer, not the agent, says what evidence proves it. */
+function parseRule(value: unknown, where: string): CriterionRule {
+  if (!isRecord(value)) throw new Error(`${where} must be an object with an evidenceKind and params.`);
+  const params = value['params'];
+  if (!isRecord(params)) throw new Error(`${where}.params must be an object.`);
+  for (const [name, param] of Object.entries(params)) {
+    if (typeof param !== 'string' && typeof param !== 'number' && typeof param !== 'boolean') {
+      throw new Error(`${where}.params.${name} must be a string, a number or true or false.`);
+    }
+  }
+  return {
+    evidenceKind: text(value['evidenceKind'], `${where}.evidenceKind`),
+    params: params as Record<string, string | number | boolean>,
   };
 }
 
@@ -79,17 +105,18 @@ function parseClaim(value: unknown, where: string): ScriptedClaim {
   if (expect !== 'review' && expect !== 'rejected' && expect !== 'no-claim') {
     throw new Error(`${where}.expect must be "review", "rejected" or "no-claim".`);
   }
-  const kind = value['kind'];
-  if (expect === 'no-claim' ? kind !== undefined : typeof kind !== 'string') {
-    throw new Error(`${where}.kind must be set for a claim and absent for "no-claim".`);
+  if (Object.hasOwn(value, 'kind')) {
+    throw new Error(`${where}.kind must not be set: the agent claims with the evidence kind the criterion's rule names.`);
   }
   const payload: Record<string, unknown> = {};
   for (const [key, field] of Object.entries(value)) {
     if (!BOOKKEEPING.has(key)) payload[key] = field;
   }
+  if ((expect === 'no-claim') !== (Object.keys(payload).length === 0)) {
+    throw new Error(`${where} must give evidence fields for a claim, and none for "no-claim".`);
+  }
   return {
     criterionId: text(value['criterionId'], `${where}.criterionId`),
-    evidenceKind: typeof kind === 'string' ? kind : null,
     payload,
     expect,
     why: typeof value['why'] === 'string' ? value['why'] : null,

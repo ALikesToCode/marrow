@@ -91,7 +91,9 @@ function expectOutcome(job: JobState, entry: ScriptedClaim, rejections: Record<s
     return;
   }
   expect(claim?.submitterIdentity, entry.criterionId).toBe(AGENT_IDENTITY);
-  expect(claim?.evidence.evidenceKind, entry.criterionId).toBe(entry.evidenceKind);
+  // The agent claims with the evidence kind the officer's rule names.
+  expect(c.rule?.evidenceKind, entry.criterionId).toBeTypeOf('string');
+  expect(claim?.evidence.evidenceKind, entry.criterionId).toBe(c.rule?.evidenceKind);
   if (entry.expect === 'review') {
     expect(claim?.status, entry.criterionId).toBe('awaiting_review');
     expect(claim?.checkResults.every((result) => result.passed), entry.criterionId).toBe(true);
@@ -116,6 +118,78 @@ describe('the vetting desk API, end to end on memory storage', () => {
     const module3 = await getJob(app, 'job-module-3');
     expect(module3.status).toBe('in_review');
     for (const seeded of SEEDED_CLAIMS) expectOutcome(module3, seeded, SEED_REJECTIONS);
+  });
+
+  it('seeds each job as written by an officer, never the agent, with every criterion bound to its rule', async () => {
+    const app = await demoApi();
+    for (const sample of SAMPLE_JOBS) {
+      const job = await getJob(app, sample.id);
+      expect(job.createdBy, sample.id).toBe(sample.createdBy);
+      expect(job.createdBy, sample.id).not.toBe(AGENT_IDENTITY);
+      expect(job.criteria.map(({ id, rule }) => ({ id, rule })), sample.id).toEqual(
+        sample.criteria.map(({ id, rule }) => ({ id, rule })),
+      );
+    }
+  });
+
+  it('refuses a claim whose evidence kind is not the one the rule names', async () => {
+    const app = await demoApi();
+    const october = await getJob(app, 'job-october-report');
+    const totals = criterion(october, 'oct-totals');
+    // A quote of the stated total, which would skip the check that the figures add up.
+    const refused = await call(app, 'POST', '/api/jobs/job-october-report/claims', {
+      as: AGENT,
+      body: {
+        criterionId: totals.id,
+        criterionWording: totals.wording,
+        evidence: {
+          evidenceKind: 'quoted-passage',
+          payload: { deliverable: 'deliverables/monthly-report-october.md', quote: 'A total of 365 teachers were trained in October' },
+        },
+      },
+    });
+    expect([refused.status, refused.body.error.code]).toEqual([400, 'EVIDENCE_KIND_NOT_ALLOWED']);
+    expect(criterion(await getJob(app, 'job-october-report'), 'oct-totals').claims).toEqual([]);
+  });
+
+  it('turns away every claim on a criterion created with no rule', async () => {
+    const app = await demoApi();
+    const october = SAMPLE_JOBS.find((job) => job.id === 'job-october-report')!;
+    const created = await call(app, 'POST', '/api/jobs', {
+      as: OFFICER,
+      body: {
+        spec: {
+          title: 'The October report, with plain wordings and no rules',
+          fields: { deliverable: october.deliverable, deliverableCode: october.deliverableCode, dueDate: october.dueDate },
+        },
+        criteria: october.criteria.map((c) => c.wording),
+      },
+    });
+    expect(created.status).toBe(201);
+    const job = await getJob(app, created.body.jobId);
+    const totals = job.criteria[1]!;
+    expect(totals.rule).toBeNull();
+
+    const submitted = await call(app, 'POST', `/api/jobs/${job.id}/claims`, {
+      as: AGENT,
+      body: {
+        criterionId: totals.id,
+        criterionWording: totals.wording,
+        evidence: {
+          evidenceKind: 'quoted-passage',
+          payload: { deliverable: october.deliverable, quote: 'A total of 365 teachers were trained in October' },
+        },
+      },
+    });
+    expect(submitted.status, JSON.stringify(submitted.body)).toBe(201);
+    expect(submitted.body.claimStatus).toBe('rejected_by_check');
+    const claim = latest(criterion(await getJob(app, job.id), totals.id))!;
+    expect(claim.checkResults.filter((result) => !result.passed).map((result) => result.checkName)).toEqual(['criterion-has-rule']);
+
+    // The scripted agent claims only with the kind a rule names, so it has nothing to claim here.
+    const run = await call(app, 'POST', `/api/jobs/${job.id}/runs`, { as: OFFICER });
+    expect(run.body.error.code).toBe('AGENT_RUN_ERROR');
+    expect(run.body.error.message).toMatch(/none of the criteria it knows has a rule/);
   });
 
   it('runs the agent on every seeded job, and each claim ends as agent-script.json expects', async () => {
@@ -233,7 +307,7 @@ describe('the vetting desk API, end to end on memory storage', () => {
     expect(accepted.status).toBe(200);
   });
 
-  it('runs the agent on a job created by hand, reading the due date from its spec', async () => {
+  it('runs the agent on a job created by hand with rules, reading the due date from its spec', async () => {
     const app = await demoApi();
     const october = SAMPLE_JOBS.find((job) => job.id === 'job-october-report')!;
     const created = await call(app, 'POST', '/api/jobs', {
@@ -243,7 +317,7 @@ describe('the vetting desk API, end to end on memory storage', () => {
           title: 'Vet the October report against an earlier due date',
           fields: { deliverable: october.deliverable, deliverableCode: october.deliverableCode, dueDate: '2026-11-03' },
         },
-        criteria: october.criteria.map((c) => c.wording),
+        criteria: october.criteria.map(({ wording, rule }) => ({ wording, rule })),
       },
     });
     expect(created.status).toBe(201);

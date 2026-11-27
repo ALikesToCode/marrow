@@ -64,7 +64,7 @@ It also checks that the agent's identity can never record a verdict.
 | File | What it holds |
 | --- | --- |
 | `src/app.ts` | The whole app definition: spec shape, agent, evidence kinds and their checks, gate policy, wording, seed |
-| `src/checks/` | The checks. Each reads the deliverable and due date from the job spec, never from the evidence |
+| `src/checks/` | The checks. Each reads the deliverable and due date from the job spec, and the item's rule from the criterion, never from the evidence |
 | `src/document.ts` | Finding a quote, sections, table columns and dates in a deliverable; shared by checks and screens |
 | `src/runner.ts` | The scripted demo agent, which needs no model and no API key |
 | `src/seed.ts` | The sample jobs, loaded through the skeleton's seed definition |
@@ -75,13 +75,19 @@ It also checks that the agent's identity can never record a verdict.
 | `src/web/` | The web app: header, act-as switch, reset, and the evidence renderers |
 | `src/generated/sample-files.ts` | The files in `sample/`, bundled so they work on Workers too |
 
-### Evidence kinds and checks
+### Rules, evidence kinds and checks
+
+The officer who writes a checklist gives each item a rule: the evidence kind it takes, and the
+params the checks read. The server refuses a claim of any other kind (`EVIDENCE_KIND_NOT_ALLOWED`),
+so the agent cannot pick a kind with weaker checks. The scripted agent claims with the kind the
+rule names. An item created with no rule takes no claim that passes: the first check turns every
+claim on it away. The job screen shows each item's rule.
 
 | Evidence kind | Checks, in order |
 | --- | --- |
-| `quoted-passage` | cites the job's deliverable; the quote is in the deliverable |
-| `figure-sum` | cites the job's deliverable; the section exists; the figures are a whole column of its table; the quote is in the deliverable; the quote states the total; the figures add up to it |
-| `date-not-after` | cites the job's deliverable; the quote is in the deliverable; the date is the one quoted; the date is on or before the due date in the job spec |
+| `quoted-passage` | the item has a rule for this kind; cites the job's deliverable; the quote is in the deliverable |
+| `figure-sum` | the item has a rule for this kind; cites the job's deliverable; the section exists; the figures are a whole column of its table; the quote is in the deliverable; the quote states the total; the figures add up to it |
+| `date-not-after` | the item has a rule for this kind; cites the job's deliverable; the quote is in the deliverable; the date is the one quoted; the date is on or before the due date in the job spec |
 
 A quote matches when it appears in the deliverable after every run of whitespace is collapsed to
 one space, because the deliverables are hard-wrapped.
@@ -96,7 +102,8 @@ boundary.
 
 ### Seed data
 
-The jobs come from `sample/jobs.json`. The skeleton will not start unless the seed holds at least
+The jobs come from `sample/jobs.json`, each recorded as written by the invented officer `officer-1`
+and each item with its rule. The skeleton will not start unless the seed holds at least
 one claim that a check rejects, so the jobs cannot all start in draft. October and the visit
 summary start in draft. Module 3 starts with the one earlier attempt in `sample/seed-claims.json`.
 

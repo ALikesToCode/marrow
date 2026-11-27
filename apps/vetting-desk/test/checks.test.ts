@@ -1,17 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import type { Check, CheckResult, Evidence, JobState } from '@marrow/core';
+import type { Check, CheckResult, Criterion, Evidence, JobState } from '@marrow/core';
 import { dateMatchesQuote, onOrBeforeDueDate } from '../src/checks/date-checks';
 import { citesJobDeliverable, quoteInDeliverable } from '../src/checks/deliverable-checks';
 import { figuresAddUp, figuresMatchTable, sectionExists, totalIsQuoted } from '../src/checks/figure-checks';
-import { evidence, snapshotFor } from './support/fixtures';
+import { criterionHasRule } from '../src/checks/rule';
+import { evidence, sampleCriterion, snapshotFor } from './support/fixtures';
 
 const MODULE = 'job-module-3';
 const OCTOBER = 'job-october-report';
 const MODULE_FILE = 'deliverables/module-3-classroom-assessment.md';
 const OCTOBER_FILE = 'deliverables/monthly-report-october.md';
 
-async function run(check: Check, ev: Evidence, snapshot: JobState): Promise<CheckResult> {
-  return check.run(ev, snapshot, { id: 'c1', wording: 'A criterion.', rule: null, claims: [], satisfied: false, changedBy: null });
+const NO_RULE: Criterion = { id: 'c1', wording: 'A criterion.', rule: null, claims: [], satisfied: false, changedBy: null };
+
+async function run(check: Check, ev: Evidence, snapshot: JobState, criterion: Criterion = NO_RULE): Promise<CheckResult> {
+  return check.run(ev, snapshot, criterion);
 }
 
 function quoted(quote: unknown, deliverable: unknown = OCTOBER_FILE): Evidence {
@@ -33,6 +36,34 @@ const moduleDuration = {
   statedTotal: 180,
   quote: 'The module runs for 180 minutes in one sitting.',
 };
+
+describe('criterion-has-rule', () => {
+  it('passes evidence of the kind the rule names', async () => {
+    const result = await run(
+      criterionHasRule,
+      evidence('figure-sum', octoberTotals),
+      snapshotFor(OCTOBER),
+      sampleCriterion(OCTOBER, 'oct-totals'),
+    );
+    expect(result).toEqual({ checkName: 'criterion-has-rule', passed: true, reason: "This item's rule takes figure-sum evidence." });
+  });
+
+  it('rejects a claim on an item with no rule, so the agent never chooses the checks', async () => {
+    const result = await run(criterionHasRule, quoted('A total of 365 teachers were trained in October'), snapshotFor(OCTOBER));
+    expect(result.passed).toBe(false);
+    expect(result.reason).toMatch(/^This item has no rule, so nobody has said what evidence proves it/);
+  });
+
+  it('rejects evidence of another kind than the rule names', async () => {
+    const result = await run(
+      criterionHasRule,
+      quoted('A total of 365 teachers were trained in October'),
+      snapshotFor(OCTOBER),
+      sampleCriterion(OCTOBER, 'oct-totals'),
+    );
+    expect(result).toMatchObject({ passed: false, reason: "This item's rule takes figure-sum evidence, not quoted-passage." });
+  });
+});
 
 describe('cites-job-deliverable', () => {
   it('passes when the evidence cites the deliverable in the job spec', async () => {
