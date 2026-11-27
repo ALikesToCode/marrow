@@ -14,8 +14,9 @@ export const SAMPLE_DIR = fileURLToPath(new URL('../sample/', import.meta.url));
  * Builds one throwaway git repository per sample task under `root`: the sample project as the base
  * commit, tagged `base`, then the agent's change from `sample/changes/<task>/` as a second commit.
  * Author, dates, hash format and config are fixed, so every build makes the same commits, and the
- * person's own git config (signing, hooks, templates) is not used. The sample tasks store the base
- * commit's hash (sample/tasks.json); a build that makes a different base commit stops with an error.
+ * person's own git config (signing, hooks, templates) is not used. The sample tasks store the hash
+ * of the base commit and of the agent's commit (sample/tasks.json); a build that makes a different
+ * commit stops with an error.
  *
  * With `onlyIfMissing`, a repository that already exists is left alone, so work done in it (such as
  * a fix during a demo) survives a server restart.
@@ -47,6 +48,13 @@ export async function buildSampleRepos(root: string, options: { onlyIfMissing?: 
     await cp(join(SAMPLE_DIR, 'changes', task.id), dir, { recursive: true });
     await git(rootDir, dir, ['add', '--all']);
     await git(rootDir, dir, ['commit', '--quiet', '--message', `Agent change: ${task.title}`], '2026-11-20T10:00:00Z');
+    const commit = (await git(rootDir, dir, ['rev-parse', 'HEAD'])).trim();
+    if (task.commit !== commit) {
+      throw new Error(
+        `The sample agent commit for ${task.id} is ${commit}, but sample/tasks.json pins ${task.commit}. ` +
+          'If sample/project or sample/changes changed on purpose, put the new hash in sample/tasks.json and run the recorder again.',
+      );
+    }
   }
   return built;
 }

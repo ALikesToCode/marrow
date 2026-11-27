@@ -76,12 +76,27 @@ export class TempRepo {
   }
 }
 
-/** The commit every FakeExecutor clone holds. */
+/** The commit the fake tests' claims name, and so the commit their FakeExecutor clones hold. */
 export const FAKE_HEAD = 'c'.repeat(40);
+/** The base commit of the fake tests' tasks. */
+export const FAKE_BASE = 'a'.repeat(40);
+
+/**
+ * The git commands every check runs on the claimed commit before judging it. Unless a test scripts
+ * them, FakeExecutor answers them as for a commit that descends from the base.
+ */
+function commitCheckAnswer(request: CommandRequest): Partial<CommandResult> | undefined {
+  if (request.command !== 'git' || request.args === undefined) return undefined;
+  const [verb, flag] = request.args;
+  if (verb === 'cat-file' && flag === '-e') return { exitCode: 0, output: '' };
+  if (verb === 'merge-base' && flag === '--is-ancestor') return { exitCode: 0, output: '' };
+  return undefined;
+}
 
 /**
  * An executor that returns scripted results and remembers every request. Its clones make no
- * folder: each is named /fake-clones/<n>, holds FAKE_HEAD, and is listed in `clones` and `discarded`.
+ * folder: each is named /fake-clones/<n>, holds the commit it was asked for, and is listed in
+ * `clones` and `discarded`.
  */
 export class FakeExecutor implements CommandExecutor {
   readonly requests: CommandRequest[] = [];
@@ -91,7 +106,12 @@ export class FakeExecutor implements CommandExecutor {
 
   async clone(request: CloneRequest): Promise<CloneResult> {
     this.clones.push(request);
-    return { ok: true, clone: { dir: `/fake-clones/${this.clones.length}`, commit: FAKE_HEAD, source: { kind: 'live' } } };
+    return { ok: true, clone: { dir: `/fake-clones/${this.clones.length}`, commit: request.commit, source: { kind: 'live' } } };
+  }
+
+  /** The task's own commands among the requests: everything but git. */
+  get taskCommands(): CommandRequest[] {
+    return this.requests.filter((request) => request.command !== 'git');
   }
 
   async discard(clone: Clone): Promise<void> {
@@ -106,7 +126,7 @@ export class FakeExecutor implements CommandExecutor {
 
   async run(request: CommandRequest): Promise<CommandResult> {
     this.requests.push(request);
-    const scripted = this.#results.get(commandKey(request));
+    const scripted = this.#results.get(commandKey(request)) ?? commitCheckAnswer(request);
     return {
       exitCode: 0,
       timedOut: false,
@@ -128,6 +148,11 @@ export class FakeExecutor implements CommandExecutor {
 export function criterionTaking(evidenceKind: string | null): Criterion {
   const rule = evidenceKind === null ? null : { evidenceKind, params: {} };
   return { id: 'c1', wording: 'A criterion.', rule, claims: [], satisfied: false, changedBy: null };
+}
+
+/** Evidence of `kind` about `commit` (FAKE_HEAD unless given), with the rest of the payload. */
+export function evidenceAbout(kind: string, payload: Record<string, unknown> = {}, commit = FAKE_HEAD) {
+  return { evidenceKind: kind, payload: { commit, ...payload } };
 }
 
 /** A job snapshot with the given spec fields, as a check receives it. */

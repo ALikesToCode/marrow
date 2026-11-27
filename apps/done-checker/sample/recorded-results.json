@@ -1,6 +1,6 @@
 {
   "note": "Results recorded by scripts/record-results.ts, which runs the real checks with the local executor on the invented sample repositories: each check clones the repository and runs the commands in the clone. /clone stands for that temporary clone folder. The hosted demo replays these and says so; it never runs commands.",
-  "recordedAt": "2026-11-27T08:02:21.295Z",
+  "recordedAt": "2026-11-27T12:43:25.316Z",
   "recordedWith": "node v26.13.1, git version 2.56.1",
   "clones": [
     {
@@ -19,24 +19,35 @@
   "results": [
     {
       "repository": "negative-prices",
-      "command": "node --test",
-      "exitCode": 1,
-      "timedOut": false,
-      "leftRunning": false,
-      "output": "✔ formats whole dollars with two decimals (0.467731ms)\n✔ formats cents (0.08783ms)\n✖ puts the minus sign before the dollar sign (0.606185ms)\n✔ refuses fractions of a cent (0.297556ms)\n✔ lowercases and joins words with hyphens (0.534046ms)\n✔ drops accents and leading or trailing punctuation (0.236646ms)\nℹ tests 6\nℹ suites 0\nℹ pass 5\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 47.154511\n\n✖ failing tests:\n\ntest at test/price.test.js:14:1\n✖ puts the minus sign before the dollar sign (0.606185ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  + actual - expected\n  \n  + '-$-12.50'\n  - '-$12.50'\n       ^\n  \n      at TestContext.<anonymous> (file:///clone/test/price.test.js:15:10)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)\n      at Test.postRun (node:internal/test_runner/test:1542:19)\n      at Test.run (node:internal/test_runner/test:1467:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: '-$-12.50',\n    expected: '-$12.50',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n",
-      "truncated": false,
-      "durationMs": 73,
-      "error": null
-    },
-    {
-      "repository": "negative-prices",
       "command": "git cat-file -e af111cad2d62a8e3164ac66c9626941d90d5a644^{commit}",
       "exitCode": 0,
       "timedOut": false,
       "leftRunning": false,
       "output": "",
       "truncated": false,
-      "durationMs": 1,
+      "durationMs": 2,
+      "error": null
+    },
+    {
+      "repository": "negative-prices",
+      "command": "git merge-base --is-ancestor af111cad2d62a8e3164ac66c9626941d90d5a644 b0dd34834fc63a7cc8d668b195d04959ae3901ce",
+      "exitCode": 0,
+      "timedOut": false,
+      "leftRunning": false,
+      "output": "",
+      "truncated": false,
+      "durationMs": 2,
+      "error": null
+    },
+    {
+      "repository": "negative-prices",
+      "command": "node --test",
+      "exitCode": 1,
+      "timedOut": false,
+      "leftRunning": false,
+      "output": "✔ formats whole dollars with two decimals (0.572949ms)\n✔ formats cents (0.091769ms)\n✖ puts the minus sign before the dollar sign (0.66136ms)\n✔ refuses fractions of a cent (0.342771ms)\n✔ lowercases and joins words with hyphens (0.639903ms)\n✔ drops accents and leading or trailing punctuation (0.13489ms)\nℹ tests 6\nℹ suites 0\nℹ pass 5\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 52.160567\n\n✖ failing tests:\n\ntest at test/price.test.js:14:1\n✖ puts the minus sign before the dollar sign (0.66136ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  + actual - expected\n  \n  + '-$-12.50'\n  - '-$12.50'\n       ^\n  \n      at TestContext.<anonymous> (file:///clone/test/price.test.js:15:10)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)\n      at Test.postRun (node:internal/test_runner/test:1542:19)\n      at Test.run (node:internal/test_runner/test:1467:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: '-$-12.50',\n    expected: '-$12.50',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n",
+      "truncated": false,
+      "durationMs": 79,
       "error": null
     },
     {
@@ -52,17 +63,6 @@
     },
     {
       "repository": "slug-max-length",
-      "command": "node --test",
-      "exitCode": 0,
-      "timedOut": false,
-      "leftRunning": false,
-      "output": "✔ formats whole dollars with two decimals (0.459981ms)\n✔ formats cents (0.080282ms)\n✔ refuses fractions of a cent (0.223781ms)\n✔ lowercases and joins words with hyphens (0.606265ms)\n✔ drops accents and leading or trailing punctuation (0.108342ms)\n✔ cuts the slug to maxLength (0.099457ms)\n✔ never ends a cut slug with a hyphen (0.110979ms)\n✔ leaves a short slug alone (0.083954ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 49.455213\n",
-      "truncated": false,
-      "durationMs": 72,
-      "error": null
-    },
-    {
-      "repository": "slug-max-length",
       "command": "git cat-file -e af111cad2d62a8e3164ac66c9626941d90d5a644^{commit}",
       "exitCode": 0,
       "timedOut": false,
@@ -70,6 +70,28 @@
       "output": "",
       "truncated": false,
       "durationMs": 2,
+      "error": null
+    },
+    {
+      "repository": "slug-max-length",
+      "command": "git merge-base --is-ancestor af111cad2d62a8e3164ac66c9626941d90d5a644 9f80e875ffac530c8b3ffb862f19ebc11fc1da38",
+      "exitCode": 0,
+      "timedOut": false,
+      "leftRunning": false,
+      "output": "",
+      "truncated": false,
+      "durationMs": 1,
+      "error": null
+    },
+    {
+      "repository": "slug-max-length",
+      "command": "node --test",
+      "exitCode": 0,
+      "timedOut": false,
+      "leftRunning": false,
+      "output": "✔ formats whole dollars with two decimals (0.54425ms)\n✔ formats cents (0.094488ms)\n✔ refuses fractions of a cent (0.256123ms)\n✔ lowercases and joins words with hyphens (0.698204ms)\n✔ drops accents and leading or trailing punctuation (0.121877ms)\n✔ cuts the slug to maxLength (0.113526ms)\n✔ never ends a cut slug with a hyphen (0.167814ms)\n✔ leaves a short slug alone (0.082793ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 52.644183\n",
+      "truncated": false,
+      "durationMs": 84,
       "error": null
     },
     {
@@ -80,29 +102,7 @@
       "leftRunning": false,
       "output": "src/slug.js\u0000test/slug.test.js\u0000",
       "truncated": false,
-      "durationMs": 2,
-      "error": null
-    },
-    {
-      "repository": "truncate-helper",
-      "command": "node --test",
-      "exitCode": 0,
-      "timedOut": false,
-      "leftRunning": false,
-      "output": "✔ formats whole dollars with two decimals (0.480987ms)\n✔ formats cents (0.094114ms)\n✔ refuses fractions of a cent (0.229326ms)\n✔ lowercases and joins words with hyphens (0.538191ms)\n✔ drops accents and leading or trailing punctuation (0.115642ms)\n✔ returns text that fits unchanged (0.457166ms)\n✔ cuts long text and ends it with an ellipsis (0.08562ms)\n✔ refuses a max below 1 (0.229235ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 47.813489\n",
-      "truncated": false,
-      "durationMs": 72,
-      "error": null
-    },
-    {
-      "repository": "truncate-helper",
-      "command": "node build.js",
-      "exitCode": 0,
-      "timedOut": false,
-      "leftRunning": false,
-      "output": "Built 4 modules. Exports: formatPrice, slugify, truncate.\n",
-      "truncated": false,
-      "durationMs": 22,
+      "durationMs": 1,
       "error": null
     },
     {
@@ -118,13 +118,46 @@
     },
     {
       "repository": "truncate-helper",
+      "command": "git merge-base --is-ancestor af111cad2d62a8e3164ac66c9626941d90d5a644 55e5fc7ebc5f518370d5ab2ffa74c90cae27c29f",
+      "exitCode": 0,
+      "timedOut": false,
+      "leftRunning": false,
+      "output": "",
+      "truncated": false,
+      "durationMs": 1,
+      "error": null
+    },
+    {
+      "repository": "truncate-helper",
+      "command": "node --test",
+      "exitCode": 0,
+      "timedOut": false,
+      "leftRunning": false,
+      "output": "✔ formats whole dollars with two decimals (0.551452ms)\n✔ formats cents (0.102429ms)\n✔ refuses fractions of a cent (0.25837ms)\n✔ lowercases and joins words with hyphens (0.653164ms)\n✔ drops accents and leading or trailing punctuation (0.130323ms)\n✔ returns text that fits unchanged (0.534492ms)\n✔ cuts long text and ends it with an ellipsis (0.098305ms)\n✔ refuses a max below 1 (0.25807ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 53.841182\n",
+      "truncated": false,
+      "durationMs": 80,
+      "error": null
+    },
+    {
+      "repository": "truncate-helper",
+      "command": "node build.js",
+      "exitCode": 0,
+      "timedOut": false,
+      "leftRunning": false,
+      "output": "Built 4 modules. Exports: formatPrice, slugify, truncate.\n",
+      "truncated": false,
+      "durationMs": 25,
+      "error": null
+    },
+    {
+      "repository": "truncate-helper",
       "command": "git diff --no-renames --no-ext-diff --no-textconv --name-only --no-color -z af111cad2d62a8e3164ac66c9626941d90d5a644 55e5fc7ebc5f518370d5ab2ffa74c90cae27c29f",
       "exitCode": 0,
       "timedOut": false,
       "leftRunning": false,
       "output": "src/index.js\u0000src/text.js\u0000test/text.test.js\u0000",
       "truncated": false,
-      "durationMs": 1,
+      "durationMs": 2,
       "error": null
     }
   ]

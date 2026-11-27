@@ -22,14 +22,14 @@ export interface CommandRequest {
 }
 
 /**
- * A fresh copy of the committed work in a task's repository, made for one check and discarded after
- * it. The checks run the task's commands and read the change here, never in the agent's own folder,
- * so uncommitted and ignored files, and the repository's git settings, play no part.
+ * A fresh copy of one commit of a task's repository, made for one check and discarded after it. The
+ * checks run the task's commands and read the change here, never in the agent's own folder, so
+ * uncommitted and ignored files, and the repository's git settings, play no part.
  */
 export interface Clone {
   /** The folder the copy is in. */
   dir: string;
-  /** The full hash of the commit the copy holds: the repository's HEAD when it was copied. */
+  /** The full hash of the commit the copy holds: the one the request named. */
   commit: string;
   source: ResultSource;
 }
@@ -37,8 +37,14 @@ export interface Clone {
 export interface CloneRequest {
   /** The task's repository: the top folder of a git repository. */
   repository: string;
+  /**
+   * The full hash of the commit to copy: the commit the claim names. It must be in the history a
+   * clone copies (the repository's branches and tags). A clone with a work tree has it checked out.
+   */
+  commit: string;
   /** True for a copy with no work tree, which is enough to read the change. */
   bare: boolean;
+  /** The whole copy, every git command it takes, must finish within this time. */
   timeoutMs: number;
   maxOutputBytes: number;
 }
@@ -70,7 +76,7 @@ export interface CommandResult {
 
 export interface CommandExecutor {
   run(request: CommandRequest): Promise<CommandResult>;
-  /** Copies the committed work (HEAD) of a task's repository into a new folder. */
+  /** Copies one commit of a task's repository into a new folder. */
   clone(request: CloneRequest): Promise<CloneResult>;
   /** Deletes a copy made by `clone`. Never fails; a copy it did not make is left alone. */
   discard(clone: Clone): Promise<void>;

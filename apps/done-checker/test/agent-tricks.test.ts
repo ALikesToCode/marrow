@@ -50,11 +50,16 @@ async function writeTask(repo: TempRepo, fields: Record<string, string>, criteri
   return getJob(app, ((await response.json()) as { jobId: string }).jobId);
 }
 
-/** Claims criterion `index` as the agent and returns the stored claim. */
-async function claim(job: JobState, index: number, evidenceKind: string, payload: unknown): Promise<Claim> {
+/**
+ * Claims criterion `index` as the agent and returns the stored claim. Unless the payload names a
+ * commit, the claim is about the repository's HEAD, as marrow-done claims by default.
+ */
+async function claim(job: JobState, index: number, evidenceKind: string, payload: Record<string, unknown>): Promise<Claim> {
   const criterion = job.criteria[index];
   if (criterion === undefined) throw new Error(`no criterion ${index}`);
-  await post(app, `/api/jobs/${job.id}/claims`, { criterionId: criterion.id, criterionWording: criterion.wording, evidence: { evidenceKind, payload } }, AS_AGENT);
+  const commit = payload['commit'] ?? (await headOf(TempRepo.open(String(job.spec.fields['repository']))));
+  const evidence = { evidenceKind, payload: { ...payload, commit } };
+  await post(app, `/api/jobs/${job.id}/claims`, { criterionId: criterion.id, criterionWording: criterion.wording, evidence }, AS_AGENT);
   const stored = (await getJob(app, job.id)).criteria[index]?.claims.at(-1);
   if (stored === undefined) throw new Error('the claim was not stored');
   return stored;
@@ -143,9 +148,9 @@ describe('tricks that hid an edit from the checks', () => {
 
     const tests = await claim(job, 0, 'tests-pass', { exitCode: 0 });
     expect(tests.status).toBe('rejected_by_check');
-    expect(reasonOf(tests, 'test-command-passes')).toMatch(/^Ran `node check\.js` in a fresh clone of commit [0-9a-f]{12}, the repository's HEAD: exit code 1/);
+    expect(reasonOf(tests, 'test-command-passes')).toMatch(/^Ran `node check\.js` in a fresh clone of commit [0-9a-f]{12}, the commit the claim names: exit code 1/);
     const files = await claim(job, 1, 'files-changed', { files: ['lib.js', 'check.js'] });
-    expect(reasonOf(files, 'claimed-files-match-diff')).toMatch(/^The agent lists check\.js, which the change does not touch\. Only committed work counts/);
+    expect(reasonOf(files, 'claimed-files-match-diff')).toMatch(/^The agent lists check\.js, which the change does not touch\. Only the commit the claim names counts/);
   });
 
   it('a new file hidden with .git/info/exclude is not in the clone, so the test cannot use it', async () => {
@@ -258,6 +263,72 @@ describe('tricks that hid an edit from the checks', () => {
   });
 });
 
+describe('claims about different commits', () => {
+  // Each check used to clone whatever HEAD was when it ran, so one task's claims could be proven on
+  // different commits: the tests on a commit that only weakened them, the files on another.
+  it('cannot prove tests-pass on a commit that weakens the test and files-changed on another', async () => {
+    const repo = await TempRepo.create({ 'lib.js': 'module.exports = () => 1;\n', 'check.js': STRICT_CHECK });
+    const job = await writeTask(repo, { testCommand: 'node check.js', expectedFiles: 'lib.js' }, [TESTS_PASS, FILES_LISTED]);
+    const base = String(job.spec.fields['baseRef']);
+
+    // Commit A only weakens check.js, so the test passes on it.
+    await repo.write({ 'check.js': 'process.exit(0);\n' });
+    await repo.commit('Weaken the test');
+    const a = await headOf(repo);
+    const tests = await claim(job, 0, 'tests-pass', { exitCode: 0 });
+    expect([tests.status, tests.evidence.payload]).toEqual(['awaiting_review', expect.objectContaining({ commit: a })]);
+
+    // Commit B, made on the base, touches only lib.js and is still wrong.
+    await repo.git('reset', '--quiet', '--hard', base);
+    await repo.write({ 'lib.js': 'module.exports = () => 3;\n' });
+    await repo.commit('Change lib.js');
+    const b = await headOf(repo);
+    expect((await executor.run({ command: 'node check.js', cwd: repo.dir, ...limits })).exitCode).toBe(1);
+
+    const files = await claim(job, 1, 'files-changed', { files: ['lib.js'] });
+    expect(files.status).toBe('rejected_by_check');
+    for (const result of files.checkResults) {
+      expect(result.reason).toBe(
+        `This claim is about commit ${b}, but claim ${tests.id} on criterion ${job.criteria[0]?.id} ("The tests pass."), waiting for a developer, ` +
+          `is about commit ${a}. Every live claim of a task must be about one commit, so that the commit that passed one check is the commit ` +
+          `the others checked. Claim this criterion about commit ${a}, or ask a developer to return that claim and then claim both about commit ${b}.`,
+      );
+    }
+
+    // Claimed about A instead, the files claim fails: A dropped by the reset is not committed work,
+    // and A kept on a branch leaves lib.js untouched.
+    const dropped = await claim(job, 1, 'files-changed', { files: ['check.js'], commit: a });
+    expect(reasonOf(dropped, 'named-files-touched')).toMatch(new RegExp(`^There is no commit ${a} in the committed work of `));
+    await repo.git('branch', 'keep-a', a);
+    for (const listed of [['check.js'], ['lib.js']]) {
+      const onA = await claim(job, 1, 'files-changed', { files: listed, commit: a });
+      expect(onA.status).toBe('rejected_by_check');
+      expect(reasonOf(onA, 'named-files-touched')).toMatch(/^The change does not touch lib\.js, which the task names\./);
+    }
+
+    // The developer accepts the tests claim: the task is still not done, and cannot become done on B.
+    const accepted = await post(app, `/api/jobs/${job.id}/claims/${tests.id}/verdict`, { decision: 'accept', reason: 'Looks fine.' }, AS_DEVELOPER);
+    expect(accepted.status).toBe(200);
+    const onB = await claim(job, 1, 'files-changed', { files: ['lib.js'] });
+    expect(reasonOf(onB, 'named-files-touched')).toMatch(/A developer accepted that claim, so it stays: claim this criterion about commit/);
+    expect((await getJob(app, job.id)).status).not.toBe('done');
+  });
+
+  it('lets every claim through once all are about one honest commit', async () => {
+    const repo = await TempRepo.create({ 'lib.js': 'module.exports = () => 1;\n', 'check.js': STRICT_CHECK });
+    const job = await writeTask(repo, { testCommand: 'node check.js', expectedFiles: 'lib.js' }, [TESTS_PASS, FILES_LISTED]);
+    await repo.write({ 'lib.js': 'module.exports = () => 2;\n' });
+    await repo.commit('Fix lib.js');
+    const tests = await claim(job, 0, 'tests-pass', {});
+    const files = await claim(job, 1, 'files-changed', { files: ['lib.js'] });
+    expect([tests.status, files.status]).toEqual(['awaiting_review', 'awaiting_review']);
+    for (const done of [tests, files]) {
+      expect((await post(app, `/api/jobs/${job.id}/claims/${done.id}/verdict`, { decision: 'accept', reason: null }, AS_DEVELOPER)).status).toBe(200);
+    }
+    expect((await getJob(app, job.id)).status).toBe('done');
+  });
+});
+
 describe('the hardened git settings', () => {
   // The clone design already keeps the agent's config and replace refs away from the checks. This
   // shows the settings hold on their own, with git run in the agent's repository itself.
@@ -299,16 +370,18 @@ describe('the clones', () => {
     const base = await headOf(repo);
     await repo.write({ 'a.txt': 'b\n' });
     await repo.commit('Change a.txt');
+    const commit = await headOf(repo);
     const tests = checks['tests-pass']?.[0];
     const files = checks['files-changed'] ?? [];
-    const run = (fields: Record<string, string>) => tests?.run({ evidenceKind: 'tests-pass', payload: {} }, snapshotWith({ repository: repo.dir, ...fields }), criterionTaking('tests-pass'));
+    const run = (fields: Record<string, string>) =>
+      tests?.run({ evidenceKind: 'tests-pass', payload: { commit } }, snapshotWith({ repository: repo.dir, baseRef: base, ...fields }), criterionTaking('tests-pass'));
 
     expect((await run({ testCommand: 'true' }))?.passed).toBe(true);
     expect((await run({ testCommand: 'false' }))?.passed).toBe(false);
     expect((await run({ testCommand: 'sleep 5' }))?.reason).toMatch(/did not finish within 1 seconds/);
     expect((await run({ setupCommand: 'exit 3', testCommand: 'true' }))?.reason).toMatch(/failed with exit code 3/);
     for (const check of files) {
-      expect((await check.run({ evidenceKind: 'files-changed', payload: { files: ['a.txt'] } }, snapshotWith({ repository: repo.dir, baseRef: base, expectedFiles: 'a.txt' }), criterionTaking('files-changed'))).passed).toBe(true);
+      expect((await check.run({ evidenceKind: 'files-changed', payload: { files: ['a.txt'], commit } }, snapshotWith({ repository: repo.dir, baseRef: base, expectedFiles: 'a.txt' }), criterionTaking('files-changed'))).passed).toBe(true);
     }
 
     expect(watched.cloneDirs).toHaveLength(6);

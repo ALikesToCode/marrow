@@ -4,7 +4,7 @@ import { mkdtemp, realpath, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Clone, CloneRequest, CloneResult, CommandExecutor, CommandRequest, CommandResult } from './executor.ts';
-import { describeGitFailure, gitRequest, isCommitHash } from './git.ts';
+import { describeGitFailure, gitRequest, isCommitHash, sharedDeadline } from './git.ts';
 
 /** How long a stopped command may take to close its output before the executor answers anyway. */
 export const DEFAULT_GRACE_MS = 1000;
@@ -34,17 +34,24 @@ export class LocalExecutor implements CommandExecutor {
   }
 
   /**
-   * Clones the repository's HEAD into a new temporary folder with `git clone --no-local`, which
-   * copies objects through git's own transfer instead of copying the agent's .git folder. The clone
-   * gets a fresh config and no hooks (`--template=`), and fetches branches and tags only, never
-   * `refs/replace`. Uncommitted changes, untracked files and ignored folders such as node_modules
-   * are not copied.
+   * Copies one commit of the repository into a new temporary folder. `git clone --no-local` copies
+   * objects through git's own transfer instead of copying the agent's .git folder; the clone gets a
+   * fresh config and no hooks (`--template=`), and fetches branches and tags only, never
+   * `refs/replace`, the stash or any other ref. The named commit must be in that history. A clone
+   * with a work tree then has exactly that commit checked out, detached, and HEAD is read back to
+   * confirm it. Uncommitted changes, untracked files and ignored folders such as node_modules are
+   * not copied. Every git command here shares the one timeout.
    */
   async clone(request: CloneRequest): Promise<CloneResult> {
     const repository = request.repository.trim();
+    const commit = request.commit.trim();
+    if (!isCommitHash(commit)) {
+      return { ok: false, reason: `"${commit.slice(0, 80)}" is not a full commit hash, so no commit of ${repository} was copied.` };
+    }
     const folder = await describeFolder(repository);
     if (folder !== null) return { ok: false, reason: folder };
-    const limits = { timeoutMs: request.timeoutMs, maxOutputBytes: request.maxOutputBytes };
+    const left = sharedDeadline({ timeoutMs: request.timeoutMs, maxOutputBytes: request.maxOutputBytes });
+    const tooSlow = `Copying commit ${commit} of ${repository} did not finish within ${Math.round(request.timeoutMs / 1000)} seconds.`;
 
     // realpath, so that paths in command output match the folder (macOS links /var to /private/var).
     const parent = await realpath(await mkdtemp(join(tmpdir(), 'marrow-done-clone-')));
@@ -54,22 +61,38 @@ export class LocalExecutor implements CommandExecutor {
       return { ok: false, reason };
     };
 
-    const args = ['clone', '--no-local', '--quiet', '--template=', ...(request.bare ? ['--bare'] : []), '--', repository, dir];
-    const cloned = await this.run(gitRequest(args, parent, limits));
+    const args = ['clone', '--no-local', '--quiet', '--template=', request.bare ? '--bare' : '--no-checkout', '--', repository, dir];
+    const cloned = await this.run(gitRequest(args, parent, left()));
     if (cloned.error !== null) return fail(`Could not copy the committed work of ${repository}: ${cloned.error}`);
-    if (cloned.timedOut) {
-      return fail(`Copying the committed work of ${repository} with git clone did not finish within ${Math.round(request.timeoutMs / 1000)} seconds.`);
-    }
+    if (cloned.timedOut) return fail(tooSlow);
     if (cloned.exitCode !== 0) {
       return fail(
         `Could not copy the committed work of ${repository} with git clone (${describeGitFailure(cloned)}). ` +
           'The repository must be the top folder of a git repository (the folder that holds .git).',
       );
     }
-    const head = await this.run(gitRequest(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], dir, limits));
-    const commit = head.output.trim();
-    if (head.exitCode !== 0 || !isCommitHash(commit)) {
-      return fail(`The repository ${repository} has no commit at HEAD, so there is no committed work to check.`);
+
+    const present = await this.run(gitRequest(['cat-file', '-e', `${commit}^{commit}`], dir, left()));
+    if (present.error !== null) return fail(`Could not read the clone of ${repository}: ${present.error}`);
+    if (present.timedOut) return fail(tooSlow);
+    if (present.exitCode !== 0) {
+      return fail(
+        `There is no commit ${commit} in the committed work of ${repository}: a clone copies its branches and tags, and none of them reaches that commit. ` +
+          'Claim a commit that is on a branch or tag of the repository.',
+      );
+    }
+
+    if (!request.bare) {
+      // `<hash>^{commit}` cannot name a branch, so a branch the agent named like the hash is not checked out instead.
+      const checkout = await this.run(gitRequest(['checkout', '--quiet', '--force', '--detach', `${commit}^{commit}`], dir, left()));
+      if (checkout.error !== null) return fail(`Could not check out commit ${commit} in the clone of ${repository}: ${checkout.error}`);
+      if (checkout.timedOut) return fail(tooSlow);
+      if (checkout.exitCode !== 0) return fail(`Could not check out commit ${commit} in the clone of ${repository} (${describeGitFailure(checkout)}).`);
+      const head = await this.run(gitRequest(['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], dir, left()));
+      if (head.timedOut) return fail(tooSlow);
+      if (head.exitCode !== 0 || head.output.trim() !== commit) {
+        return fail(`The clone of ${repository} has ${head.output.trim() || 'no commit'} checked out, not commit ${commit}, so nothing was run.`);
+      }
     }
     this.#clones.add(dir);
     return { ok: true, clone: { dir, commit, source: { kind: 'live' } } };

@@ -389,6 +389,11 @@ body {
   font-style: italic;
 }
 
+/* A full hash is one long word; let it wrap in a narrow column instead of overflowing. */
+.dc-report__commit code {
+  overflow-wrap: anywhere;
+}
+
 .dc-report__facts {
   display: grid;
   gap: 0.25rem;

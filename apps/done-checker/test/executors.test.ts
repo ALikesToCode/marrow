@@ -5,10 +5,11 @@ import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { createDoneCheckerApp } from '../src/app.ts';
 import { commandKey, tailOf } from '../src/executor.ts';
+import { gitRequest } from '../src/git.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { RecordedExecutor } from '../src/recorded-executor.ts';
 import type { RecordingFile } from '../src/recorded-executor.ts';
-import { FakeExecutor, TempRepo, cleanUp, criterionTaking, snapshotWith, tempDir } from './support.ts';
+import { FAKE_BASE, FakeExecutor, TempRepo, cleanUp, criterionTaking, evidenceAbout, snapshotWith, tempDir } from './support.ts';
 
 afterAll(cleanUp);
 
@@ -84,7 +85,7 @@ describe('LocalExecutor', () => {
   it('says when a process outside the group may still be running', async () => {
     const executor = new FakeExecutor().on('npm test', { exitCode: null, timedOut: true, leftRunning: true, output: 'started' });
     const check = createDoneCheckerApp({ executor, sampleRepoRoot: '/unused' }).evidenceKinds['tests-pass']?.[0];
-    const result = await check?.run({ evidenceKind: 'tests-pass', payload: {} }, snapshotWith({ repository: '/work/shop', testCommand: 'npm test' }), criterionTaking('tests-pass'));
+    const result = await check?.run(evidenceAbout('tests-pass'), snapshotWith({ repository: '/work/shop', testCommand: 'npm test', baseRef: FAKE_BASE }), criterionTaking('tests-pass'));
     expect(result?.passed).toBe(false);
     expect(result?.reason).toMatch(/did not finish within 120 seconds\. Its process group was stopped, but a process it started had left the group/);
   });
@@ -101,7 +102,7 @@ describe('LocalExecutor', () => {
     await repo.write({ 'a.txt': 'edited, not committed\n', 'new.txt': 'untracked\n', 'node_modules/x/index.js': 'ignored\n' });
     const head = (await repo.git('rev-parse', 'HEAD')).trim();
     for (const bare of [false, true]) {
-      const cloned = await executor.clone({ repository: repo.dir, bare, ...limits });
+      const cloned = await executor.clone({ repository: repo.dir, commit: head, bare, ...limits });
       if (!cloned.ok) throw new Error(cloned.reason);
       const { clone } = cloned;
       expect(clone.commit).toBe(head);
@@ -125,12 +126,61 @@ describe('LocalExecutor', () => {
     for (const [repository, reason] of [
       [plain, /must be the top folder of a git repository/],
       [join(repo.dir, 'sub'), /must be the top folder of a git repository/],
-      [empty, /has no commit at HEAD/],
+      [empty, /^There is no commit a{40} in the committed work of /],
       ['/no/such/folder/anywhere', /does not exist/],
     ] as const) {
-      const cloned = await executor.clone({ repository, bare: true, ...limits });
+      const cloned = await executor.clone({ repository, commit: 'a'.repeat(40), bare: true, ...limits });
       expect(!cloned.ok && cloned.reason).toMatch(reason);
     }
+  });
+
+  it('clones exactly the commit named, not HEAD, and refuses one no branch or tag reaches', async () => {
+    const repo = await TempRepo.create({ 'a.txt': 'first\n' });
+    const first = (await repo.git('rev-parse', 'HEAD')).trim();
+    await repo.write({ 'a.txt': 'second\n' });
+    await repo.commit('Second');
+    const cloned = await executor.clone({ repository: repo.dir, commit: first, bare: false, ...limits });
+    if (!cloned.ok) throw new Error(cloned.reason);
+    expect(cloned.clone.commit).toBe(first);
+    expect(await readFile(join(cloned.clone.dir, 'a.txt'), 'utf8')).toBe('first\n');
+    await executor.discard(cloned.clone);
+
+    // A commit dropped by a reset is still in the agent's object store, but not in its committed history.
+    await repo.write({ 'a.txt': 'dropped\n' });
+    await repo.commit('Dropped');
+    const dropped = (await repo.git('rev-parse', 'HEAD')).trim();
+    await repo.git('reset', '--quiet', '--hard', first);
+    expect((await repo.git('cat-file', '-t', dropped)).trim()).toBe('commit');
+    for (const bare of [false, true]) {
+      const refused = await executor.clone({ repository: repo.dir, commit: dropped, bare, ...limits });
+      expect(!refused.ok && refused.reason).toMatch(new RegExp(`^There is no commit ${dropped} in the committed work of .*none of them reaches that commit`));
+    }
+    for (const commit of ['HEAD', 'main', first.slice(0, 12), '--upload-pack=touch /tmp/x']) {
+      const refused = await executor.clone({ repository: repo.dir, commit, bare: true, ...limits });
+      expect(!refused.ok && refused.reason).toMatch(/is not a full commit hash, so no commit of .* was copied/);
+    }
+  });
+
+  it('is not fooled by a branch named like the commit hash', async () => {
+    const repo = await TempRepo.create({ 'a.txt': 'named\n' });
+    const named = (await repo.git('rev-parse', 'HEAD')).trim();
+    await repo.write({ 'a.txt': 'other\n' });
+    await repo.commit('Other');
+    // The trick: a branch whose name is the named commit's hash, pointing at another commit, checked out.
+    await repo.git('checkout', '--quiet', '-b', named);
+    expect((await repo.git('rev-parse', `refs/heads/${named}`)).trim()).not.toBe(named);
+
+    const plain = await executor.clone({ repository: repo.dir, commit: named, bare: false, ...limits });
+    if (!plain.ok) throw new Error(plain.reason);
+    expect(await readFile(join(plain.clone.dir, 'a.txt'), 'utf8')).toBe('named\n');
+    await executor.discard(plain.clone);
+
+    const bare = await executor.clone({ repository: repo.dir, commit: named, bare: true, ...limits });
+    if (!bare.ok) throw new Error(bare.reason);
+    const shown = await executor.run(gitRequest(['show', '--no-patch', '--format=%H', named], bare.clone.dir, limits));
+    // Read as the object it names, with no ambiguity warning mixed into the output.
+    expect(shown.output).toBe(`${named}\n`);
+    await executor.discard(bare.clone);
   });
 
   it('drops inherited GIT_ variables, such as a GIT_DIR pointing at another repository', async () => {
@@ -180,13 +230,16 @@ describe('RecordedExecutor', () => {
   });
 
   it('replays the commit a recorded clone held, and makes no copy', async () => {
-    const cloned = await executor.clone({ repository: 'recorded-sample/negative-prices', bare: false, ...limits });
+    const cloned = await executor.clone({ repository: 'recorded-sample/negative-prices', commit: 'b'.repeat(40), bare: false, ...limits });
     expect(cloned).toEqual({
       ok: true,
       clone: { dir: 'recorded-sample/negative-prices', commit: 'b'.repeat(40), source: { kind: 'recorded', recordedAt: '2026-11-27T06:00:00.000Z' } },
     });
-    const missing = await executor.clone({ repository: '/home/someone/project', bare: true, ...limits });
+    const missing = await executor.clone({ repository: '/home/someone/project', commit: 'b'.repeat(40), bare: true, ...limits });
     expect(!missing.ok && missing.reason).toMatch(/hosted demo has no recording of the committed work in \/home\/someone\/project/);
+    // A claim about any other commit has nothing to replay.
+    const other = await executor.clone({ repository: 'recorded-sample/negative-prices', commit: 'e'.repeat(40), bare: true, ...limits });
+    expect(!other.ok && other.reason).toMatch(/has recordings of commit b{40} of recorded-sample\/negative-prices only, not of commit e{40}/);
   });
 
   it('says plainly that it cannot run a command it has no recording for', async () => {

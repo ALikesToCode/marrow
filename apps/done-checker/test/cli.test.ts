@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { Hono } from 'hono';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SAMPLE_TASKS } from '../src/app.ts';
 import { EXIT_NEEDS_WORK, EXIT_OK, EXIT_SERVER, EXIT_USAGE, runCli } from '../src/cli.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { buildSampleRepos } from '../src/sample-repos.ts';
@@ -51,7 +52,7 @@ describe('marrow-done', () => {
     expect(result.code).toBe(EXIT_NEEDS_WORK);
     expect(result.out).toContain('rejected by a check');
     expect(result.out).toContain('test-command-passes: FAILED');
-    expect(result.err).toMatch(/^Rejected: Ran `node --test` in a fresh clone of commit [0-9a-f]{12}, the repository's HEAD: exit code 1/);
+    expect(result.err).toMatch(/^Rejected: Ran `node --test` in a fresh clone of commit [0-9a-f]{12}, the commit the claim names: exit code 1/);
   });
 
   it('exits 0 when a claim passes every check, and says a developer decides', async () => {
@@ -77,6 +78,27 @@ describe('marrow-done', () => {
     expect(needsWork.err).toMatch(/^Criterion tests was rejected by a check: Ran `node --test`/);
     const json = await cli('status', 'negative-prices', '--json');
     expect(JSON.parse(json.out)).toMatchObject({ clear: false, done: false });
+  });
+
+  it('claims about HEAD by default, shows each claim\'s commit, and rejects a claim about another commit', async () => {
+    const sample = SAMPLE_TASKS.find((task) => task.id === 'truncate-helper');
+    const show = await cli('show', 'truncate-helper');
+    expect(show.out).toContain(`1. [tests] The tests pass.\n   proved by: tests-pass\n   waiting for a developer, about commit ${String(sample?.commit)}`);
+    expect(show.out).toContain(`The live claims are about commit ${String(sample?.commit)}. A new claim must be about that commit too.`);
+
+    await returnPendingClaim(app, 'truncate-helper', 'build');
+    // The base is a commit too, but the task's live claims are about the sample commit.
+    const onBase = await cli('claim', 'truncate-helper', 'build', '--commit', 'base');
+    expect(onBase.code).toBe(EXIT_NEEDS_WORK);
+    expect(onBase.out).toMatch(/^Claim .* for criterion build, about commit af111cad2d62a8e3164ac66c9626941d90d5a644: rejected by a check\./);
+    expect(onBase.err).toMatch(new RegExp(`^Rejected: This claim is about commit af111cad2d62a8e3164ac66c9626941d90d5a644, but claim .* is about commit ${String(sample?.commit)}\\.`));
+
+    const unknown = await cli('claim', 'truncate-helper', 'build', '--commit', 'no-such-branch');
+    expect([unknown.code, unknown.err]).toEqual([EXIT_USAGE, expect.stringMatching(/^Could not read the commit to claim: There is no commit "no-such-branch"/)]);
+
+    const onHead = await cli('claim', 'truncate-helper', 'build', '--json');
+    expect(onHead.code).toBe(EXIT_OK);
+    expect(JSON.parse(onHead.out)).toMatchObject({ status: 'awaiting_review', evidence: { payload: { commit: sample?.commit } } });
   });
 
   it('has no verdict command', async () => {

@@ -1,8 +1,9 @@
 // Records the results the hosted demo replays. It builds the sample repositories in a temporary
 // folder and runs the real checks on every criterion of every sample task, the checks of the kind
 // the criterion takes, with the real local executor: each check clones the repository, runs the
-// task's commands in the clone and reads the change there. Every command the checks ran, and the commit each clone held, is written to
-// sample/recorded-results.json.
+// task's commands in the clone and reads the change there. Every claim is about the sample's agent
+// commit, as the seeded claims are. Every command the checks ran, and the commit each clone held,
+// is written to sample/recorded-results.json.
 //
 //   pnpm --filter @marrow/done-checker record
 //
@@ -125,7 +126,8 @@ try {
       const kind = criterion.rule?.evidenceKind;
       if (kind === undefined) throw new Error(`${job.id}: criterion ${criterion.id} names no evidence kind`);
       const claimed = job.claims?.find((claim) => claim.criterionId === criterion.id);
-      const evidence: Evidence = claimed?.evidence ?? { evidenceKind: kind, payload: kind === 'files-changed' ? { files: [] } : {} };
+      const commit = SAMPLE_TASKS.find((task) => task.id === job.id)?.commit ?? '';
+      const evidence: Evidence = claimed?.evidence ?? { evidenceKind: kind, payload: kind === 'files-changed' ? { files: [], commit } : { commit } };
       for (const check of appDef.evidenceKinds[kind] ?? []) {
         const result = await check.run(evidence, snapshot, criterion);
         console.log(`${job.id}\t${criterion.id}\t${check.name}\t${result.passed ? 'passed' : 'rejected'}`);

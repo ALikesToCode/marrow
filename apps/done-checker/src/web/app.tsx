@@ -132,8 +132,9 @@ export function App() {
               <p className="dc-hero__title">Check a coding agent’s “done” before you sign it off</p>
               <p className="dc-lede">
                 You write the task: what to change, the test and build commands, and the files the change must touch. The coding agent
-                claims each criterion is met. The checks do not take its word: they clone the agent’s committed work, run your commands
-                in the clone and read the change themselves, and reject any claim the results contradict. Every claim that survives
+                claims each criterion is met, about one commit. The checks do not take its word: they clone exactly that commit, run your
+                commands in the clone and read the change themselves, and reject any claim the results contradict, or that names another
+                commit than the task’s other live claims. Every claim that survives
                 waits for you to accept or return it, with a reason. The agent can submit claims but cannot record a verdict.
               </p>
               <ModeBanner about={about} />

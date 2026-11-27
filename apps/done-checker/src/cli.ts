@@ -17,6 +17,7 @@ import { DoneCheckerClient, ServerError, configFromEnv } from './client.ts';
 import type { ClientConfig } from './client.ts';
 import { EVIDENCE_KINDS, isEvidenceKind, normalisePath } from './evidence.ts';
 import { tailOf } from './executor.ts';
+import { commitToClaim } from './local-commit.ts';
 import { claimIsClear, formatClaim, formatTask, formatTaskLine, kindRefusal, noKindProblem, taskStatus } from './report.ts';
 
 export const EXIT_OK = 0;
@@ -38,14 +39,18 @@ evidence, set by the developer and shown by "show": ${EVIDENCE_KINDS.join(', ')}
 Claim options:
   --kind <kind>          the evidence kind; leave it out to use the one the criterion takes. The
                          server refuses any other kind (EVIDENCE_KIND_NOT_ALLOWED, exit code 3).
+  --commit <rev>         the commit the claim is about: a full hash, or a branch, tag or commit
+                         name read in the task's repository. Default: the repository's HEAD.
   --files <paths>        files you changed, comma-separated (files-changed claims; repeatable)
   --note <text>          a short note for the developer
   --exit-code <n>        the exit code you saw when you ran the command yourself
   --output-file <path>   a file holding the output you saw; its last lines are attached
 
-The server does not use your --exit-code or output: it clones your committed work, runs the task's
-own commands in the clone and reads the change there. Commit before you claim: uncommitted changes
-are not part of a claim. A claim that passes waits for a developer, who accepts or returns it.
+The server does not use your --exit-code or output: it clones exactly the commit the claim names,
+runs the task's own commands in the clone and reads the change there. Commit before you claim:
+uncommitted changes are not part of a claim. Every live claim of a task must be about the same
+commit: a check rejects a claim about another commit than a claim waiting for review or accepted.
+A claim that passes waits for a developer, who accepts or returns it.
 
 Options:
   --server <url>         the API, default $MARROW_DONE_URL or http://127.0.0.1:8787/api
@@ -69,6 +74,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       strict: true,
       options: {
         kind: { type: 'string' },
+        commit: { type: 'string' },
         files: { type: 'string', multiple: true },
         note: { type: 'string' },
         'exit-code': { type: 'string' },
@@ -129,7 +135,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           return usage(io, 'claim needs a task id and a criterion.');
         }
         if (values.kind !== undefined && !isEvidenceKind(values.kind)) return usage(io, `--kind must be one of: ${EVIDENCE_KINDS.join(', ')}.`);
-        const { criterion } = await client.getCriterion(taskId, criterionRef);
+        const { task, criterion } = await client.getCriterion(taskId, criterionRef);
         const kind = values.kind ?? criterion.rule?.evidenceKind;
         if (kind === undefined) {
           io.stderr(noKindProblem(criterion));
@@ -137,6 +143,14 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         }
         const evidence = await evidenceFrom(kind, values);
         if (typeof evidence === 'string') return usage(io, evidence);
+        const commit = await commitToClaim(task, values.commit);
+        if (!commit.ok) {
+          // A name that resolves to nothing is a usage error; an unreadable HEAD means commit first.
+          if (values.commit !== undefined) return usage(io, commit.reason);
+          io.stderr(`${commit.reason} Commit your work first, or pass --commit with the full hash.`);
+          return EXIT_NEEDS_WORK;
+        }
+        (evidence.payload as Record<string, unknown>)['commit'] = commit.commit;
         let submitted;
         try {
           submitted = await client.submitClaim(taskId, criterion, evidence);
