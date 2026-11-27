@@ -8,7 +8,7 @@ import {
   makeHeaderIdentityProvider,
 } from '@marrow/server';
 import { createDoneCheckerApp } from './app.ts';
-import { AGENT_IDENTITY, AGENT_ROLE, REVIEWER_ROLE } from './evidence.ts';
+import { AGENT_IDENTITY, AGENT_ROLE, EVIDENCE_KINDS, REVIEWER_ROLE } from './evidence.ts';
 import { DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT_MS } from './executor.ts';
 import type { CommandExecutor } from './executor.ts';
 import { pinBase } from './git.ts';
@@ -110,9 +110,10 @@ export async function createDoneCheckerApi(options: DoneCheckerApiOptions): Prom
   app.use('/api/jobs', developerOnly);
   app.use('/api/jobs/:jobId/criteria/:criterionId', developerOnly);
 
-  // Locally, a new task's base is resolved once, here, to a full commit hash, and the hash is what
-  // the task stores. Hono cannot hand a rewritten body to next(), so this sends the rewritten
-  // request to the Marrow app itself.
+  // Locally, every criterion of a new task must name the evidence kind that proves it, and the
+  // task's base is resolved once, here, to a full commit hash, which is what the task stores. Hono
+  // cannot hand a rewritten body to next(), so this sends the rewritten request to the Marrow app
+  // itself.
   if (options.mode === 'local') {
     const limits = { timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS, maxOutputBytes: DEFAULT_MAX_OUTPUT_BYTES };
     app.post('/api/jobs', async (c) => {
@@ -121,6 +122,8 @@ export async function createDoneCheckerApi(options: DoneCheckerApiOptions): Prom
       const fields = taskFields(body);
       // Anything that is not a task with a repository goes on as it came; Marrow says what is wrong.
       if (fields === null) return forward(c, marrow, '/jobs', text);
+      const unbound = criterionWithoutKind(body);
+      if (unbound !== null) return c.json({ error: { code: 'SPEC_SHAPE_INVALID', message: unbound } }, 400);
       const pinned = await pinBase(options.executor, fields['repository'] as string, stringOrUndefined(fields['baseRef']), limits);
       if (!pinned.ok) {
         return c.json({ error: { code: 'SPEC_SHAPE_INVALID', message: `${pinned.reason} Correct the task and save it again.` } }, 400);
@@ -164,6 +167,34 @@ function taskFields(body: unknown): Record<string, unknown> | null {
   if (!isRecord(body) || !isRecord(body['spec']) || !isRecord(body['spec']['fields'])) return null;
   const fields = body['spec']['fields'];
   return typeof fields['repository'] === 'string' ? fields : null;
+}
+
+/**
+ * Why a new task's criteria cannot be stored, or null. A criterion with no rule would take any
+ * evidence kind, so the agent could choose which checks prove it. The done-checker's checks read
+ * the commands and files from the task, so a rule takes no params. Malformed criteria and unknown
+ * kinds are left to Marrow, which says what is wrong.
+ */
+function criterionWithoutKind(body: unknown): string | null {
+  const criteria = isRecord(body) ? body['criteria'] : undefined;
+  if (!Array.isArray(criteria)) return null;
+  for (const [i, criterion] of criteria.entries()) {
+    if (typeof criterion !== 'string' && !isRecord(criterion)) continue;
+    const wording = typeof criterion === 'string' ? criterion : criterion['wording'];
+    const rule = typeof criterion === 'string' ? undefined : criterion['rule'];
+    const which = `Criterion ${i + 1}${typeof wording === 'string' ? ` ("${wording}")` : ''}`;
+    if (rule === undefined || rule === null) {
+      return (
+        `${which} names no evidence kind, so the agent could choose which checks prove it. Give each criterion a rule ` +
+        `with the kind that proves it, such as { "wording": "The tests pass.", "rule": { "evidenceKind": "tests-pass" } }. ` +
+        `The kinds are ${EVIDENCE_KINDS.join(', ')}.`
+      );
+    }
+    if (isRecord(rule) && isRecord(rule['params']) && Object.keys(rule['params']).length > 0) {
+      return `${which} has rule params, but the done-checker's checks take none: they read the commands and files from the task. Leave params out.`;
+    }
+  }
+  return null;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

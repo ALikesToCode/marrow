@@ -8,8 +8,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { EXIT_NEEDS_WORK, EXIT_OK, EXIT_SERVER, runCli } from '../src/cli.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { buildSampleRepos } from '../src/sample-repos.ts';
-import { AS_AGENT, getJob, memoryApi, post } from './http-support.ts';
-import { cleanUp, tempDir } from './support.ts';
+import { AS_AGENT, AS_DEVELOPER, FILES_LISTED, TESTS_PASS, getJob, memoryApi, post } from './http-support.ts';
+import { TempRepo, cleanUp, tempDir } from './support.ts';
 
 /** The false claim: the right file list, offered as proof that the tests pass. */
 const FILES_FOR_TESTS = {
@@ -79,5 +79,67 @@ describe('a claim of another evidence kind than its criterion takes', () => {
     expect(tests.code).toBe(EXIT_NEEDS_WORK);
     expect(tests.out).toContain('test-command-passes: FAILED');
     expect((await cli('status', 'truncate-helper')).code).toBe(EXIT_OK);
+  });
+});
+
+describe('writing a task', () => {
+  async function jobCount(): Promise<number> {
+    return ((await (await app.request('/api/jobs')).json()) as { jobs: unknown[] }).jobs.length;
+  }
+
+  it('stores the kind each criterion takes, and the server holds a claim to it', async () => {
+    const repo = await TempRepo.create({ 'check.js': 'process.exit(1);\n' });
+    const created = await post(
+      app,
+      '/api/jobs',
+      { spec: { title: 'T', fields: { change: 'Make check.js pass.', repository: repo.dir, testCommand: 'node check.js' } }, criteria: [TESTS_PASS, FILES_LISTED] },
+      AS_DEVELOPER,
+    );
+    expect(created.status).toBe(201);
+    const job = await getJob(app, ((await created.json()) as { jobId: string }).jobId);
+    expect(job.criteria.map((c) => c.rule)).toEqual([
+      { evidenceKind: 'tests-pass', params: {} },
+      { evidenceKind: 'files-changed', params: {} },
+    ]);
+
+    const tests = job.criteria[0]!;
+    const claim = (evidenceKind: string, payload: unknown) =>
+      post(app, `/api/jobs/${job.id}/claims`, { criterionId: tests.id, criterionWording: tests.wording, evidence: { evidenceKind, payload } }, AS_AGENT);
+    const wrongKind = await claim('files-changed', { files: [] });
+    expect(wrongKind.status).toBe(400);
+    expect(((await wrongKind.json()) as { error: { code: string } }).error.code).toBe('EVIDENCE_KIND_NOT_ALLOWED');
+    const ownKind = await claim('tests-pass', { exitCode: 0 });
+    expect(((await ownKind.json()) as { claimStatus: string }).claimStatus).toBe('rejected_by_check');
+  });
+
+  it('refuses a criterion that names no evidence kind, or gives its rule params, before touching the repository', async () => {
+    const before = await jobCount();
+    const cases: Array<[unknown[], RegExp]> = [
+      [['The tests pass.'], /^Criterion 1 \("The tests pass\."\) names no evidence kind, so the agent could choose which checks prove it\./],
+      [[{ wording: 'The tests pass.' }], /^Criterion 1 \("The tests pass\."\) names no evidence kind/],
+      [[{ wording: 'The tests pass.', rule: null }], /^Criterion 1 \("The tests pass\."\) names no evidence kind/],
+      [[TESTS_PASS, 'The build passes.'], /^Criterion 2 \("The build passes\."\) names no evidence kind/],
+      [[{ wording: 'The tests pass.', rule: { evidenceKind: 'tests-pass', params: { command: 'true' } } }], /has rule params, but the done-checker's checks take none/],
+    ];
+    for (const [criteria, reason] of cases) {
+      // A repository that does not exist: the refusal comes before the base is pinned.
+      const response = await post(app, '/api/jobs', { spec: { title: 'T', fields: { change: 'x', repository: '/no/such/folder' } }, criteria }, AS_DEVELOPER);
+      expect(response.status).toBe(400);
+      const { error } = (await response.json()) as { error: { code: string; message: string } };
+      expect([error.code, error.message]).toEqual(['SPEC_SHAPE_INVALID', expect.stringMatching(reason)]);
+    }
+    expect(await jobCount()).toBe(before);
+  });
+
+  it('leaves a kind the done-checker does not have to Marrow, which refuses it', async () => {
+    const repo = await TempRepo.create({ 'a.txt': 'a\n' });
+    const response = await post(
+      app,
+      '/api/jobs',
+      { spec: { title: 'T', fields: { change: 'x', repository: repo.dir } }, criteria: [{ wording: 'Looks good.', rule: { evidenceKind: 'looks-good' } }] },
+      AS_DEVELOPER,
+    );
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe('UNKNOWN_EVIDENCE_KIND');
   });
 });

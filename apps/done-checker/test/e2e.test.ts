@@ -9,7 +9,7 @@ import type { Claim, JobState } from '@marrow/core';
 import { SAMPLE_TASKS } from '../src/app.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { buildSampleRepos } from '../src/sample-repos.ts';
-import { AS_AGENT, AS_DEVELOPER, getJob, memoryApi, post } from './http-support.ts';
+import { AS_AGENT, AS_DEVELOPER, TESTS_PASS, getJob, memoryApi, post } from './http-support.ts';
 import { TempRepo, cleanUp, tempDir } from './support.ts';
 
 let app: Hono;
@@ -166,7 +166,7 @@ describe('claims from a coding agent', () => {
       '/api/jobs',
       {
         spec: { title: 'A task of my own', fields: { change: 'Make check.js pass.', repository: repo.dir, testCommand: 'node check.js' } },
-        criteria: ['The tests pass.'],
+        criteria: [TESTS_PASS],
       },
       AS_DEVELOPER,
     );
@@ -211,7 +211,7 @@ describe('the API around the skeleton', () => {
     const created = await post(
       app,
       '/api/jobs',
-      { spec: { title: 'Kept task', fields: { change: 'x', repository: (await TempRepo.create({ 'a.js': '' })).dir } }, criteria: ['Done.'] },
+      { spec: { title: 'Kept task', fields: { change: 'x', repository: (await TempRepo.create({ 'a.js': '' })).dir } }, criteria: [TESTS_PASS] },
       AS_DEVELOPER,
     );
     const { jobId } = (await created.json()) as { jobId: string };

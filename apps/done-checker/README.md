@@ -152,11 +152,19 @@ To run the API alone: `pnpm --filter @marrow/done-checker server` (add `--demo` 
 Acting as the developer, open "Write a task". Give the full path of the repository's top folder on
 this machine, an optional base commit, an optional setup command (such as `npm ci`, run in each
 clone before the test or build command), the test and build commands, the files the change must
-touch, and the done criteria, one per line. Saving the task stores the base as a full commit hash,
-or the repository's current HEAD when you name none; a base or repository that cannot be resolved
-is refused with the reason. Only the developer role can write a task. The form appears only in the
-local version, since the hosted demo cannot run a new task's commands; the hosted API refuses new
-tasks and criterion changes too.
+touch, and the done criteria. For each criterion, choose what proves it: tests pass (the checks run
+the test command), build passes (they run the build command) or files changed (they compare the
+change with the named files and the agent's list). The agent must claim each criterion with that
+kind. Saving the task stores the base as a full commit hash, or the repository's current HEAD when
+you name none; a base or repository that cannot be resolved is refused with the reason. Only the
+developer role can write a task. The form appears only in the local version, since the hosted demo
+cannot run a new task's commands; the hosted API refuses new tasks and criterion changes too.
+
+Through the API (`POST /api/jobs`), give each criterion as
+`{ "wording": "The tests pass.", "rule": { "evidenceKind": "tests-pass" } }`. A criterion with no
+rule would take any kind, so the agent could choose which checks prove it; the local server refuses
+it, and refuses a rule with `params`, since the checks read the commands and files from the task.
+Rewording a criterion keeps its rule.
 
 ## The `marrow-done` CLI
 
