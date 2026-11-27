@@ -776,6 +776,26 @@ describe('recordVerdict', () => {
 
 // ── 11.7: changeCriterion and recordCheckResult ───────────────────────────
 
+describe('recordVerdict reasons', () => {
+  const reviewer = { identity: 'reviewer@test', role: 'reviewer' };
+
+  it('refuses a return whose reason is only spaces', () => {
+    const { state, claimId } = makeAwaitingReviewState();
+    for (const reason of [' ', '   ', '\t\n ']) {
+      const result = recordVerdict(state, makeAppDef(), claimId, reviewer, 'return', reason, 'evt-v', EVEN_LATER);
+      expect(!result.ok && result.error.code).toBe('VERDICT_REASON_INVALID');
+    }
+  });
+
+  it('stores a reason without its surrounding spaces, and a blank accept reason as none', () => {
+    const { state, claimId } = makeAwaitingReviewState();
+    const returned = recordVerdict(state, makeAppDef(), claimId, reviewer, 'return', '  Quote the final report.  ', 'evt-v', EVEN_LATER);
+    expect(returned.ok && returned.value[0].verdict.reason).toBe('Quote the final report.');
+    const accepted = recordVerdict(state, makeAppDef(), claimId, reviewer, 'accept', '   ', 'evt-v', EVEN_LATER);
+    expect(accepted.ok && accepted.value[0].verdict.reason).toBeNull();
+  });
+});
+
 describe('changeCriterion', () => {
   it('done job → JOB_DONE', () => {
     const state = makeDoneState();

@@ -787,7 +787,8 @@ describe('Property 7 — Return requires reason; accept reason is optional', () 
         fc.oneof(
           fc.constant(null),
           fc.constant(''),
-          fc.string({ minLength: 1001, maxLength: 1200 }),
+          fc.stringMatching(/^[ \t\n]{1,20}$/),
+          fc.string({ minLength: 1001, maxLength: 1200 }).filter((r) => r.trim().length > 1000),
         ),
         (reason) => {
           const appDef = makeAppDef();
@@ -815,10 +816,10 @@ describe('Property 7 — Return requires reason; accept reason is optional', () 
     );
   });
 
-  it('return with 1–1000 char reason → ok (given valid state)', () => {
+  it('return with a reason of 1–1000 characters once trimmed → ok (given valid state)', () => {
     fc.assert(
       fc.property(
-        fc.string({ minLength: 1, maxLength: 1000 }),
+        fc.string({ minLength: 1, maxLength: 1000 }).filter((r) => r.trim().length > 0),
         (reason) => {
           const appDef = makeAppDef();
           const state = buildAwaitingReviewState('agent@test');
@@ -869,10 +870,10 @@ describe('Property 7 — Return requires reason; accept reason is optional', () 
     );
   });
 
-  it('accept with reason >1000 chars → VERDICT_REASON_INVALID', () => {
+  it('accept with reason >1000 chars once trimmed → VERDICT_REASON_INVALID', () => {
     fc.assert(
       fc.property(
-        fc.string({ minLength: 1001, maxLength: 1200 }),
+        fc.string({ minLength: 1001, maxLength: 1200 }).filter((r) => r.trim().length > 1000),
         (reason) => {
           const appDef = makeAppDef();
           const state = buildAwaitingReviewState('agent@test');

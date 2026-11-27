@@ -136,6 +136,7 @@ describe('POST /jobs/:jobId/claims/:claimId/verdict', () => {
   it.each([
     [{ decision: 'return' }],
     [{ decision: 'return', reason: '' }],
+    [{ decision: 'return', reason: '   ' }],
     [{ decision: 'return', reason: 'x'.repeat(1001) }],
     [{ decision: 'accept', reason: 'x'.repeat(1001) }],
     [{ decision: 'accept', reason: 12 }],

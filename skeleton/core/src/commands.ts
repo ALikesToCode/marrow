@@ -340,7 +340,8 @@ export function changeCriterion(
  * 5. actingIdentity.identity is non-empty (IDENTITY_MISSING)
  * 6. actingIdentity.role is in appDef.gatePolicy.allowedRoles (ROLE_NOT_PERMITTED)
  * 7. Self-review forbidden when allowSelfReview is false (SELF_REVIEW_FORBIDDEN)
- * 8. Reason length rules: return requires 1–1000 chars; accept allows null or ≤ 1000 chars (VERDICT_REASON_INVALID)
+ * 8. Reason length rules, after trimming: return requires 1–1000 chars; accept allows null or ≤ 1000 chars
+ *    (VERDICT_REASON_INVALID). The reason is recorded trimmed; a blank accept reason is recorded as null.
  */
 export function recordVerdict(
   state: JobState,
@@ -422,9 +423,11 @@ export function recordVerdict(
     });
   }
 
-  // 8. Reason validation
+  // 8. Reason validation, on the reason without its surrounding spaces: a reason of spaces only
+  //    is no reason.
+  const trimmed = reason === null ? null : reason.trim();
   if (decision === 'return') {
-    if (reason === null || reason.length < 1 || reason.length > 1000) {
+    if (trimmed === null || trimmed.length < 1 || trimmed.length > 1000) {
       return err({
         code: 'VERDICT_REASON_INVALID',
         message: 'a reason between 1 and 1000 characters is required when returning a claim',
@@ -432,13 +435,14 @@ export function recordVerdict(
     }
   } else {
     // accept
-    if (reason !== null && reason.length > 1000) {
+    if (trimmed !== null && trimmed.length > 1000) {
       return err({
         code: 'VERDICT_REASON_INVALID',
         message: 'reason must be 1000 characters or fewer',
       });
     }
   }
+  const recordedReason = trimmed === '' ? null : trimmed;
 
   const selfReviewed = actingIdentity.identity === foundClaim.submitterIdentity;
 
@@ -451,7 +455,7 @@ export function recordVerdict(
     verdict: {
       decision,
       reviewerIdentity: actingIdentity.identity,
-      reason,
+      reason: recordedReason,
       selfReviewed,
       recordedAt: now,
     },
