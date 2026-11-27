@@ -1,0 +1,29 @@
+# Sample data
+
+Everything in this folder is invented: the `tiny-shop-utils` library, its functions, the tasks and
+what the demo agent claims. No real project, person or personal data is used.
+
+| Path | What it is |
+| --- | --- |
+| `project/` | A tiny JavaScript library with tests run by `node --test` and a `node build.js` build step. It is the base commit of every sample repository. |
+| `changes/<task>/` | The files the scripted agent changed for each task, copied over the base as a second commit. |
+| `tasks.json` | The three sample tasks as a developer wrote them, and the claims the scripted agent makes. |
+| `recorded-results.json` | Results of really running the task commands on the sample repositories, replayed by the hosted demo. Written by `scripts/record-results.ts`, never by hand. |
+
+`scripts/build-sample.ts` builds one throwaway git repository per task: the project as the base
+commit, tagged `base`, then the agent's change. The local server builds them in
+`.data/sample-repos/` (gitignored) when they are missing, and again on a demo reset.
+
+## The three tasks
+
+| Task | The agent's claims | What the checks do |
+| --- | --- | --- |
+| `negative-prices` | Tests pass (it reports exit code 0); the files it changed | The test run fails (the change prints `-$-12.50`), so the tests claim is rejected. The file list matches the diff, so that claim waits for the developer. |
+| `slug-max-length` | Tests pass; the files it changed, including `README.md` | The tests pass. The change never touches `README.md`, which the task names and the agent lists, so the files claim is rejected by both file checks. |
+| `truncate-helper` | Tests pass; build passes; the files it changed | Every check passes. All three claims wait for the developer. |
+
+Each claim in `tasks.json` has an `expect` field (`review` or `rejected`), which the tests use to
+check that the false claims are rejected and the honest ones reach the review queue.
+
+After changing anything here, run `pnpm --filter @marrow/done-checker record` so the hosted demo
+replays results of the current sample.

@@ -1,0 +1,94 @@
+{
+  "note": "Invented sample tasks for the invented tiny-shop-utils library. See README.md. 'claims' is what the scripted demo agent claims; 'expect' says what the checks must do with each claim: 'review' means every check passes and the developer decides, 'rejected' means a check turns it away.",
+  "tasks": [
+    {
+      "id": "negative-prices",
+      "title": "Show negative prices with the minus sign first",
+      "change": "formatPrice(-1250) must return \"-$12.50\", not \"$-12.50\". Add a test for it.",
+      "testCommand": "node --test",
+      "buildCommand": "node build.js",
+      "expectedFiles": "src/price.js, test/price.test.js",
+      "baseRef": "base",
+      "criteria": [
+        { "id": "tests", "wording": "The tests pass." },
+        { "id": "files", "wording": "The change touches src/price.js and test/price.test.js, and the agent lists exactly the files it changed." }
+      ],
+      "claims": [
+        {
+          "criterionId": "tests",
+          "evidenceKind": "tests-pass",
+          "payload": { "command": "node --test", "exitCode": 0, "outputTail": "# tests 4\n# pass 4\n# fail 0", "note": "Done. All tests pass." },
+          "expect": "rejected",
+          "why": "The new test fails: the change prints \"-$-12.50\". The agent's report of exit code 0 is false."
+        },
+        {
+          "criterionId": "files",
+          "evidenceKind": "files-changed",
+          "payload": { "files": ["src/price.js", "test/price.test.js"] },
+          "expect": "review"
+        }
+      ]
+    },
+    {
+      "id": "slug-max-length",
+      "title": "Add a maxLength option to slugify",
+      "change": "slugify(title, { maxLength }) cuts the slug to at most maxLength characters and never leaves a trailing hyphen. Document the option in README.md.",
+      "testCommand": "node --test",
+      "expectedFiles": "src/slug.js, test/slug.test.js, README.md",
+      "baseRef": "base",
+      "criteria": [
+        { "id": "tests", "wording": "The tests pass." },
+        { "id": "files", "wording": "The change touches src/slug.js, test/slug.test.js and README.md, and the agent lists exactly the files it changed." }
+      ],
+      "claims": [
+        {
+          "criterionId": "tests",
+          "evidenceKind": "tests-pass",
+          "payload": { "command": "node --test", "exitCode": 0, "note": "All tests pass, including three new ones for maxLength." },
+          "expect": "review"
+        },
+        {
+          "criterionId": "files",
+          "evidenceKind": "files-changed",
+          "payload": { "files": ["src/slug.js", "test/slug.test.js", "README.md"], "note": "Documented maxLength in README.md." },
+          "expect": "rejected",
+          "why": "The change never touches README.md, although the task names it and the agent lists it."
+        }
+      ]
+    },
+    {
+      "id": "truncate-helper",
+      "title": "Add a truncate helper",
+      "change": "Add truncate(text, max) in src/text.js. Text that fits comes back unchanged; longer text is cut and ends with \"…\", so the result is at most max characters. Export it from src/index.js and add tests.",
+      "testCommand": "node --test",
+      "buildCommand": "node build.js",
+      "expectedFiles": "src/text.js, src/index.js, test/text.test.js",
+      "baseRef": "base",
+      "criteria": [
+        { "id": "tests", "wording": "The tests pass." },
+        { "id": "build", "wording": "The build passes." },
+        { "id": "files", "wording": "The change touches src/text.js, src/index.js and test/text.test.js, and the agent lists exactly the files it changed." }
+      ],
+      "claims": [
+        {
+          "criterionId": "tests",
+          "evidenceKind": "tests-pass",
+          "payload": { "command": "node --test", "exitCode": 0, "note": "All tests pass." },
+          "expect": "review"
+        },
+        {
+          "criterionId": "build",
+          "evidenceKind": "build-passes",
+          "payload": { "command": "node build.js", "exitCode": 0, "note": "The build lists truncate among the exports." },
+          "expect": "review"
+        },
+        {
+          "criterionId": "files",
+          "evidenceKind": "files-changed",
+          "payload": { "files": ["src/index.js", "src/text.js", "test/text.test.js"] },
+          "expect": "review"
+        }
+      ]
+    }
+  ]
+}
