@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { claimAnchorId, fill, formatDateTime, labelFor, shortId } from '../format';
 import { useLabels } from '../hooks/use-labels';
 import type { Claim, Decision, EvidenceRenderers } from '../types';
@@ -36,13 +36,26 @@ export function ClaimRow({
     (name) => !claim.checkResults.some((result) => result.checkName === name),
   );
   const verdict = claim.verdict;
+  const articleRef = useRef<HTMLElement>(null);
+  const previousStatus = useRef(claim.status);
+
+  // When a verdict replaces the form, the focused button goes away; keep the
+  // reviewer's place by focusing the claim instead of leaving focus nowhere.
+  useEffect(() => {
+    const was = previousStatus.current;
+    previousStatus.current = claim.status;
+    if (was === 'awaiting_review' && claim.status !== 'awaiting_review' && focusIsLost()) {
+      articleRef.current?.focus();
+    }
+  }, [claim.status]);
 
   return (
     <article
+      ref={articleRef}
       className="marrow-claim"
       data-status={claim.status}
       id={anchor ? claimAnchorId(claim.id) : undefined}
-      tabIndex={anchor ? -1 : undefined}
+      tabIndex={-1}
       aria-labelledby={headingId}
     >
       <header className="marrow-claim__header">
@@ -152,4 +165,10 @@ export function ClaimRow({
       )}
     </article>
   );
+}
+
+/** True when nothing has focus, as after the focused element was removed. */
+export function focusIsLost(): boolean {
+  const active = document.activeElement;
+  return active === null || active === document.body;
 }

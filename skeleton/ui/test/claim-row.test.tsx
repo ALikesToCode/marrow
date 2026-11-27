@@ -91,6 +91,18 @@ describe('ClaimRow', () => {
     }
   });
 
+  it('takes focus when a verdict replaces the focused form', async () => {
+    const user = userEvent.setup();
+    const awaiting = claimById('clm-summary');
+    const onVerdict = vi.fn(async () => {});
+    const { rerender } = render(<ClaimRow claim={awaiting} onVerdict={onVerdict} />);
+    await user.click(screen.getByRole('button', { name: 'Accept' }));
+    expect(document.activeElement?.textContent).toBe('Accept');
+
+    rerender(<ClaimRow claim={{ ...awaiting, status: 'accepted' }} onVerdict={onVerdict} />);
+    expect(document.activeElement).toBe(screen.getByRole('article'));
+  });
+
   it('carries the anchor id only when asked', () => {
     const { container, rerender } = render(<ClaimRow claim={claimById('clm-summary')} />);
     expect(container.querySelector('article')?.id).toBe('');
