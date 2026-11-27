@@ -1,0 +1,37 @@
+{
+  "name": "@marrow/vetting-desk",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:api": "tsx watch src/node-server.ts",
+    "dev:web": "vite",
+    "sample": "node scripts/bundle-sample.mjs",
+    "build": "vite build",
+    "test": "vitest run --passWithNoTests",
+    "typecheck": "tsc --noEmit",
+    "worker:dry-run": "vite build && wrangler deploy --dry-run --outdir dist-worker",
+    "worker:dev": "vite build && wrangler dev --local"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@marrow/core": "workspace:*",
+    "@marrow/server": "workspace:*",
+    "@marrow/ui": "workspace:*",
+    "hono": "^4.13.20",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.7",
+    "wrangler": "^4.168.0"
+  }
+}

@@ -1,0 +1,6 @@
+# Local SQLite database for `pnpm dev`
+data/
+# Web build and wrangler output
+dist/
+dist-worker/
+.wrangler/
