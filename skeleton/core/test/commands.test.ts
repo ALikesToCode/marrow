@@ -189,6 +189,59 @@ function makeAwaitingReviewState(): { state: JobState; claimId: string } {
   return { state: afterCheck.value, claimId: 'claim-1' };
 }
 
+/**
+ * Build a done job that still holds a second claim awaiting review: two claims on the only
+ * criterion pass their checks, then the first is accepted, which makes the job done.
+ */
+function makeDoneWithWaitingClaimState(): { state: JobState; waitingClaimId: string } {
+  const appDef = makeAppDef();
+  const { state: awaiting } = makeAwaitingReviewState();
+
+  const submitResult = submitClaim(
+    awaiting,
+    appDef,
+    {
+      criterionId: 'c1',
+      criterionWording: 'Criterion 1',
+      evidence: { evidenceKind: 'test-evidence', payload: { data: 'more proof' } },
+    },
+    'agent@test',
+    ['check-1'],
+    { claimId: 'claim-2', eventId: 'evt-claim-2' },
+    LATER,
+  );
+  if (!submitResult.ok) throw new Error();
+  const afterClaim = applyEvent(awaiting, submitResult.value[0]);
+  if (!afterClaim.ok) throw new Error();
+
+  const checkResult = recordCheckResult(
+    afterClaim.value,
+    'claim-2',
+    { checkName: 'check-1', passed: true, reason: null },
+    'evt-check-2',
+    LATER,
+  );
+  if (!checkResult.ok) throw new Error();
+  const afterCheck = applyEvent(afterClaim.value, checkResult.value[0]);
+  if (!afterCheck.ok) throw new Error();
+
+  const verdictResult = recordVerdict(
+    afterCheck.value,
+    appDef,
+    'claim-1',
+    { identity: 'reviewer@test', role: 'reviewer' },
+    'accept',
+    null,
+    'evt-verdict-1',
+    EVEN_LATER,
+  );
+  if (!verdictResult.ok) throw new Error();
+  const afterVerdict = applyEvent(afterCheck.value, verdictResult.value[0]);
+  if (!afterVerdict.ok) throw new Error();
+
+  return { state: afterVerdict.value, waitingClaimId: 'claim-2' };
+}
+
 // ── 11.3: createJob ───────────────────────────────────────────────────────
 
 describe('createJob', () => {
@@ -291,6 +344,19 @@ describe('completeRun', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value[0].error).toBe('Build failed');
+  });
+
+  it('done job → JOB_DONE, with or without error text', () => {
+    // Reviewers finished the job while the run was still in progress.
+    const state = makeDoneState();
+    expect(state.status).toBe('done');
+    expect(state.runCompletedAt).toBeNull();
+    for (const errorText of [null, 'Build failed']) {
+      const result = completeRun(state, errorText, 'evt-done', EVEN_LATER);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error.code).toBe('JOB_DONE');
+    }
   });
 });
 
@@ -405,6 +471,31 @@ describe('recordVerdict', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.code).toBe('CLAIM_NOT_FOUND');
+  });
+
+  it('done job → JOB_DONE, even for a claim still awaiting review', () => {
+    const { state, waitingClaimId } = makeDoneWithWaitingClaimState();
+    expect(state.status).toBe('done');
+    const waiting = state.criteria[0]!.claims.find((c) => c.id === waitingClaimId);
+    expect(waiting?.status).toBe('awaiting_review');
+    for (const [decision, reason] of [
+      ['accept', null],
+      ['return', 'Too late.'],
+    ] as const) {
+      const result = recordVerdict(
+        state,
+        appDef,
+        waitingClaimId,
+        { identity: 'reviewer@test', role: 'reviewer' },
+        decision,
+        reason,
+        'evt-v-late',
+        EVEN_LATER,
+      );
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.error.code).toBe('JOB_DONE');
+    }
   });
 
   it('claim not in awaiting_review → CLAIM_NOT_AWAITING_REVIEW', () => {

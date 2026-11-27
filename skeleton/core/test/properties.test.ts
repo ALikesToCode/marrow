@@ -27,8 +27,10 @@ import {
   deriveClaimStatus,
 } from '../src/index';
 import { ok } from '../src/result';
+import type { Result } from '../src/result';
 import type {
   AppDefinition,
+  AppError,
   JobState,
   JobEvent,
   SpecCreatedEvent,
@@ -1333,6 +1335,200 @@ describe('Property 12 — awaiting_review iff every expected name has a passing 
           }
           // Regardless of status, the claim must never be 'accepted' without a verdict.
           expect(claim.status).not.toBe('accepted');
+        },
+      ),
+      { numRuns: 200 },
+    );
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+// Property 13 — A done job accepts no more changes
+// Validates: done is terminal for every command; command events always apply
+// ─────────────────────────────────────────────────────────────────────────
+describe('Property 13 — A done job accepts no more changes', () => {
+  it('every command event applies, replay equals stepping, and once done every command returns JOB_DONE', () => {
+    const appDef = makeAppDef();
+    const reviewer = { identity: 'reviewer@test', role: 'reviewer' };
+    const evidence = { evidenceKind: 'test-evidence', payload: {} };
+
+    type Cmd =
+      | { type: 'startRun' }
+      | { type: 'completeRun'; failed: boolean }
+      | { type: 'submitClaim'; criterion: number }
+      | { type: 'recordCheck'; passed: boolean }
+      | { type: 'verdict'; accept: boolean }
+      | { type: 'changeCriterion'; criterion: number; newWording: string };
+
+    const arbCmd: fc.Arbitrary<Cmd> = fc.oneof(
+      fc.constant<Cmd>({ type: 'startRun' }),
+      fc.record({ type: fc.constant<'completeRun'>('completeRun'), failed: fc.boolean() }),
+      fc.record({ type: fc.constant<'submitClaim'>('submitClaim'), criterion: fc.nat(2) }),
+      fc.record({ type: fc.constant<'recordCheck'>('recordCheck'), passed: fc.boolean() }),
+      fc.record({ type: fc.constant<'verdict'>('verdict'), accept: fc.boolean() }),
+      fc.record({
+        type: fc.constant<'changeCriterion'>('changeCriterion'),
+        criterion: fc.nat(2),
+        newWording: arbWording,
+      }),
+    );
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 2, max: 3 }),
+        fc.array(arbCmd, { minLength: 0, maxLength: 20 }),
+        (criterionCount, cmds) => {
+          const wordings = Array.from({ length: criterionCount }, (_, i) => `Criterion ${i}`);
+          const base = buildBaseEvents(wordings);
+          let log: JobEvent[] = [...base.events];
+          let state: JobState = base.state;
+          let seq = 0;
+
+          /** Applies a command's event. Every event a command returns must apply. */
+          const step = (r: Result<[JobEvent], AppError>): boolean => {
+            if (!r.ok) return false;
+            const applied = applyEvent(state, r.value[0]);
+            expect(applied.ok).toBe(true);
+            if (!applied.ok) return false;
+            log = [...log, r.value[0]];
+            state = applied.value;
+            seq++;
+            return true;
+          };
+
+          const findClaim = (status: string): string | null => {
+            for (const criterion of state.criteria) {
+              const claim = criterion.claims.find((c) => c.status === status);
+              if (claim) return claim.id;
+            }
+            return null;
+          };
+
+          const submitOn = (index: number): Result<[JobEvent], AppError> => {
+            const criterion = state.criteria[index % state.criteria.length]!;
+            return submitClaim(
+              state,
+              appDef,
+              { criterionId: criterion.id, criterionWording: criterion.wording, evidence },
+              'agent@test',
+              ['check-1'],
+              { claimId: `p13-claim-${seq}`, eventId: `p13-evt-${seq}` },
+              LATER,
+            );
+          };
+
+          const runCmd = (cmd: Cmd): void => {
+            const id = `p13-evt-${seq}`;
+            switch (cmd.type) {
+              case 'startRun':
+                step(startRun(state, id, LATER));
+                return;
+              case 'completeRun':
+                step(completeRun(state, cmd.failed ? 'runner failed' : null, id, LATER));
+                return;
+              case 'submitClaim':
+                step(submitOn(cmd.criterion));
+                return;
+              case 'recordCheck': {
+                const claimId = findClaim('submitted');
+                if (claimId === null) return;
+                step(
+                  recordCheckResult(
+                    state,
+                    claimId,
+                    { checkName: 'check-1', passed: cmd.passed, reason: cmd.passed ? null : 'failed' },
+                    id,
+                    LATER,
+                  ),
+                );
+                return;
+              }
+              case 'verdict': {
+                const claimId = findClaim('awaiting_review');
+                if (claimId === null) return;
+                step(
+                  recordVerdict(
+                    state,
+                    appDef,
+                    claimId,
+                    reviewer,
+                    cmd.accept ? 'accept' : 'return',
+                    cmd.accept ? null : 'Needs more.',
+                    id,
+                    LATER,
+                  ),
+                );
+                return;
+              }
+              case 'changeCriterion': {
+                const criterion = state.criteria[cmd.criterion % state.criteria.length]!;
+                step(changeCriterion(state, criterion.id, cmd.newWording, id, LATER));
+                return;
+              }
+            }
+          };
+
+          /** On a done job, every command that changes the job is refused with JOB_DONE. */
+          const expectDoneRefusals = (): void => {
+            const codes = new Set<string>();
+            const refused = (r: Result<unknown, AppError>): void => {
+              expect(r.ok).toBe(false);
+              if (!r.ok) codes.add(r.error.code);
+            };
+            refused(startRun(state, 'p13-late', LATER));
+            refused(completeRun(state, null, 'p13-late', LATER));
+            refused(completeRun(state, 'runner failed', 'p13-late', LATER));
+            for (const [i, criterion] of state.criteria.entries()) {
+              refused(submitOn(i));
+              refused(changeCriterion(state, criterion.id, 'Changed late.', 'p13-late', LATER));
+              for (const claim of criterion.claims) {
+                refused(recordVerdict(state, appDef, claim.id, reviewer, 'accept', null, 'p13-late', LATER));
+                refused(recordVerdict(state, appDef, claim.id, reviewer, 'return', 'Late.', 'p13-late', LATER));
+              }
+            }
+            expect([...codes]).toEqual(['JOB_DONE']);
+          };
+
+          for (const cmd of cmds) {
+            runCmd(cmd);
+            if (state.status === 'done') expectDoneRefusals();
+          }
+
+          // Finish the job through the commands: accept a claim on every unsatisfied criterion.
+          for (let i = 0; i < state.criteria.length; i++) {
+            if (state.criteria[i]!.satisfied) continue;
+            const claimId = `p13-claim-${seq}`;
+            expect(step(submitOn(i))).toBe(true);
+            expect(
+              step(
+                recordCheckResult(
+                  state,
+                  claimId,
+                  { checkName: 'check-1', passed: true, reason: null },
+                  `p13-evt-${seq}`,
+                  LATER,
+                ),
+              ),
+            ).toBe(true);
+            expect(
+              step(recordVerdict(state, appDef, claimId, reviewer, 'accept', null, `p13-evt-${seq}`, LATER)),
+            ).toBe(true);
+          }
+          expect(state.status).toBe('done');
+          expectDoneRefusals();
+
+          // The same commands again, after done, append nothing (check results aside: they are
+          // only ever recorded with their claim, which a done job refuses).
+          const doneLength = log.length;
+          for (const cmd of cmds) {
+            if (cmd.type !== 'recordCheck') runCmd(cmd);
+          }
+          expect(log.length).toBe(doneLength);
+
+          const replayed = replayLog(log);
+          expect(replayed.ok).toBe(true);
+          if (!replayed.ok) return;
+          expect(replayed.value).toEqual(state);
         },
       ),
       { numRuns: 200 },

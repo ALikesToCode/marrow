@@ -37,7 +37,7 @@ export function registerVerdictRoutes(app: Hono<ServerEnv>, deps: ServerDeps): v
       const loaded = await loadJob(deps.storage, jobId);
       if (!loaded.ok) return loaded;
       const { state, seq } = loaded.value;
-      // Done is terminal. Core's recordVerdict does not check this itself, so the server does.
+      // Done is terminal. Core's recordVerdict refuses it too; checking here gives a clearer message.
       if (state.status === 'done') {
         return err({ code: 'JOB_DONE', message: 'this job is already done, so no further verdicts can be recorded' });
       }
