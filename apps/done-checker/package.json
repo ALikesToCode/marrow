@@ -1,0 +1,33 @@
+{
+  "name": "@marrow/done-checker",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Checks a coding agent's done claim: re-runs the task's commands, reads the git diff, and holds every surviving claim for a developer to accept or return.",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@marrow/core": "workspace:*",
+    "@marrow/server": "workspace:*",
+    "@marrow/ui": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "hono": "^4.13.20",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.7",
+    "wrangler": "^4.168.0"
+  }
+}
