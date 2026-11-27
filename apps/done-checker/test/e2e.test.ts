@@ -236,6 +236,34 @@ describe('the API around the skeleton', () => {
     expect((await app.request(`/api/jobs/${jobId}`)).status).toBe(200);
   });
 
+  it('knows the agent under any case of its identity, and refuses it before running anything', async () => {
+    let rebuilt = 0;
+    const counted = await memoryApi({
+      executor: new LocalExecutor(),
+      mode: 'local',
+      sampleRepoRoot: root,
+      demo: true,
+      beforeReset: async () => {
+        rebuilt += 1;
+      },
+    });
+    for (const identity of ['Coding-Agent', 'CODING-AGENT']) {
+      const asAgent = { 'X-Acting-Identity': identity, 'X-Acting-Role': 'developer' };
+      // A reset is refused before the sample repositories are rebuilt.
+      const reset = await post(counted, '/api/reset', undefined, asAgent);
+      expect([reset.status, ((await reset.json()) as { error: { message: string } }).error.message]).toEqual([403, expect.stringMatching(/^Only a developer can reset/)]);
+      // A task is refused before its base is pinned, which would run git in the repository.
+      const task = { spec: { title: 'T', fields: { change: 'x', repository: '/no/such/folder' } }, criteria: [TESTS_PASS] };
+      const created = await post(counted, '/api/jobs', task, asAgent);
+      expect([created.status, ((await created.json()) as { error: { message: string } }).error.message]).toEqual([403, expect.stringMatching(/^Only a developer writes or changes a task/)]);
+      // A verdict is refused by the done-checker's own guard.
+      const job = await getJob(counted, 'slug-max-length');
+      const verdictResponse = await post(counted, `/api/jobs/${job.id}/claims/${latest(job, 'tests').id}/verdict`, { decision: 'accept', reason: null }, asAgent);
+      expect([verdictResponse.status, ((await verdictResponse.json()) as { error: { message: string } }).error.message]).toEqual([403, expect.stringMatching(/^The coding agent \("coding-agent"\) may submit claims but never records a verdict/)]);
+    }
+    expect(rebuilt).toBe(0);
+  });
+
   it('puts the sample tasks and their repositories back on a demo reset by a developer', async () => {
     const response = await post(app, '/api/reset', undefined, AS_DEVELOPER);
     expect(response.status).toBe(200);

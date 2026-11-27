@@ -8,8 +8,9 @@ themselves, and they reject any claim the results contradict. A check can only r
 Every claim that survives waits for the developer, who accepts or returns it with a reason.
 
 The agent can fetch tasks and submit claims through the API, the `marrow-done` CLI and an MCP
-server. It cannot record a verdict: the API refuses any verdict from the agent's identity or the
-agent role, and neither the CLI nor the MCP server has a verdict command. Passing the checks does
+server. It cannot record a verdict: the API refuses any verdict from the agent's identity (compared
+trimmed and in any case, so `Coding-Agent` is the agent too) or the agent role, and neither the CLI
+nor the MCP server has a verdict command. Passing the checks does
 not make a task done. The developer decides.
 
 The done-checker is the second app built on the Marrow skeleton (`skeleton/`). Compare

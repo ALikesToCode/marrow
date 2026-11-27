@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import type { Context, Next } from 'hono';
+import { isAgentIdentity } from '@marrow/core';
 import type { StorageAdapter } from '@marrow/core';
 import {
   ACTING_IDENTITY_HEADER,
@@ -222,8 +223,9 @@ function header(c: Context, name: string): string {
   return (c.req.header(name) ?? '').trim();
 }
 
+/** The agent's identity, trimmed and in any case as Marrow compares it, or the agent role. */
 function actsAsAgent(c: Context): boolean {
-  return header(c, ACTING_IDENTITY_HEADER) === AGENT_IDENTITY || header(c, ACTING_ROLE_HEADER) === AGENT_ROLE;
+  return isAgentIdentity(AGENT_IDENTITY, header(c, ACTING_IDENTITY_HEADER)) || header(c, ACTING_ROLE_HEADER) === AGENT_ROLE;
 }
 
 function refuse(c: Context, message: string): Response {
