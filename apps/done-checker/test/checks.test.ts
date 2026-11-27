@@ -1,0 +1,252 @@
+import { afterAll, describe, expect, it } from 'vitest';
+import type { Check, CheckResult, Evidence, JobState } from '@marrow/core';
+import { DemoAgentRunner, createDoneCheckerApp } from '../src/app.ts';
+import type { CommandExecutor } from '../src/executor.ts';
+import { LocalExecutor } from '../src/local-executor.ts';
+import { RecordedExecutor } from '../src/recorded-executor.ts';
+import { FakeExecutor, TempRepo, cleanUp, snapshotWith, tempDir } from './support.ts';
+
+afterAll(cleanUp);
+
+function checksFor(executor: CommandExecutor, kind: string): Check[] {
+  const checks = createDoneCheckerApp({ executor, sampleRepoRoot: '/unused' }).evidenceKinds[kind];
+  if (checks === undefined) throw new Error(`no checks for ${kind}`);
+  return checks;
+}
+
+async function runAll(checks: Check[], evidence: Evidence, snapshot: JobState): Promise<CheckResult[]> {
+  return Promise.all(checks.map((check) => check.run(evidence, snapshot)));
+}
+
+const testsClaim = (payload: unknown = {}): Evidence => ({ evidenceKind: 'tests-pass', payload });
+const filesClaim = (files: unknown): Evidence => ({ evidenceKind: 'files-changed', payload: { files } });
+
+describe('tests-pass: test-command-passes', () => {
+  const spec = { repository: '/work/shop', testCommand: 'npm test' };
+
+  it('rejects a claim when the test command fails, with the end of the output as the reason', async () => {
+    const executor = new FakeExecutor().on('npm test', { exitCode: 1, output: 'ok 1\nnot ok 2 - rounds half up\n# fail 1\n' });
+    const [result] = await runAll(checksFor(executor, 'tests-pass'), testsClaim(), snapshotWith(spec));
+    expect(result?.passed).toBe(false);
+    expect(result?.reason).toMatch(/^Ran `npm test` in the task's repository: exit code 1, so the claim is rejected\./);
+    expect(result?.reason).toContain('not ok 2 - rounds half up\n# fail 1');
+  });
+
+  it('passes when the test command exits with 0', async () => {
+    const executor = new FakeExecutor().on('npm test', { exitCode: 0, output: '# pass 12\n' });
+    const [result] = await runAll(checksFor(executor, 'tests-pass'), testsClaim(), snapshotWith(spec));
+    expect(result).toMatchObject({ passed: true });
+    expect(result?.reason).toContain('exit code 0');
+  });
+
+  it("runs the task's command in the task's repository, whatever the claim says it ran", async () => {
+    const executor = new FakeExecutor().on('npm test', { exitCode: 1, output: 'failed' });
+    const claim = testsClaim({ command: 'true', exitCode: 0, outputTail: '# pass 99', note: 'All good.' });
+    const [result] = await runAll(checksFor(executor, 'tests-pass'), claim, snapshotWith(spec));
+    expect(result?.passed).toBe(false);
+    expect(executor.requests).toHaveLength(1);
+    expect(executor.requests[0]).toMatchObject({ command: 'npm test', cwd: '/work/shop' });
+    expect(executor.requests[0]?.args).toBeUndefined();
+  });
+
+  it('rejects without running anything when the task names no test command', async () => {
+    const executor = new FakeExecutor();
+    const [result] = await runAll(checksFor(executor, 'tests-pass'), testsClaim({ command: 'true' }), snapshotWith({ repository: '/work/shop' }));
+    expect(result?.passed).toBe(false);
+    expect(result?.reason).toMatch(/names no test command/);
+    expect(executor.requests).toHaveLength(0);
+  });
+
+  it('rejects when the command times out or cannot run', async () => {
+    const timedOut = new FakeExecutor().on('npm test', { exitCode: null, timedOut: true, output: 'waiting…' });
+    const [slow] = await runAll(checksFor(timedOut, 'tests-pass'), testsClaim(), snapshotWith(spec));
+    expect(slow?.passed).toBe(false);
+    expect(slow?.reason).toMatch(/did not finish within 120 seconds/);
+
+    const missing = new FakeExecutor().on('npm test', { exitCode: null, error: 'The repository folder /work/shop does not exist on this machine.' });
+    const [broken] = await runAll(checksFor(missing, 'tests-pass'), testsClaim(), snapshotWith(spec));
+    expect(broken?.passed).toBe(false);
+    expect(broken?.reason).toMatch(/did not run\. The repository folder \/work\/shop does not exist/);
+  });
+
+  it('says a replayed result is a recording, never a run made now', async () => {
+    const executor = new RecordedExecutor(
+      {
+        note: '',
+        recordedAt: '2026-11-27T06:00:00.000Z',
+        recordedWith: '',
+        results: [{ repository: 'shop', command: 'npm test', exitCode: 1, timedOut: false, output: '# fail 1', truncated: false, durationMs: 5, error: null }],
+      },
+      'recorded-sample',
+    );
+    const [result] = await runAll(checksFor(executor, 'tests-pass'), testsClaim(), snapshotWith({ repository: 'recorded-sample/shop', testCommand: 'npm test' }));
+    expect(result?.passed).toBe(false);
+    expect(result?.reason).toMatch(/^Replayed a recorded run of `npm test` \(recorded 2026-11-27 .*the hosted demo does not run commands\)/);
+    expect(result?.reason).not.toMatch(/^Ran /);
+  });
+});
+
+describe('build-passes: build-command-passes', () => {
+  it('runs the build command, not the test command', async () => {
+    const executor = new FakeExecutor().on('npm run build', { exitCode: 2, output: 'error TS2304' });
+    const [result] = await runAll(
+      checksFor(executor, 'build-passes'),
+      { evidenceKind: 'build-passes', payload: {} },
+      snapshotWith({ repository: '/work/shop', testCommand: 'npm test', buildCommand: 'npm run build' }),
+    );
+    expect(result?.passed).toBe(false);
+    expect(result?.reason).toContain('exit code 2');
+    expect(executor.requests.map((r) => r.command)).toEqual(['npm run build']);
+  });
+});
+
+describe('files-changed, on a real git repository', () => {
+  const executor = new LocalExecutor();
+  const checks = () => checksFor(executor, 'files-changed');
+  const base = { 'src/price.js': 'export const a = 1;\n', 'test/price.test.js': '// tests\n', 'README.md': '# Shop\n' };
+
+  async function changedRepo(): Promise<TempRepo> {
+    const repo = await TempRepo.create(base);
+    await repo.write({ 'src/price.js': 'export const a = 2;\n', 'test/price.test.js': '// more tests\n' });
+    await repo.commit('Agent change');
+    return repo;
+  }
+
+  it('passes both checks when the named files are touched and the list matches the diff', async () => {
+    const repo = await changedRepo();
+    const results = await runAll(
+      checks(),
+      filesClaim(['./test/price.test.js', 'src/price.js']),
+      snapshotWith({ repository: repo.dir, baseRef: 'base', expectedFiles: 'src/price.js, test/price.test.js' }),
+    );
+    expect(results.map((r) => [r.checkName, r.passed])).toEqual([
+      ['named-files-touched', true],
+      ['claimed-files-match-diff', true],
+    ]);
+    expect(results[0]?.reason).toContain('Changed: src/price.js, test/price.test.js');
+  });
+
+  it('rejects when the change misses a file the task names', async () => {
+    const repo = await changedRepo();
+    const [named] = await runAll(
+      checks(),
+      filesClaim(['src/price.js', 'test/price.test.js']),
+      snapshotWith({ repository: repo.dir, baseRef: 'base', expectedFiles: 'src/price.js\ntest/price.test.js\nREADME.md' }),
+    );
+    expect(named?.passed).toBe(false);
+    expect(named?.reason).toMatch(/^The change does not touch README\.md, which the task names\./);
+    expect(named?.reason).toContain('Named in the task: src/price.js, test/price.test.js, README.md');
+  });
+
+  it("rejects when the agent's list differs from the diff, in either direction", async () => {
+    const repo = await changedRepo();
+    const spec = snapshotWith({ repository: repo.dir, baseRef: 'base' });
+    const [, extra] = await runAll(checks(), filesClaim(['src/price.js', 'test/price.test.js', 'README.md']), spec);
+    expect(extra?.passed).toBe(false);
+    expect(extra?.reason).toMatch(/The agent lists README\.md, which the change does not touch\./);
+
+    const [, missing] = await runAll(checks(), filesClaim(['src/price.js']), spec);
+    expect(missing?.passed).toBe(false);
+    expect(missing?.reason).toMatch(/The change touches test\/price\.test\.js, which the agent does not list\./);
+  });
+
+  it('counts uncommitted and new files, with or without a base', async () => {
+    const repo = await TempRepo.create(base);
+    await repo.write({ 'README.md': '# Shop, edited\n', 'src/new.js': 'export {};\n' });
+    for (const fields of [{}, { baseRef: 'base' }]) {
+      const results = await runAll(
+        checks(),
+        filesClaim(['README.md', 'src/new.js']),
+        snapshotWith({ repository: repo.dir, expectedFiles: 'README.md', ...fields }),
+      );
+      expect(results.every((r) => r.passed)).toBe(true);
+    }
+  });
+
+  it('rejects a claim that lists no files', async () => {
+    const repo = await changedRepo();
+    for (const payload of [{}, { files: 'src/price.js' }, { files: [1, 2] }, null]) {
+      const [, result] = await runAll(checks(), { evidenceKind: 'files-changed', payload }, snapshotWith({ repository: repo.dir, baseRef: 'base' }));
+      expect(result?.passed).toBe(false);
+      expect(result?.reason).toMatch(/does not list the files the agent changed/);
+    }
+  });
+
+  it('rejects when the folder is not a git repository', async () => {
+    const dir = await tempDir();
+    const [result] = await runAll(checks(), filesClaim(['a.js']), snapshotWith({ repository: dir, expectedFiles: 'a.js' }));
+    expect(result?.passed).toBe(false);
+    expect(result?.reason).toMatch(/is not a git work tree/);
+  });
+
+  it('never passes a base that git could read as an option', async () => {
+    const fake = new FakeExecutor();
+    const [result] = await runAll(
+      checksFor(fake, 'files-changed'),
+      filesClaim(['a.js']),
+      snapshotWith({ repository: '/work/shop', baseRef: '--output=/tmp/x', expectedFiles: 'a.js' }),
+    );
+    expect(result?.passed).toBe(false);
+    expect(result?.reason).toMatch(/is not a plain branch, tag or commit name/);
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it('runs git directly with fixed arguments, never through a shell', async () => {
+    const fake = new FakeExecutor()
+      .on('git rev-parse --is-inside-work-tree', { output: 'true\n' })
+      .on('git diff --name-only --relative --no-color -z main...HEAD', { output: 'a.js\u0000' })
+      .on('git diff --name-only --relative --no-color -z HEAD', { output: '' })
+      .on('git ls-files --others --exclude-standard -z', { output: '' });
+    const results = await runAll(
+      checksFor(fake, 'files-changed'),
+      filesClaim(['a.js']),
+      snapshotWith({ repository: '/work/shop', baseRef: 'main', expectedFiles: 'a.js' }),
+    );
+    expect(results.every((r) => r.passed)).toBe(true);
+    expect(fake.requests.every((r) => r.command === 'git' && Array.isArray(r.args) && r.cwd === '/work/shop')).toBe(true);
+  });
+});
+
+describe('DemoAgentRunner', () => {
+  const evidence = { evidenceKind: 'tests-pass', payload: {} };
+  const runner = new DemoAgentRunner({ 'task-a': { tests: evidence, files: evidence } });
+
+  function job(id: string, claims: Record<string, string[]>): JobState {
+    return {
+      ...snapshotWith({}),
+      id,
+      criteria: Object.entries(claims).map(([criterionId, statuses]) => ({
+        id: criterionId,
+        wording: `Criterion ${criterionId}`,
+        satisfied: false,
+        claims: statuses.map((status, i) => ({
+          id: `${criterionId}-${i}`,
+          criterionId,
+          criterionWording: `Criterion ${criterionId}`,
+          submitterIdentity: 'coding-agent',
+          evidence,
+          expectedChecks: ['x'],
+          checkResults: [],
+          verdict: null,
+          status: status as 'submitted',
+          submittedAt: '2026-11-27T00:00:00.000Z',
+        })),
+      })),
+    };
+  }
+
+  it('claims only criteria with no claim, or whose latest claim was rejected, returned or retired', async () => {
+    const result = await runner.run(job('task-a', { tests: ['rejected_by_check'], files: ['awaiting_review'] }));
+    expect(result.ok && result.value.map((c) => c.criterionId)).toEqual(['tests']);
+
+    const again = await runner.run(job('task-a', { tests: [], files: ['awaiting_review', 'returned'] }));
+    expect(again.ok && again.value.map((c) => c.criterionId)).toEqual(['tests', 'files']);
+  });
+
+  it('makes no claim when nothing needs one, and knows only the sample tasks', async () => {
+    const none = await runner.run(job('task-a', { tests: ['accepted'], files: ['awaiting_review'] }));
+    expect(none.ok).toBe(false);
+    const unknown = await runner.run(job('someone-elses-task', { tests: [] }));
+    expect(!unknown.ok && unknown.error.message).toMatch(/only knows the sample tasks/);
+  });
+});

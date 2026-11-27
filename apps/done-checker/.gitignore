@@ -1,0 +1,5 @@
+# Local database and the sample repositories the local server builds.
+.data/
+# Web build and Workers state.
+dist/
+.wrangler/

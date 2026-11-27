@@ -1,0 +1,11 @@
+{
+  "name": "tiny-shop-utils",
+  "version": "1.0.0",
+  "private": true,
+  "description": "An invented sample library for the done-checker demo.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "build": "node build.js"
+  }
+}

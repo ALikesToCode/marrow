@@ -1,0 +1,5 @@
+/** Formats an amount in cents as dollars: formatPrice(1250) is "$12.50". */
+export function formatPrice(cents) {
+  if (!Number.isInteger(cents)) throw new TypeError('cents must be a whole number');
+  return `$${(cents / 100).toFixed(2)}`;
+}

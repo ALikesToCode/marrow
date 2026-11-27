@@ -1,0 +1,235 @@
+import { useEffect, useState } from 'react';
+import type { MouseEvent as ReactMouseEvent } from 'react';
+import {
+  JobDetail,
+  JobList,
+  LabelsProvider,
+  ReviewQueue,
+  createActingAsStore,
+  createApiClient,
+  useActingAs,
+} from '@marrow/ui';
+import type { ActingAsStore, ActingIdentity } from '@marrow/ui';
+import type { AboutBody } from '../api.ts';
+import { LABELS } from '../app.ts';
+import { ACTING_ROLES, AGENT_IDENTITY, AGENT_ROLE, REVIEWER_ROLE } from '../evidence.ts';
+import { NewTask } from './new-task.tsx';
+import { EVIDENCE_RENDERERS } from './renderers.tsx';
+
+const PRESETS: Array<ActingIdentity & { label: string; note: string }> = [
+  { identity: 'dev-reviewer', role: REVIEWER_ROLE, label: 'Developer', note: 'writes tasks, accepts or returns claims' },
+  { identity: AGENT_IDENTITY, role: AGENT_ROLE, label: 'Coding agent', note: 'submits claims, refused at the review gate' },
+  { identity: 'visitor', role: 'viewer', label: 'Viewer', note: 'reads only' },
+];
+
+const actingAs = createActingAsStore({ storageKey: 'done-checker.acting-as', defaultActingAs: PRESETS[0]! });
+const client = createApiClient({ baseUrl: '/api', getActingAs: actingAs.get });
+
+type Route = { name: 'tasks' } | { name: 'review' } | { name: 'new' } | { name: 'job'; id: string } | { name: 'missing' };
+
+function routeOf(pathname: string): Route {
+  if (pathname === '/' || pathname === '') return { name: 'tasks' };
+  if (pathname === '/review') return { name: 'review' };
+  if (pathname === '/new') return { name: 'new' };
+  const job = /^\/jobs\/([^/]+)$/.exec(pathname);
+  if (job?.[1] !== undefined) return { name: 'job', id: decodeURIComponent(job[1]) };
+  return { name: 'missing' };
+}
+
+function navigate(href: string) {
+  window.history.pushState(null, '', href);
+  window.dispatchEvent(new PopStateEvent('popstate'));
+}
+
+/** Follows links inside the app without a page load. */
+function onLinkClick(event: ReactMouseEvent) {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const anchor = (event.target as Element).closest('a');
+  if (anchor === null || anchor.target !== '' || anchor.hasAttribute('download')) return;
+  const url = new URL(anchor.href, window.location.href);
+  if (url.origin !== window.location.origin || url.pathname.startsWith('/api')) return;
+  if (url.pathname === window.location.pathname && url.hash !== '') return;
+  event.preventDefault();
+  navigate(url.pathname + url.search + url.hash);
+}
+
+function usePath(): string {
+  const [path, setPath] = useState(window.location.pathname);
+  useEffect(() => {
+    const update = () => setPath(window.location.pathname);
+    window.addEventListener('popstate', update);
+    return () => window.removeEventListener('popstate', update);
+  }, []);
+  return path;
+}
+
+type AboutState = { status: 'loading' } | { status: 'ok'; about: AboutBody } | { status: 'error' };
+
+function useAbout(): AboutState {
+  const [state, setState] = useState<AboutState>({ status: 'loading' });
+  useEffect(() => {
+    let live = true;
+    fetch('/api/about', { headers: { Accept: 'application/json' } })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(String(response.status));
+        const about = (await response.json()) as AboutBody;
+        if (live) setState({ status: 'ok', about });
+      })
+      .catch(() => live && setState({ status: 'error' }));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return state;
+}
+
+export function App() {
+  const route = routeOf(usePath());
+  const about = useAbout();
+  const local = about.status === 'ok' && about.about.mode === 'local';
+
+  return (
+    <LabelsProvider labels={LABELS}>
+      <div className="dc-app marrow-ui" onClick={onLinkClick}>
+        <a className="dc-skip" href="#main">
+          Skip to the content
+        </a>
+        <header className="dc-header">
+          <p className="dc-brand">Marrow · Done-checker</p>
+          <h1>Check a coding agent’s “done” before you sign it off</h1>
+          <p className="dc-lede">
+            You write the task: what to change, the test and build commands, and the files the change must touch. The coding agent
+            claims each criterion is met. The checks do not take its word: they run your commands in the repository and read the git
+            diff themselves, and reject any claim the results contradict. Every claim that survives waits for you to accept or return
+            it, with a reason. The agent can submit claims but cannot record a verdict.
+          </p>
+          <ModeBanner about={about} />
+          <nav className="dc-nav" aria-label="Done-checker">
+            <NavLink href="/" current={route.name === 'tasks'}>
+              Tasks
+            </NavLink>
+            <NavLink href="/review" current={route.name === 'review'}>
+              Review queue
+            </NavLink>
+            {local && (
+              <NavLink href="/new" current={route.name === 'new'}>
+                Write a task
+              </NavLink>
+            )}
+          </nav>
+          <div className="dc-toolbar">
+            <PresetBar store={actingAs} />
+            {about.status === 'ok' && about.about.demo && <ResetButton local={local} />}
+          </div>
+        </header>
+        <main id="main" tabIndex={-1} className="dc-main">
+          {route.name === 'tasks' && <JobList client={client} />}
+          {route.name === 'review' && (
+            <ReviewQueue client={client} actingAsStore={actingAs} allowedRoles={ACTING_ROLES} evidenceRenderers={EVIDENCE_RENDERERS} />
+          )}
+          {route.name === 'job' && (
+            <JobDetail
+              key={route.id}
+              client={client}
+              jobId={route.id}
+              actingAsStore={actingAs}
+              allowedRoles={ACTING_ROLES}
+              evidenceRenderers={EVIDENCE_RENDERERS}
+            />
+          )}
+          {route.name === 'new' &&
+            (local ? (
+              <NewTask client={client} onCreated={(jobId) => navigate(`/jobs/${encodeURIComponent(jobId)}`)} />
+            ) : (
+              <p>Tasks are written in the local version, because its checks run the commands a task names.</p>
+            ))}
+          {route.name === 'missing' && (
+            <p>
+              There is no page here. <a href="/">Go to the tasks.</a>
+            </p>
+          )}
+        </main>
+      </div>
+    </LabelsProvider>
+  );
+}
+
+function NavLink({ href, current, children }: { href: string; current: boolean; children: string }) {
+  return (
+    <a href={href} aria-current={current ? 'page' : undefined}>
+      {children}
+    </a>
+  );
+}
+
+function ModeBanner({ about }: { about: AboutState }) {
+  if (about.status === 'loading') return null;
+  if (about.status === 'error') {
+    return (
+      <p className="dc-banner dc-banner--problem" role="status">
+        The done-checker API did not answer. Start it with <code>pnpm --filter @marrow/done-checker dev</code>.
+      </p>
+    );
+  }
+  const recorded = about.about.mode === 'recorded';
+  return (
+    <p className={`dc-banner ${recorded ? 'dc-banner--recorded' : 'dc-banner--local'}`}>
+      <strong>{recorded ? 'Hosted demo, recorded results.' : 'Local version, live runs.'}</strong> {about.about.modeNote}
+    </p>
+  );
+}
+
+function PresetBar({ store }: { store: ActingAsStore }) {
+  const { actingAs: current, setActingAs } = useActingAs(store);
+  return (
+    <div className="dc-presets" role="group" aria-label="Act as">
+      <span className="dc-presets__label">Act as:</span>
+      {PRESETS.map((preset) => {
+        const pressed = current.identity === preset.identity && current.role === preset.role;
+        return (
+          <button
+            key={preset.role}
+            type="button"
+            className="marrow-button"
+            aria-pressed={pressed}
+            onClick={() => setActingAs({ identity: preset.identity, role: preset.role })}
+          >
+            {preset.label}
+            <span className="dc-presets__note"> ({preset.note})</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function ResetButton({ local }: { local: boolean }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
+  const warning = local
+    ? 'Reset puts the sample tasks and their repositories back and removes every other task. Reset now?'
+    : 'Reset puts the sample tasks back as they started. Reset now?';
+
+  async function reset() {
+    if (!window.confirm(warning)) return;
+    setState('busy');
+    try {
+      await client.reset();
+      window.location.assign('/');
+    } catch {
+      setState('failed');
+    }
+  }
+
+  return (
+    <div className="dc-reset">
+      <button type="button" className="marrow-button" onClick={reset} disabled={state === 'busy'}>
+        {state === 'busy' ? 'Resetting…' : 'Reset the sample tasks'}
+      </button>
+      {state === 'failed' && (
+        <span role="alert" className="dc-problem">
+          The reset failed. Try again.
+        </span>
+      )}
+    </div>
+  );
+}

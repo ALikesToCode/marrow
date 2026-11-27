@@ -1,0 +1,235 @@
+/* Done-checker styling on top of @marrow/ui/styles.css. Plain on purpose. */
+
+body {
+  margin: 0;
+  background: var(--marrow-bg);
+}
+
+.dc-app {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem 4rem;
+}
+
+.dc-skip {
+  position: absolute;
+  left: -999px;
+}
+
+.dc-skip:focus {
+  left: 1rem;
+  top: 1rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--marrow-bg);
+  border: 1px solid var(--marrow-border);
+}
+
+.dc-header {
+  display: grid;
+  gap: 0.75rem;
+  padding-bottom: 1.25rem;
+  margin-bottom: 1.5rem;
+  border-bottom: 1px solid var(--marrow-border);
+}
+
+.dc-header h1 {
+  margin: 0;
+  font-size: 1.6rem;
+  line-height: 1.25;
+}
+
+.dc-brand {
+  margin: 0;
+  color: var(--marrow-muted);
+  font-size: 0.875rem;
+  letter-spacing: 0.02em;
+}
+
+.dc-lede {
+  margin: 0;
+  max-width: 60rem;
+}
+
+.dc-banner {
+  margin: 0;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--marrow-border);
+  border-left-width: 4px;
+  border-radius: var(--marrow-radius);
+  background: var(--marrow-surface);
+}
+
+.dc-banner--recorded {
+  border-left-color: var(--marrow-attention);
+  background: var(--marrow-attention-bg);
+}
+
+.dc-banner--local {
+  border-left-color: var(--marrow-success);
+}
+
+.dc-banner--problem {
+  border-left-color: var(--marrow-danger);
+  background: var(--marrow-danger-bg);
+}
+
+.dc-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.25rem;
+}
+
+.dc-nav a {
+  color: var(--marrow-accent);
+  font-weight: 600;
+}
+
+.dc-nav a[aria-current='page'] {
+  color: var(--marrow-text);
+  text-decoration-thickness: 3px;
+}
+
+.dc-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.dc-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.dc-presets__label {
+  font-weight: 600;
+}
+
+.dc-presets__note {
+  font-weight: 400;
+  font-size: 0.875rem;
+}
+
+.dc-reset {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.dc-main:focus {
+  outline: none;
+}
+
+/* Check reasons hold the command's real output and the file lists, line by line. */
+.dc-app .marrow-check__reason {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--marrow-mono);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.dc-report {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.dc-report p {
+  margin: 0;
+}
+
+.dc-report__note {
+  font-style: italic;
+}
+
+.dc-report__facts {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+}
+
+.dc-report__facts div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.dc-report__facts dt {
+  color: var(--marrow-muted);
+}
+
+.dc-report__facts dt::after {
+  content: ':';
+}
+
+.dc-report__facts dd {
+  margin: 0;
+}
+
+.dc-report__output {
+  flex-direction: column;
+}
+
+.dc-report pre {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  max-height: 16rem;
+  overflow: auto;
+  background: var(--marrow-surface);
+  border: 1px solid var(--marrow-border);
+  border-radius: var(--marrow-radius);
+  font-size: 0.8125rem;
+}
+
+.dc-report__files {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.dc-report__trust {
+  color: var(--marrow-muted);
+  font-size: 0.875rem;
+}
+
+.dc-new-task {
+  max-width: 44rem;
+}
+
+.dc-form {
+  display: grid;
+  gap: 1rem;
+}
+
+.dc-form input,
+.dc-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  padding: 0.4rem 0.5rem;
+  border: 1px solid var(--marrow-control-border);
+  border-radius: var(--marrow-radius);
+}
+
+.dc-form button {
+  justify-self: start;
+  font: inherit;
+  font-weight: 600;
+  padding: 0.5rem 1rem;
+  color: var(--marrow-accent-text);
+  background: var(--marrow-accent);
+  border: 0;
+  border-radius: var(--marrow-radius);
+}
+
+.dc-hint {
+  margin: 0.25rem 0 0;
+  color: var(--marrow-muted);
+  font-size: 0.875rem;
+}
+
+.dc-problem {
+  color: var(--marrow-danger);
+}

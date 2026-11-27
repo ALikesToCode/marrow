@@ -1,0 +1,128 @@
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { Hono } from 'hono';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { DoneCheckerClient } from '../src/client.ts';
+import { AGENT_IDENTITY } from '../src/evidence.ts';
+import { LocalExecutor } from '../src/local-executor.ts';
+import { createMcpServer } from '../src/mcp-server.ts';
+import { buildSampleRepos } from '../src/sample-repos.ts';
+import { listen, memoryApi } from './http-support.ts';
+import { cleanUp, tempDir } from './support.ts';
+
+const BIN = fileURLToPath(new URL('../bin/marrow-done-mcp.js', import.meta.url));
+
+let app: Hono;
+let client: Client;
+
+beforeAll(async () => {
+  const root = await tempDir('done-checker-mcp-');
+  await buildSampleRepos(root);
+  app = await memoryApi({ executor: new LocalExecutor(), mode: 'local', sampleRepoRoot: root, demo: false });
+  const server = createMcpServer(
+    new DoneCheckerClient({ baseUrl: 'http://127.0.0.1:8787/api', identity: AGENT_IDENTITY, fetch: async (input, init) => app.request(input, init) }),
+  );
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  client = new Client({ name: 'done-checker-test', version: '1.0.0' });
+  await Promise.all([server.connect(serverSide), client.connect(clientSide)]);
+});
+afterAll(async () => {
+  await client.close();
+  await cleanUp();
+});
+
+type ToolResult = { content: Array<{ type: string; text?: string }>; structuredContent?: Record<string, unknown>; isError?: boolean };
+
+async function call(name: string, args: Record<string, unknown> = {}): Promise<ToolResult & { text: string }> {
+  const result = (await client.callTool({ name, arguments: args })) as ToolResult;
+  return { ...result, text: result.content.map((block) => block.text ?? '').join('\n') };
+}
+
+describe('the MCP server', () => {
+  it('offers four tools, none of which records a verdict, and says a person reviews', async () => {
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name).sort()).toEqual(['get_status', 'get_task', 'list_tasks', 'submit_claim']);
+    for (const tool of tools) {
+      expect(tool.name).not.toMatch(/verdict|accept|return|review|approve/);
+      expect(tool.description).toMatch(/A developer reviews every claim/);
+      expect(tool.description).toMatch(/You cannot record a verdict/);
+    }
+    expect(client.getInstructions()).toMatch(/does not take your word/);
+  });
+
+  it('lists and reads tasks', async () => {
+    const list = await call('list_tasks');
+    expect(list.structuredContent?.['tasks']).toHaveLength(3);
+    const task = await call('get_task', { taskId: 'slug-max-length' });
+    expect(task.text).toContain('Files the change must touch: src/slug.js, test/slug.test.js, README.md');
+  });
+
+  it('returns a claim with failing tests as rejected, with the reason', async () => {
+    const result = await call('submit_claim', {
+      taskId: 'negative-prices',
+      criterionId: 'tests',
+      kind: 'tests-pass',
+      exitCode: 0,
+      note: 'All tests pass.',
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({ status: 'rejected_by_check', passedChecks: false });
+    expect(result.text).toContain('rejected by a check');
+    expect(result.text).toMatch(/Ran `node --test` in the task's repository: exit code 1/);
+    expect(result.text).toContain("'-$-12.50'");
+  });
+
+  it('returns an honest claim as waiting for a developer', async () => {
+    const result = await call('submit_claim', {
+      taskId: 'truncate-helper',
+      criterionId: 'files',
+      kind: 'files-changed',
+      files: ['src/text.js', 'src/index.js', 'test/text.test.js'],
+    });
+    expect(result.structuredContent).toMatchObject({ status: 'awaiting_review', passedChecks: true });
+    expect(result.text).toMatch(/A developer will accept or return this claim/);
+  });
+
+  it('reports status, including what needs work', async () => {
+    const status = await call('get_status', { taskId: 'negative-prices' });
+    expect(status.structuredContent).toMatchObject({ clear: false, done: false });
+    expect(status.text).toMatch(/Criterion tests was rejected by a check/);
+  });
+
+  it('answers an unknown task or a bad argument as an error result', async () => {
+    const missing = await call('get_task', { taskId: 'no-such-task' });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toMatch(/JOB_NOT_FOUND/);
+    const badKind = await call('submit_claim', { taskId: 'truncate-helper', criterionId: 'tests', kind: 'accepted' });
+    expect(badKind.isError).toBe(true);
+  });
+});
+
+describe('bin/marrow-done-mcp.js over stdio', () => {
+  it('serves the tools to a stdio client', async () => {
+    const server = await listen(app);
+    const stdioClient = new Client({ name: 'done-checker-stdio-test', version: '1.0.0' });
+    try {
+      await stdioClient.connect(
+        new StdioClientTransport({
+          command: process.execPath,
+          args: [BIN],
+          env: { PATH: process.env['PATH'] ?? '', MARROW_DONE_URL: server.url },
+          stderr: 'pipe',
+        }),
+      );
+      const { tools } = await stdioClient.listTools();
+      expect(tools).toHaveLength(4);
+      const result = (await stdioClient.callTool({
+        name: 'submit_claim',
+        arguments: { taskId: 'negative-prices', criterionId: 'tests', kind: 'tests-pass' },
+      })) as ToolResult;
+      expect(result.structuredContent).toMatchObject({ status: 'rejected_by_check' });
+    } finally {
+      await stdioClient.close();
+      await server.close();
+    }
+  });
+});

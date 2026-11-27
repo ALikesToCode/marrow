@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // The hosted done-checker demo. It replays recorded results and never runs commands.
+  "name": "marrow-done-checker",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-11-20",
+  "assets": {
+    // Built by `pnpm --filter @marrow/done-checker build`.
+    "directory": "./dist/web",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "marrow-done-checker",
+      // Placeholder. Create the database with `wrangler d1 create marrow-done-checker` and put its id here.
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+  "observability": { "enabled": true }
+}
