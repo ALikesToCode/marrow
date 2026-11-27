@@ -43,7 +43,8 @@ export function createJob(
   }
 
   for (const field of appDef.specShape) {
-    if (field.required && !(field.name in spec.fields)) {
+    // Own keys only: an inherited name such as "constructor" is not a field the caller gave.
+    if (field.required && !Object.hasOwn(spec.fields, field.name)) {
       return err({
         code: 'SPEC_SHAPE_INVALID',
         message: `required field missing: ${field.name}`,
@@ -102,6 +103,10 @@ export function startRun(
 /**
  * Produce the event that marks an agent run as completed.
  * Pass `errorText` as null for a successful run, or a string describing the error.
+ *
+ * Guard:
+ * - `state.status === 'done'` → JOB_DONE (reviewers may finish the job while a run is still going;
+ *   a done job records nothing more)
  */
 export function completeRun(
   state: JobState,
@@ -109,6 +114,10 @@ export function completeRun(
   id: Id,
   now: IsoTimestamp,
 ): Result<[AgentRunCompletedEvent], AppError> {
+  if (state.status === 'done') {
+    return err({ code: 'JOB_DONE', message: 'job is already done' });
+  }
+
   const event: AgentRunCompletedEvent = {
     kind: 'agent-run-completed',
     id,
@@ -157,7 +166,8 @@ export function submitClaim(
     });
   }
 
-  if (!(input.evidence.evidenceKind in appDef.evidenceKinds)) {
+  // Own keys only: an inherited name such as "toString" is not a registered evidence kind.
+  if (!Object.hasOwn(appDef.evidenceKinds, input.evidence.evidenceKind)) {
     return err({
       code: 'UNKNOWN_EVIDENCE_KIND',
       message: `unknown evidence kind: ${input.evidence.evidenceKind}`,
@@ -322,12 +332,14 @@ export function changeCriterion(
  * Produce the event that records a reviewer's verdict on a claim.
  *
  * Validations (in order):
- * 1. Claim exists (CLAIM_NOT_FOUND)
- * 2. Claim status is 'awaiting_review' (CLAIM_NOT_AWAITING_REVIEW)
- * 3. actingIdentity.identity is non-empty (IDENTITY_MISSING)
- * 4. actingIdentity.role is in appDef.gatePolicy.allowedRoles (ROLE_NOT_PERMITTED)
- * 5. Self-review forbidden when allowSelfReview is false (SELF_REVIEW_FORBIDDEN)
- * 6. Reason length rules: return requires 1–1000 chars; accept allows null or ≤ 1000 chars (VERDICT_REASON_INVALID)
+ * 1. Job is not done (JOB_DONE), even for a claim still awaiting review
+ * 2. Claim exists (CLAIM_NOT_FOUND)
+ * 3. Claim has no verdict yet: accepted or returned (CLAIM_ALREADY_DECIDED)
+ * 4. Claim status is 'awaiting_review'; submitted, rejected by a check or retired (CLAIM_NOT_AWAITING_REVIEW)
+ * 5. actingIdentity.identity is non-empty (IDENTITY_MISSING)
+ * 6. actingIdentity.role is in appDef.gatePolicy.allowedRoles (ROLE_NOT_PERMITTED)
+ * 7. Self-review forbidden when allowSelfReview is false (SELF_REVIEW_FORBIDDEN)
+ * 8. Reason length rules: return requires 1–1000 chars; accept allows null or ≤ 1000 chars (VERDICT_REASON_INVALID)
  */
 export function recordVerdict(
   state: JobState,
@@ -339,7 +351,12 @@ export function recordVerdict(
   id: Id,
   now: IsoTimestamp,
 ): Result<[VerdictRecordedEvent], AppError> {
-  // 1. Find claim
+  // 1. A done job accepts no more verdicts
+  if (state.status === 'done') {
+    return err({ code: 'JOB_DONE', message: 'job is already done' });
+  }
+
+  // 2. Find claim
   let foundClaim: { criterionWording: string; submitterIdentity: string; status: string } | null =
     null;
   for (const criterion of state.criteria) {
@@ -361,7 +378,15 @@ export function recordVerdict(
     });
   }
 
-  // 2. Claim must be awaiting review
+  // 3. A decided claim keeps its verdict
+  if (foundClaim.status === 'accepted' || foundClaim.status === 'returned') {
+    return err({
+      code: 'CLAIM_ALREADY_DECIDED',
+      message: `claim is already ${foundClaim.status}; a claim with a verdict cannot be reviewed again`,
+    });
+  }
+
+  // 4. Claim must be awaiting review
   if (foundClaim.status !== 'awaiting_review') {
     return err({
       code: 'CLAIM_NOT_AWAITING_REVIEW',
@@ -369,7 +394,7 @@ export function recordVerdict(
     });
   }
 
-  // 3. Identity must be non-empty
+  // 5. Identity must be non-empty
   if (actingIdentity.identity.trim() === '') {
     return err({
       code: 'IDENTITY_MISSING',
@@ -377,7 +402,7 @@ export function recordVerdict(
     });
   }
 
-  // 4. Role must be allowed
+  // 6. Role must be allowed
   if (!appDef.gatePolicy.allowedRoles.includes(actingIdentity.role)) {
     return err({
       code: 'ROLE_NOT_PERMITTED',
@@ -385,7 +410,7 @@ export function recordVerdict(
     });
   }
 
-  // 5. Self-review check
+  // 7. Self-review check
   if (
     !appDef.gatePolicy.allowSelfReview &&
     actingIdentity.identity === foundClaim.submitterIdentity
@@ -396,7 +421,7 @@ export function recordVerdict(
     });
   }
 
-  // 6. Reason validation
+  // 8. Reason validation
   if (decision === 'return') {
     if (reason === null || reason.length < 1 || reason.length > 1000) {
       return err({

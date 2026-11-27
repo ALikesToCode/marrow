@@ -80,6 +80,19 @@ describe('createApp start-up', () => {
     ).rejects.toThrow(/Evidence kind 'quoted-passage' has no checks/);
   });
 
+  it('fails to start with APP_DEFINITION_INVALID, not LABEL_MISSING, for a definition problem that is not a label', async () => {
+    for (const overrides of [
+      { evidenceKinds: { 'quoted-passage': [] } },
+      { agentRunner: undefined as never },
+      { gatePolicy: { allowedRoles: [], allowSelfReview: false } },
+    ]) {
+      await expect(createApp(new MemoryAdapter(), stubApp(overrides), identity)).rejects.toMatchObject({
+        name: 'StartupError',
+        code: 'APP_DEFINITION_INVALID',
+      });
+    }
+  });
+
   it('fails to start without an agent identity', async () => {
     await expect(createApp(new MemoryAdapter(), stubApp({ agentIdentity: ' ' }), identity)).rejects.toBeInstanceOf(StartupError);
   });

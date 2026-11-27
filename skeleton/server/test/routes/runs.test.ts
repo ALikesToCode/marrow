@@ -123,8 +123,57 @@ describe('POST /jobs/:jobId/runs', () => {
     expect(reply.status).toBe(400);
     expect(reply.body.error.code).toBe('ZERO_CLAIMS');
     expect(reply.body.error.message).toMatch(/at least one claim is required/);
+    expect(reply.body.error.message).toMatch(/check the agent runner or its script, then start a new run\.$/);
     expect(reply.body.jobState.lastRunError).toMatch(/no claims/);
     expect(await kinds(storage, job.id)).toEqual(['spec-created', 'agent-run-started', 'agent-run-completed']);
+  });
+
+  it('responds 400 ZERO_CLAIMS saying nothing is left to claim when every criterion is accepted or waiting for review', async () => {
+    const { app, storage } = await makeServer();
+    const job = await newJob(app);
+    const first = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    await call(app, 'POST', `/jobs/${job.id}/claims/${first.body.criteria[0].claims[0].id}/verdict`, { as: REVIEWER, body: { decision: 'accept' } });
+    const before = await kinds(storage, job.id);
+
+    const again = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    expect([again.status, again.body.error.code]).toEqual([400, 'ZERO_CLAIMS']);
+    expect(again.body.error.message).toBe(
+      'The agent returned no claims because nothing is left to claim: every criterion is accepted or has a claim waiting for review. Review the waiting claims, and start a new run if one is returned.',
+    );
+    expect(again.body.jobState.lastRunError).toMatch(/nothing is left to claim/);
+    expect(again.body.jobState.criteria.map((c: { claims: unknown[] }) => c.claims.length)).toEqual([1, 1]);
+    expect(await kinds(storage, job.id)).toEqual([...before, 'agent-run-started', 'agent-run-completed']);
+  });
+
+  it('responds 400 ZERO_CLAIMS without blaming the runner when its script makes no claim for a criterion', async () => {
+    const agentRunner: AgentRunner = {
+      run: async (s) => new ScriptedRunner({ [s.criteria[0]!.id]: goodEvidence(), [s.criteria[1]!.id]: null }).run(s),
+    };
+    const { app } = await makeServer({ appDef: stubApp({ agentRunner }) });
+    const job = await newJob(app);
+    const first = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    expect(first.status).toBe(200);
+    expect(first.body.criteria.map((c: { claims: unknown[] }) => c.claims.length)).toEqual([1, 0]);
+
+    const again = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    expect([again.status, again.body.error.code]).toEqual([400, 'ZERO_CLAIMS']);
+    expect(again.body.error.message).toBe(
+      'The agent returned no claims; at least one claim is required. A criterion still needs a claim: it has none, or its latest claim was returned or rejected by a check. If the agent should claim it, check the agent runner or its script, then start a new run.',
+    );
+  });
+
+  it('claims again only the criterion whose claim was returned', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    const first = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const returned = first.body.criteria[0].claims[0].id;
+    await call(app, 'POST', `/jobs/${job.id}/claims/${returned}/verdict`, { as: REVIEWER, body: { decision: 'return', reason: 'Quote the final report.' } });
+    const second = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    expect(second.status).toBe(200);
+    expect(second.body.criteria.map((c: { claims: { status: string }[] }) => c.claims.map((claim) => claim.status))).toEqual([
+      ['returned', 'awaiting_review'],
+      ['awaiting_review'],
+    ]);
   });
 
   it('treats a malformed runner result, or a claim the server refuses, as a run error and still completes the run', async () => {

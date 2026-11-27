@@ -37,7 +37,7 @@ export function registerVerdictRoutes(app: Hono<ServerEnv>, deps: ServerDeps): v
       const loaded = await loadJob(deps.storage, jobId);
       if (!loaded.ok) return loaded;
       const { state, seq } = loaded.value;
-      // Done is terminal. Core's recordVerdict does not check this itself, so the server does.
+      // Done is terminal. Core's recordVerdict refuses it too; checking here gives a clearer message.
       if (state.status === 'done') {
         return err({ code: 'JOB_DONE', message: 'this job is already done, so no further verdicts can be recorded' });
       }
@@ -77,6 +77,10 @@ function explain(
     case 'CLAIM_NOT_AWAITING_REVIEW': {
       const status = findClaim(state, claimId)?.status ?? 'unknown';
       return { code: error.code, message: `this claim is ${status.replace(/_/g, ' ')}, not awaiting review` };
+    }
+    case 'CLAIM_ALREADY_DECIDED': {
+      const status = findClaim(state, claimId)?.status ?? 'unknown';
+      return { code: error.code, message: `this claim is ${status}, so it already has a verdict` };
     }
     default:
       return error;

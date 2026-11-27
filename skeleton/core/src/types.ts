@@ -28,6 +28,7 @@ export type ErrorCode =
   | 'STORAGE_ERROR'
   | 'RUN_IN_PROGRESS'
   | 'LABEL_MISSING'
+  | 'APP_DEFINITION_INVALID'
   | 'SEED_INVALID'
   | 'CONFLICT'
   | 'AGENT_RUN_ERROR'

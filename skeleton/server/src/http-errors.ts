@@ -44,12 +44,16 @@ export const HTTP_STATUS: Record<ServerErrorCode, ContentfulStatusCode> = {
   REPLAY_ERROR: 500,
   STORAGE_ERROR: 500,
   LABEL_MISSING: 500,
+  APP_DEFINITION_INVALID: 500,
   SEED_INVALID: 500,
   AGENT_RUN_ERROR: 500,
   INTERNAL_ERROR: 500,
 };
 
-/** What the caller should do next, appended to the message that says what happened. */
+/**
+ * What the caller should do next, appended to the message that says what happened. ZERO_CLAIMS is
+ * left out: the run route words its next step to match why the agent returned no claims.
+ */
 const NEXT_STEP: Partial<Record<ServerErrorCode, string>> = {
   JOB_NOT_FOUND: 'Check the job id, or list the jobs to find it.',
   CRITERION_NOT_FOUND: "Check the criterion id against the job's current criteria.",
@@ -68,7 +72,6 @@ const NEXT_STEP: Partial<Record<ServerErrorCode, string>> = {
   IDENTITY_MISSING: 'Act as a named identity of 1 to 256 characters, then try again.',
   VERDICT_REASON_INVALID: 'A return needs a reason of 1 to 1000 characters; an accept reason may be up to 1000.',
   SPEC_SHAPE_INVALID: 'Correct that field and send the job again.',
-  ZERO_CLAIMS: 'Check the agent runner, then start a new run.',
   UNKNOWN_EVIDENCE_KIND: 'Use one of the evidence kinds this app accepts.',
   INVALID_REQUEST: 'Correct the request body and try again.',
   UNKNOWN_EVENT_KIND: "The job's stored record is damaged. Ask the operator to check storage.",

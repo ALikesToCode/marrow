@@ -1,5 +1,5 @@
 import type { Hono } from 'hono';
-import { applyEvent, completeRun, err, ok, startRun } from '@marrow/core';
+import { applyEvent, completeRun, criterionNeedsClaim, err, ok, startRun } from '@marrow/core';
 import type { AppError, ClaimInput, Id, JobState, Result } from '@marrow/core';
 import { submitClaimWithChecks } from '../claim-intake';
 import { errorResponse } from '../http-errors';
@@ -102,7 +102,7 @@ async function callRunner(deps: ServerDeps, state: JobState): Promise<Result<Cla
     return agentRunError('the agent runner returned something other than a list of claims');
   }
   if (result.value.length === 0) {
-    return err({ code: 'ZERO_CLAIMS', message: 'the agent returned no claims; at least one claim is required' });
+    return err({ code: 'ZERO_CLAIMS', message: zeroClaimsMessage(state) });
   }
   const claims: ClaimInput[] = [];
   for (const [i, value] of result.value.entries()) {
@@ -111,6 +111,19 @@ async function callRunner(deps: ServerDeps, state: JobState): Promise<Result<Cla
     claims.push(parsed.value);
   }
   return ok(claims);
+}
+
+/**
+ * An empty list is fine for the runner when nothing is left to claim, so say so. Otherwise a
+ * criterion still needs a claim and the runner gave none, either by its script's choice or because
+ * it is broken; the server cannot tell which, so the message names both. Each message carries its
+ * own next step.
+ */
+function zeroClaimsMessage(state: JobState): string {
+  if (!state.criteria.some(criterionNeedsClaim)) {
+    return 'the agent returned no claims because nothing is left to claim: every criterion is accepted or has a claim waiting for review. Review the waiting claims, and start a new run if one is returned';
+  }
+  return 'the agent returned no claims; at least one claim is required. A criterion still needs a claim: it has none, or its latest claim was returned or rejected by a check. If the agent should claim it, check the agent runner or its script, then start a new run';
 }
 
 function agentRunError(message: string): Result<never, AppError> {
