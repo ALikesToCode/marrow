@@ -1,0 +1,385 @@
+// The done-checker's whole definition on top of the Marrow skeleton: spec shape, agent runner,
+// checks, gate policy, wording and sample data. Compare it with apps/vetting-desk/src/app.ts.
+//
+// A developer writes a task: what to change, the repository, the test and build commands and the
+// files the change must touch. A coding agent claims each criterion is met. The checks below do not
+// trust the claim: they run the commands written in the task, in the task's repository, and read the
+// git diff themselves. A check can only reject. Every claim that survives waits for a developer.
+
+import { err, ok } from '@marrow/core';
+import type {
+  AgentRunner,
+  AppDefinition,
+  AppError,
+  Check,
+  CheckResult,
+  ClaimInput,
+  Criterion,
+  Evidence,
+  FieldDescriptor,
+  GatePolicy,
+  JobState,
+  Result,
+  SeedDefinition,
+} from '@marrow/core';
+import sample from '../sample/tasks.json' with { type: 'json' };
+import { readChangedFiles } from './changed-files.ts';
+import type { ChangedFiles } from './changed-files.ts';
+import { AGENT_IDENTITY, REVIEWER_ROLE, normalisePath, parseFileList } from './evidence.ts';
+import type { EvidenceKind } from './evidence.ts';
+import { DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT_MS, tailOf } from './executor.ts';
+import type { CommandExecutor, CommandResult, ResultSource } from './executor.ts';
+
+// ── 1. Spec shape: what the developer writes ──────────────────────────────────────────────────
+
+export const SPEC_SHAPE: FieldDescriptor[] = [
+  { name: 'change', type: 'string', required: true },
+  { name: 'repository', type: 'string', required: true },
+  { name: 'baseRef', type: 'string', required: false },
+  { name: 'testCommand', type: 'string', required: false },
+  { name: 'buildCommand', type: 'string', required: false },
+  { name: 'expectedFiles', type: 'string', required: false },
+];
+
+// ── 2. Gate policy: only a developer records a verdict, never on their own claim ──────────────
+// The agent's role is not listed, so it cannot review. src/api.ts also refuses a verdict sent under
+// the agent's identity with any role.
+
+export const GATE_POLICY: GatePolicy = { allowedRoles: [REVIEWER_ROLE], allowSelfReview: false };
+
+// ── 3. Checks: rerun the task's commands and read the diff ────────────────────────────────────
+
+interface CheckDeps {
+  executor: CommandExecutor;
+  timeoutMs: number;
+  maxOutputBytes: number;
+}
+
+/**
+ * Runs the task's test or build command and rejects on any exit code but 0. The command and the
+ * folder come from the task spec. The claim's evidence (what the agent says it ran) is not read.
+ */
+function commandCheck(
+  name: string,
+  field: 'testCommand' | 'buildCommand',
+  what: 'test' | 'build',
+  deps: CheckDeps,
+): Check {
+  return {
+    name,
+    async run(_evidence, snapshot) {
+      const command = specField(snapshot, field);
+      if (command === undefined) {
+        return rejected(name, `The task names no ${what} command, so this claim cannot be checked. Add a ${what} command to the task.`);
+      }
+      const result = await deps.executor.run({
+        command,
+        cwd: specField(snapshot, 'repository') ?? '',
+        timeoutMs: deps.timeoutMs,
+        maxOutputBytes: deps.maxOutputBytes,
+      });
+      return judgeRun(name, command, result, deps.timeoutMs);
+    },
+  };
+}
+
+function judgeRun(name: string, command: string, result: CommandResult, timeoutMs: number): CheckResult {
+  if (result.error !== null) return rejected(name, `\`${command}\` did not run. ${result.error}`);
+  const how = describeRun(command, result.source);
+  if (result.timedOut) {
+    return rejected(name, `${how}: it did not finish within ${Math.round(timeoutMs / 1000)} seconds and was stopped.${outputTail(result, 30)}`);
+  }
+  if (result.exitCode !== 0) {
+    return rejected(name, `${how}: exit code ${String(result.exitCode)}, so the claim is rejected.${outputTail(result, 30)}`);
+  }
+  return passed(name, `${how}: exit code 0.${outputTail(result, 6)}`);
+}
+
+/**
+ * Rejects when a file the task names is not touched by the change. The list comes from the task.
+ */
+function namedFilesCheck(deps: CheckDeps): Check {
+  const name = 'named-files-touched';
+  return {
+    name,
+    async run(_evidence, snapshot) {
+      const named = parseFileList(specField(snapshot, 'expectedFiles'));
+      if (named.length === 0) {
+        return passed(name, 'The task names no files the change must touch, so there was nothing to compare here.');
+      }
+      const diff = await diffOf(snapshot, deps);
+      if (!diff.ok) return rejected(name, diff.reason);
+      const untouched = named.filter((file) => !diff.files.includes(file));
+      const lines = [describeDiff(diff), `Named in the task: ${listFiles(named)}`, `Changed: ${listFiles(diff.files)}`];
+      if (untouched.length > 0) {
+        return rejected(name, [`The change does not touch ${listFiles(untouched)}, which the task names.`, ...lines].join('\n'));
+      }
+      return passed(name, [`The change touches every file the task names.`, ...lines].join('\n'));
+    },
+  };
+}
+
+/**
+ * Rejects when the agent's list of changed files differs from the real diff, in either direction.
+ */
+function claimedFilesCheck(deps: CheckDeps): Check {
+  const name = 'claimed-files-match-diff';
+  return {
+    name,
+    async run(evidence, snapshot) {
+      const claimed = claimedFiles(evidence);
+      if (claimed === null) {
+        return rejected(name, 'The claim does not list the files the agent changed. Send them as "files": a list of paths relative to the repository.');
+      }
+      const diff = await diffOf(snapshot, deps);
+      if (!diff.ok) return rejected(name, diff.reason);
+      const notChanged = claimed.filter((file) => !diff.files.includes(file));
+      const notListed = diff.files.filter((file) => !claimed.includes(file));
+      const lines = [describeDiff(diff), `Listed by the agent: ${listFiles(claimed)}`, `Changed: ${listFiles(diff.files)}`];
+      if (notChanged.length > 0 || notListed.length > 0) {
+        const problems: string[] = [];
+        if (notChanged.length > 0) problems.push(`The agent lists ${listFiles(notChanged)}, which the change does not touch.`);
+        if (notListed.length > 0) problems.push(`The change touches ${listFiles(notListed)}, which the agent does not list.`);
+        return rejected(name, [...problems, ...lines].join('\n'));
+      }
+      return passed(name, ["The agent's list matches the diff.", ...lines].join('\n'));
+    },
+  };
+}
+
+function diffOf(snapshot: Readonly<JobState>, deps: CheckDeps) {
+  return readChangedFiles(deps.executor, specField(snapshot, 'repository') ?? '', specField(snapshot, 'baseRef'), deps);
+}
+
+function claimedFiles(evidence: Evidence): string[] | null {
+  const payload = evidence.payload;
+  if (payload === null || typeof payload !== 'object' || !('files' in payload)) return null;
+  const files = (payload as { files: unknown }).files;
+  if (!Array.isArray(files) || !files.every((file) => typeof file === 'string')) return null;
+  return [...new Set(files.map(normalisePath).filter((file) => file !== ''))];
+}
+
+// ── 4. Agent runner: a scripted demo agent ────────────────────────────────────────────────────
+// A real coding agent claims through the marrow-done CLI or the MCP server. This runner is only for
+// the "Run the demo agent" button on the sample tasks: it claims again, with its scripted evidence,
+// each criterion whose latest claim was rejected, returned or retired, or that has no claim yet.
+
+export class DemoAgentRunner implements AgentRunner {
+  readonly #script: ReadonlyMap<string, ReadonlyMap<string, Evidence>>;
+
+  constructor(script: Readonly<Record<string, Readonly<Record<string, Evidence>>>>) {
+    this.#script = new Map(Object.entries(script).map(([jobId, claims]) => [jobId, new Map(Object.entries(claims))]));
+  }
+
+  async run(snapshot: Readonly<JobState>): Promise<Result<ClaimInput[], AppError>> {
+    const plan = this.#script.get(snapshot.id);
+    if (plan === undefined) {
+      return err({
+        code: 'AGENT_RUN_ERROR',
+        message: 'The demo agent only knows the sample tasks. A coding agent claims this task itself, with the marrow-done CLI or the MCP server',
+      });
+    }
+    const claims: ClaimInput[] = [];
+    for (const criterion of snapshot.criteria) {
+      const evidence = plan.get(criterion.id);
+      if (evidence !== undefined && needsClaim(criterion)) {
+        claims.push({ criterionId: criterion.id, criterionWording: criterion.wording, evidence });
+      }
+    }
+    if (claims.length === 0) {
+      return err({
+        code: 'AGENT_RUN_ERROR',
+        message: 'Every criterion already has a claim that is waiting for review or accepted, so the demo agent made no new claim',
+      });
+    }
+    return ok(claims);
+  }
+}
+
+function needsClaim(criterion: Readonly<Criterion>): boolean {
+  const latest = criterion.claims.at(-1);
+  return latest === undefined || ['rejected_by_check', 'returned', 'retired'].includes(latest.status);
+}
+
+// ── 5. Wording ────────────────────────────────────────────────────────────────────────────────
+
+export const LABELS: Record<string, string> = {
+  jobListTitle: 'Tasks',
+  jobDetailTitle: 'Task',
+  reviewQueueTitle: 'Claims waiting for a developer',
+  noPendingReviews: 'No claim is waiting for review. A claim that fails a check never reaches this queue.',
+  claimSubmittedLabel: 'Checks running',
+  claimRejectedByCheckLabel: 'Rejected by a check',
+  claimAwaitingReviewLabel: 'Waiting for a developer',
+  claimAcceptedLabel: 'Accepted by a developer',
+  claimReturnedLabel: 'Returned by a developer',
+  noJobs: 'No tasks yet.',
+  specHeading: 'The task',
+  criteriaHeading: 'Done criteria',
+  noClaimsForCriterion: 'The agent has not claimed this criterion yet.',
+  runHeading: 'Demo agent',
+  runNotStarted: 'The demo agent has not run on this task. Claims shown here came with the sample data.',
+  startRunButton: 'Run the demo agent',
+  startingRun: 'The demo agent is claiming. The checks run before anything is stored…',
+  runInProgress: 'The demo agent is running. This page updates on its own.',
+  lastRunErrorLabel: 'The last demo agent run ended with:',
+  evidenceHeading: "The agent's evidence",
+  checksHeading: 'What the checks found',
+  returnReasonHint: 'Say what is wrong, so the agent can fix it and claim again.',
+  'field.change': 'What to change',
+  'field.repository': 'Repository',
+  'field.baseRef': 'Base commit',
+  'field.testCommand': 'Test command',
+  'field.buildCommand': 'Build command',
+  'field.expectedFiles': 'Files the change must touch',
+  'check.test-command-passes': 'Test command, run by the checker',
+  'check.build-command-passes': 'Build command, run by the checker',
+  'check.named-files-touched': 'Files named in the task are touched',
+  'check.claimed-files-match-diff': "The agent's file list matches the diff",
+  'evidenceKind.tests-pass': 'Tests pass',
+  'evidenceKind.build-passes': 'Build passes',
+  'evidenceKind.files-changed': 'Files changed',
+};
+
+// ── 6. Sample data: invented tasks on an invented library (see sample/README.md) ──────────────
+
+interface SampleClaim {
+  criterionId: string;
+  evidenceKind: EvidenceKind;
+  payload: Record<string, unknown>;
+  expect: 'review' | 'rejected';
+  why?: string;
+}
+
+export interface SampleTask {
+  id: string;
+  title: string;
+  change: string;
+  testCommand?: string;
+  buildCommand?: string;
+  expectedFiles?: string;
+  baseRef?: string;
+  criteria: Array<{ id: string; wording: string }>;
+  claims: SampleClaim[];
+}
+
+export const SAMPLE_TASKS: readonly SampleTask[] = (sample as { tasks: SampleTask[] }).tasks;
+
+/** The sample tasks as seed jobs, with each repository under `repoRoot`, and the agent's claims. */
+export function sampleSeed(repoRoot: string): SeedDefinition {
+  return {
+    jobs: SAMPLE_TASKS.map((task) => ({
+      id: task.id,
+      spec: { title: task.title, fields: sampleFields(task, repoRoot) },
+      criteria: task.criteria,
+      claims: task.claims.map((claim) => ({
+        criterionId: claim.criterionId,
+        criterionWording: task.criteria.find((criterion) => criterion.id === claim.criterionId)?.wording ?? '',
+        submitterIdentity: AGENT_IDENTITY,
+        evidence: { evidenceKind: claim.evidenceKind, payload: claim.payload },
+      })),
+    })),
+  };
+}
+
+export function sampleRepository(repoRoot: string, taskId: string): string {
+  return `${repoRoot.replace(/\/+$/, '')}/${taskId}`;
+}
+
+function sampleFields(task: SampleTask, repoRoot: string): Record<string, string> {
+  const fields: Record<string, string> = { change: task.change, repository: sampleRepository(repoRoot, task.id) };
+  for (const name of ['baseRef', 'testCommand', 'buildCommand', 'expectedFiles'] as const) {
+    const value = task[name];
+    if (value !== undefined) fields[name] = value;
+  }
+  return fields;
+}
+
+function demoScript(): Record<string, Record<string, Evidence>> {
+  return Object.fromEntries(
+    SAMPLE_TASKS.map((task) => [
+      task.id,
+      Object.fromEntries(task.claims.map((claim) => [claim.criterionId, { evidenceKind: claim.evidenceKind, payload: claim.payload }])),
+    ]),
+  );
+}
+
+// ── The definition ────────────────────────────────────────────────────────────────────────────
+
+export interface DoneCheckerOptions {
+  /** Runs the task commands: the local executor, or the recorded one for the hosted demo. */
+  executor: CommandExecutor;
+  /** Where the sample tasks' repositories are, for the seed jobs. */
+  sampleRepoRoot: string;
+  timeoutMs?: number;
+  maxOutputBytes?: number;
+}
+
+export function createDoneCheckerApp(options: DoneCheckerOptions): AppDefinition {
+  const deps: CheckDeps = {
+    executor: options.executor,
+    timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    maxOutputBytes: options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES,
+  };
+  const evidenceKinds: Record<EvidenceKind, Check[]> = {
+    'tests-pass': [commandCheck('test-command-passes', 'testCommand', 'test', deps)],
+    'build-passes': [commandCheck('build-command-passes', 'buildCommand', 'build', deps)],
+    'files-changed': [namedFilesCheck(deps), claimedFilesCheck(deps)],
+  };
+  return {
+    specShape: SPEC_SHAPE,
+    agentRunner: new DemoAgentRunner(demoScript()),
+    agentIdentity: AGENT_IDENTITY,
+    evidenceKinds,
+    gatePolicy: GATE_POLICY,
+    labels: LABELS,
+    seedDefinition: sampleSeed(options.sampleRepoRoot),
+  };
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────────────────────
+
+function specField(snapshot: Readonly<JobState>, name: string): string | undefined {
+  const value = snapshot.spec.fields[name];
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
+}
+
+function passed(checkName: string, reason: string): CheckResult {
+  return { checkName, passed: true, reason };
+}
+
+function rejected(checkName: string, reason: string): CheckResult {
+  return { checkName, passed: false, reason };
+}
+
+/** Says plainly whether the command ran just now or a recording was replayed. */
+function describeRun(command: string, source: ResultSource): string {
+  if (source.kind === 'recorded') {
+    return `Replayed a recorded run of \`${command}\` (recorded ${dayOf(source.recordedAt)} by the local done-checker on the sample repository; the hosted demo does not run commands)`;
+  }
+  return `Ran \`${command}\` in the task's repository`;
+}
+
+function describeDiff(diff: ChangedFiles): string {
+  if (diff.source.kind === 'recorded') {
+    return `Replayed git results recorded ${dayOf(diff.source.recordedAt)} by the local done-checker (the hosted demo does not run git).`;
+  }
+  const committed = diff.base === null ? '' : `commits since ${diff.base}, `;
+  return `Read the change with git in the task's repository: ${committed}uncommitted changes and new files.`;
+}
+
+function outputTail(result: CommandResult, lines: number): string {
+  const tail = tailOf(result.output, lines, 2500);
+  if (tail === '') return ' It printed nothing.';
+  return `\nLast lines of output${result.truncated ? ' (earlier output was cut)' : ''}:\n${tail}`;
+}
+
+function listFiles(files: readonly string[]): string {
+  if (files.length === 0) return '(none)';
+  const shown = files.slice(0, 25).join(', ');
+  return files.length > 25 ? `${shown} and ${files.length - 25} more` : shown;
+}
+
+function dayOf(iso: string): string {
+  return /^\d{4}-\d{2}-\d{2}/.exec(iso)?.[0] ?? iso;
+}
