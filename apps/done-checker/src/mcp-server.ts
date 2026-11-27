@@ -7,7 +7,19 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import * as z from 'zod';
 import { DoneCheckerClient, ServerError, configFromEnv } from './client.ts';
 import { EVIDENCE_KINDS, normalisePath } from './evidence.ts';
-import { claimIsClear, formatClaim, formatTask, formatTaskLine, kindRefusal, noKindProblem, taskStatus } from './report.ts';
+import { commitToClaim } from './local-commit.ts';
+import {
+  claimCommit,
+  claimIsClear,
+  currentClaim,
+  formatClaim,
+  formatTask,
+  formatTaskLine,
+  kindRefusal,
+  liveCommitsText,
+  noKindProblem,
+  taskStatus,
+} from './report.ts';
 
 const REVIEW_NOTE =
   'A developer reviews every claim that passes the checks and accepts or returns it with a reason. ' +
@@ -17,9 +29,12 @@ export const INSTRUCTIONS =
   'The done-checker holds coding tasks written by a developer. Read a task with get_task, do the work, ' +
   'commit it, then claim each done criterion with submit_claim. Each criterion takes one kind of ' +
   'evidence, chosen by the developer: submit_claim claims with it, and the server refuses any other kind. ' +
-  "The done-checker does not take your word: it clones the repository's committed work, runs the task's " +
+  'Each claim is about one commit, the repository\'s HEAD unless you name another, and every live claim ' +
+  'of a task must be about the same commit. ' +
+  'The done-checker does not take your word: it clones exactly that commit, runs the task\'s ' +
   "own test and build commands in the clone and reads the change from the task's base commit itself, and " +
-  `rejects a claim they contradict. Uncommitted changes are not part of a claim. ${REVIEW_NOTE}`;
+  'rejects a claim they contradict. Uncommitted changes are not part of a claim, and a commit that holds a ' +
+  `symlink pointing outside the repository is rejected. ${REVIEW_NOTE}`;
 
 type ToolText = { content: Array<{ type: 'text'; text: string }>; structuredContent?: Record<string, unknown>; isError?: boolean };
 
@@ -49,7 +64,8 @@ export function createMcpServer(client: DoneCheckerClient): McpServer {
       description:
         'Read one task as the developer wrote it: what to change, the repository, the test and build ' +
         'commands, the files the change must touch, and each done criterion with the evidence kind that ' +
-        `proves it and the status of its latest claim. Read it before you claim. ${REVIEW_NOTE}`,
+        'proves it, the status of its latest claim and the commit each claim is about. Read it before you claim. ' +
+        REVIEW_NOTE,
       inputSchema: { taskId: z.string().min(1).describe('The task id, from list_tasks') },
       annotations: { readOnlyHint: true },
     },
@@ -68,13 +84,18 @@ export function createMcpServer(client: DoneCheckerClient): McpServer {
         'Claim that one done criterion of a task is met. Each criterion takes one evidence kind, chosen by ' +
         'the developer and shown by get_task; leave kind out to claim with it. A claim of any other kind ' +
         'is refused (EVIDENCE_KIND_NOT_ALLOWED) before any check runs, and nothing is stored. Commit your ' +
-        'work first: the checks read only committed work, in a fresh clone of the repository. The ' +
-        "done-checker checks the claim before storing it: for tests-pass and build-passes it runs the task's " +
-        'setup command and then its test or build command in the clone and rejects the claim on a failing ' +
-        "exit code; for files-changed it lists every file that differs between the task's base commit and " +
-        'HEAD (a moved file counts under both paths) and rejects the claim if a file the task names is ' +
-        'untouched or your list differs. What you report about your own run is shown to the developer but ' +
-        `never used by the checks. ${REVIEW_NOTE}`,
+        'work first. The claim is about one commit: the repository\'s HEAD, or the commit you name. The ' +
+        'checks clone exactly that commit, which must be on a branch or tag and descend from the task\'s ' +
+        'base, and reject a claim about another commit than a live claim of the same task (one waiting ' +
+        'for review or accepted), and a commit that holds a symlink pointing outside the repository (by ' +
+        'an absolute path or with ..), naming it; a symlink inside the repository is fine. The commands ' +
+        'run on this machine, so the code they run could still read files elsewhere by full path or use ' +
+        "the network; the developer reads the diff. The done-checker checks the claim before storing it: for tests-pass and " +
+        "build-passes it runs the task's setup command and then its test or build command in the clone and " +
+        "rejects the claim on a failing exit code; for files-changed it lists every file that differs between " +
+        "the task's base commit and the claimed commit (a moved file counts under both paths) and rejects " +
+        'the claim if a file the task names is untouched or your list differs. What you report about your ' +
+        `own run is shown to the developer but never used by the checks. ${REVIEW_NOTE}`,
       inputSchema: {
         taskId: z.string().min(1).describe('The task id'),
         criterionId: z.string().min(1).describe('The criterion id from get_task, or its number (1 for the first)'),
@@ -82,6 +103,15 @@ export function createMcpServer(client: DoneCheckerClient): McpServer {
           .enum(EVIDENCE_KINDS)
           .optional()
           .describe('Leave it out to use the kind the criterion takes, as get_task shows it. Any other kind is refused.'),
+        commit: z
+          .string()
+          .min(1)
+          .max(256)
+          .optional()
+          .describe(
+            "The commit the claim is about: a full hash, or a branch, tag or commit name read in the task's repository. " +
+              "Leave it out to claim the repository's HEAD. get_task shows the commit the task's live claims are about.",
+          ),
         files: z
           .array(z.string())
           .optional()
@@ -96,7 +126,9 @@ export function createMcpServer(client: DoneCheckerClient): McpServer {
         const found = await client.getCriterion(args.taskId, args.criterionId);
         const kind = args.kind ?? found.criterion.rule?.evidenceKind;
         if (kind === undefined) return failure(noKindProblem(found.criterion));
-        const payload: Record<string, unknown> = {};
+        const commit = await commitToClaim(found.task, args.commit);
+        if (!commit.ok) return failure(args.commit === undefined ? `${commit.reason} Commit your work first, or pass commit with the full hash.` : commit.reason);
+        const payload: Record<string, unknown> = { commit: commit.commit };
         if (args.note !== undefined) payload['note'] = args.note;
         if (kind === 'files-changed') {
           payload['files'] = (args.files ?? []).map(normalisePath).filter((file) => file !== '');
@@ -115,6 +147,7 @@ export function createMcpServer(client: DoneCheckerClient): McpServer {
         return text(formatClaim(criterion, claim), {
           claimId: claim.id,
           criterionId: criterion.id,
+          commit: claimCommit(claim),
           status: claim.status,
           passedChecks: claimIsClear(claim),
           checks: claim.checkResults,
@@ -128,7 +161,8 @@ export function createMcpServer(client: DoneCheckerClient): McpServer {
       title: 'Task status',
       description:
         'Show where each done criterion of a task stands: no claim yet, rejected by a check (with the ' +
-        "reason), waiting for a developer, or accepted or returned (with the developer's reason). " +
+        "reason), waiting for a developer, or accepted or returned (with the developer's reason), and the " +
+        'commit each claim is about. ' +
         `Only a developer's acceptance of every criterion makes a task done. ${REVIEW_NOTE}`,
       inputSchema: { taskId: z.string().min(1).describe('The task id') },
       annotations: { readOnlyHint: true },
@@ -142,11 +176,17 @@ export function createMcpServer(client: DoneCheckerClient): McpServer {
           : status.clear
             ? 'Every criterion has a claim that passed its checks. A developer decides the rest.'
             : `Needs work:\n${status.problems.map((p) => `- ${p}`).join('\n')}`;
-        return text([...status.lines, '', summary].join('\n'), {
+        const commits = liveCommitsText(status.commits);
+        return text([...status.lines, '', ...(commits === null ? [] : [commits, '']), summary].join('\n'), {
           taskId: task.id,
           status: task.status,
           clear: status.clear,
           done: status.done,
+          commits: status.commits,
+          criteria: task.criteria.map((criterion) => {
+            const claim = currentClaim(criterion);
+            return { id: criterion.id, status: claim?.status ?? null, commit: claim === undefined ? null : claimCommit(claim) };
+          }),
           problems: status.problems,
         });
       }),

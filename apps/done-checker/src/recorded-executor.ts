@@ -54,19 +54,22 @@ export class RecordedExecutor implements CommandExecutor {
   }
 
   /**
-   * Makes no copy. Returns the commit the recorded clone held, and the repository itself as the
-   * folder, so the commands that follow find their recordings.
+   * Makes no copy. When the recordings were made on the commit the request names, returns it with
+   * the repository itself as the folder, so the commands that follow find their recordings.
    */
   async clone(request: CloneRequest): Promise<CloneResult> {
     const repository = this.#relative(request.repository);
     const commit = repository === null ? undefined : this.#clones.get(repository);
+    const cannot =
+      'It replays recorded runs of the sample tasks only and cannot run git or any command. ' +
+      "Run the done-checker locally to check this task's repository.";
     if (commit === undefined) {
+      return { ok: false, reason: `The hosted demo has no recording of the committed work in ${request.repository}. ${cannot}` };
+    }
+    if (commit !== request.commit.trim()) {
       return {
         ok: false,
-        reason:
-          `The hosted demo has no recording of the committed work in ${request.repository}. ` +
-          'It replays recorded runs of the sample tasks only and cannot run git or any command. ' +
-          "Run the done-checker locally to check this task's repository.",
+        reason: `The hosted demo has recordings of commit ${commit} of ${request.repository} only, not of commit ${request.commit.trim().slice(0, 80)}. ${cannot}`,
       };
     }
     return { ok: true, clone: { dir: request.repository, commit, source: { kind: 'recorded', recordedAt: this.#recordedAt } } };

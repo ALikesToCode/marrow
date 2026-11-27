@@ -1,14 +1,17 @@
 import { Hono } from 'hono';
 import type { Context, Next } from 'hono';
-import { isAgentIdentity } from '@marrow/core';
-import type { StorageAdapter } from '@marrow/core';
+import { checkContractAuthor, isAgentIdentity } from '@marrow/core';
+import type { AppDefinition, StorageAdapter } from '@marrow/core';
 import {
   ACTING_IDENTITY_HEADER,
   ACTING_ROLE_HEADER,
+  HTTP_STATUS,
+  MAX_WRITE_ATTEMPTS,
   createApp,
   makeHeaderIdentityProvider,
 } from '@marrow/server';
-import { createDoneCheckerApp } from './app.ts';
+import type { ServerErrorCode } from '@marrow/server';
+import { createDoneCheckerApp, demoRunWorstCaseMs } from './app.ts';
 import { AGENT_IDENTITY, AGENT_ROLE, EVIDENCE_KINDS, REVIEWER_ROLE } from './evidence.ts';
 import { DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT_MS } from './executor.ts';
 import type { CommandExecutor } from './executor.ts';
@@ -46,7 +49,7 @@ export interface AboutBody {
 
 export const MODE_NOTES: Record<ExecutionMode, string> = {
   local:
-    "This is the local version. Its checks clone the agent's committed work on this machine, run the test and build commands written in each task in the clone, and read the change there themselves.",
+    "This is the local version. Its checks clone the commit each claim names on this machine, run the test and build commands written in each task in the clone, and read the change there themselves.",
   recorded:
     'This hosted demo cannot run commands. Its checks replay results recorded by running the local done-checker on the invented sample project. Run it locally to re-run the commands.',
 };
@@ -65,7 +68,11 @@ export async function createDoneCheckerApi(options: DoneCheckerApiOptions): Prom
     sampleRepoRoot: options.sampleRepoRoot,
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
   });
-  const marrow = await createApp(options.storage, appDef, makeHeaderIdentityProvider(), { demo: options.demo });
+  const staleRunAfterMs = staleRunLimitMs(options.mode, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const marrow = await createApp(options.storage, appDef, makeHeaderIdentityProvider(), {
+    demo: options.demo,
+    ...(staleRunAfterMs === undefined ? {} : { staleRunAfterMs }),
+  });
 
   const app = new Hono();
   app.get('/api/about', (c) =>
@@ -98,13 +105,18 @@ export async function createDoneCheckerApi(options: DoneCheckerApiOptions): Prom
     app.post('/api/jobs/:jobId/criteria/:criterionId', hostedRefusal);
   }
 
-  // The checks run the commands a task names, so only a developer writes or rewords a task.
+  // The checks run the commands a task names, so only a developer writes or rewords a task. The
+  // whole acting identity is checked here, before the done-checker does anything with the request.
+  const taskWriterRefusal = (c: Context) =>
+    contractWriterRefusal(
+      c,
+      appDef,
+      `Only a developer writes or changes a task, because the checks run the commands it names. Act as the role "${REVIEWER_ROLE}" to do this.`,
+    );
   const developerOnly = async (c: Context, next: Next) => {
-    if (c.req.method === 'POST' && (actsAsAgent(c) || header(c, ACTING_ROLE_HEADER) !== REVIEWER_ROLE)) {
-      return refuse(
-        c,
-        `Only a developer writes or changes a task, because the checks run the commands it names. Act as the role "${REVIEWER_ROLE}" to do this.`,
-      );
+    if (c.req.method === 'POST') {
+      const refused = taskWriterRefusal(c);
+      if (refused !== null) return refused;
     }
     return next();
   };
@@ -118,6 +130,9 @@ export async function createDoneCheckerApi(options: DoneCheckerApiOptions): Prom
   if (options.mode === 'local') {
     const limits = { timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS, maxOutputBytes: DEFAULT_MAX_OUTPUT_BYTES };
     app.post('/api/jobs', async (c) => {
+      // Pinning the base runs git in the folder the task names, so nothing happens before this.
+      const refused = taskWriterRefusal(c);
+      if (refused !== null) return refused;
       const text = await c.req.text();
       const body = parseJson(text);
       const fields = taskFields(body);
@@ -135,17 +150,18 @@ export async function createDoneCheckerApi(options: DoneCheckerApiOptions): Prom
   }
 
   // A reset removes every task, so only a developer may reset, and never under the agent's
-  // identity. The refusal comes before beforeReset, so a refused reset changes nothing.
+  // identity. Every refusal Marrow would give comes before beforeReset, so a refused reset changes
+  // nothing.
   if (options.demo) {
     const beforeReset = options.beforeReset;
     app.use('/api/reset', async (c, next) => {
       if (c.req.method !== 'POST') return next();
-      if (actsAsAgent(c) || header(c, ACTING_ROLE_HEADER) !== REVIEWER_ROLE) {
-        return refuse(
-          c,
-          `Only a developer can reset the sample tasks, because a reset removes every other task. Act as the role "${REVIEWER_ROLE}" to do this. The coding agent ("${AGENT_IDENTITY}") never can.`,
-        );
-      }
+      const refused = contractWriterRefusal(
+        c,
+        appDef,
+        `Only a developer can reset the sample tasks, because a reset removes every other task. Act as the role "${REVIEWER_ROLE}" to do this. The coding agent ("${AGENT_IDENTITY}") never can.`,
+      );
+      if (refused !== null) return refused;
       if (beforeReset !== undefined) await beforeReset();
       return next();
     });
@@ -153,6 +169,28 @@ export async function createDoneCheckerApi(options: DoneCheckerApiOptions): Prom
 
   app.route('/api', marrow);
   return app;
+}
+
+/**
+ * How long a demo agent run may stay running before a new run may replace it, or undefined for the
+ * skeleton's default of 10 minutes.
+ *
+ * Locally, a run waits on real checks. demoRunWorstCaseMs is the longest one pass of the run can
+ * take with every phase of every check at its timeout: 14 timeouts, 28 minutes at 120 seconds. A
+ * claim whose append meets another write to the task runs its checks again, up to
+ * MAX_WRITE_ATTEMPTS (4) times, so the true worst case is four times that, 112 minutes. A quarter
+ * more covers the second each stopped command may take to close its output, process start-up and
+ * storage, and the result is rounded up to whole minutes: 140 minutes at the default timeout. The
+ * cost is that a run whose server died blocks the demo agent on that task for that long (a demo
+ * reset clears it); claims through the CLI and the MCP server are not held up. A shorter limit
+ * would let a second run start beside one still running.
+ *
+ * The hosted demo replays recordings, so its checks take milliseconds and the default is ample.
+ */
+export function staleRunLimitMs(mode: ExecutionMode, timeoutMs: number): number | undefined {
+  if (mode === 'recorded') return undefined;
+  const worst = demoRunWorstCaseMs(timeoutMs) * MAX_WRITE_ATTEMPTS;
+  return Math.ceil((worst * 1.25) / 60_000) * 60_000;
 }
 
 function parseJson(text: string): unknown {
@@ -230,4 +268,50 @@ function actsAsAgent(c: Context): boolean {
 
 function refuse(c: Context, message: string): Response {
   return c.json({ error: { code: 'ROLE_NOT_PERMITTED', message } }, 403);
+}
+
+/**
+ * The skeleton's limit on an acting identity. It is MAX_IDENTITY_LENGTH in
+ * skeleton/server/src/claim-intake.ts, which @marrow/server does not export.
+ */
+const MAX_IDENTITY_LENGTH = 256;
+
+/** Reads the acting identity and role exactly as the Marrow app does (src/api.ts gives it this provider). */
+const readActing = makeHeaderIdentityProvider();
+
+/**
+ * The response refusing a request that may not write or change a task or reset the demo, or null
+ * when it may. These are Marrow's own rules, in Marrow's order, checked before the done-checker
+ * does anything with the request (pin a base, rebuild the sample repositories): the
+ * X-Acting-Identity header is present (the factory's cross-site guard), the identity is not blank
+ * and at most 256 characters (checkActingIdentity), then core's checkContractAuthor: not the agent
+ * identity, in a role the gate policy lets review. The skeleton's checkContractWriter and
+ * checkActingIdentity are not exported, so the first three rules are mirrored here; the last two
+ * are core's own function. `refusal` replaces the message of a refused identity or role.
+ */
+function contractWriterRefusal(c: Context, appDef: AppDefinition, refusal: string): Response | null {
+  if (c.req.header(ACTING_IDENTITY_HEADER) === undefined) {
+    return problem(
+      c,
+      'IDENTITY_HEADER_MISSING',
+      `This ${c.req.method} request has no ${ACTING_IDENTITY_HEADER} header. Send every write with one; a page on another site cannot add it.`,
+    );
+  }
+  const acting = readActing({ header: (name) => c.req.header(name) });
+  if (acting.identity.trim() === '') {
+    return problem(c, 'IDENTITY_MISSING', `No acting identity was given. Act as a named identity of 1 to ${MAX_IDENTITY_LENGTH} characters, then try again.`);
+  }
+  if (acting.identity.length > MAX_IDENTITY_LENGTH) {
+    return problem(
+      c,
+      'IDENTITY_MISSING',
+      `The acting identity is ${acting.identity.length} characters long; the limit is ${MAX_IDENTITY_LENGTH}. Act as a named identity of 1 to ${MAX_IDENTITY_LENGTH} characters, then try again.`,
+    );
+  }
+  const refused = checkContractAuthor(appDef, acting);
+  return refused === null ? null : problem(c, refused.code, refusal);
+}
+
+function problem(c: Context, code: ServerErrorCode, message: string): Response {
+  return c.json({ error: { code, message } }, HTTP_STATUS[code]);
 }

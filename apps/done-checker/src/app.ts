@@ -2,11 +2,12 @@
 // checks, gate policy, wording and sample data. Compare it with apps/vetting-desk/src/app.ts.
 //
 // A developer writes a task: what to change, the repository, the test and build commands and the
-// files the change must touch. A coding agent claims each criterion is met. The checks below do not
-// trust the claim: they clone the agent's committed work into a fresh folder, run the commands
-// written in the task there, and read the change from the task's pinned base commit themselves.
-// Uncommitted changes are not part of a claim. A check can only reject. Every claim that survives
-// waits for a developer.
+// files the change must touch. A coding agent claims each criterion is met, about one commit it
+// names. The checks below do not trust the claim: they clone exactly that commit into a fresh
+// folder, run the commands written in the task there, and read the change from the task's pinned
+// base commit themselves. Every live claim of a task must name the same commit, and uncommitted
+// changes are not part of a claim. A check can only reject. Every claim that survives waits for a
+// developer.
 
 import { err, ok } from '@marrow/core';
 import type {
@@ -27,6 +28,7 @@ import type {
 import sample from '../sample/tasks.json' with { type: 'json' };
 import { readChangedFiles } from './changed-files.ts';
 import type { ChangedFiles } from './changed-files.ts';
+import { claimedCommit, pinnedBase, verifyClaimedCommit } from './claimed-commit.ts';
 import { AGENT_IDENTITY, REVIEWER_ROLE, normalisePath, parseFileList } from './evidence.ts';
 import type { EvidenceKind } from './evidence.ts';
 import { DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT_MS, tailOf } from './executor.ts';
@@ -52,7 +54,7 @@ export const SPEC_SHAPE: FieldDescriptor[] = [
 
 export const GATE_POLICY: GatePolicy = { allowedRoles: [REVIEWER_ROLE], allowSelfReview: false };
 
-// ── 3. Checks: rerun the task's commands and read the change, in a fresh clone ────────────────
+// ── 3. Checks: rerun the task's commands and read the change, in a clone of the claimed commit ──
 
 interface CheckDeps {
   executor: CommandExecutor;
@@ -61,9 +63,39 @@ interface CheckDeps {
 }
 
 /**
- * Runs the task's test or build command in a fresh clone of the agent's committed work, after the
+ * Runs `work` on a fresh clone of the commit the claim names, after the rules every check applies
+ * (claimed-commit.ts): the claim names a full hash that no other live claim of the task contradicts,
+ * the task's base is pinned, and in the clone the commit descends from the base. Anything else
+ * rejects the claim, and the clone is deleted whatever happens.
+ */
+async function inClaimedCommit(
+  name: string,
+  commit: string,
+  snapshot: Readonly<JobState>,
+  deps: CheckDeps,
+  bare: boolean,
+  work: (clone: Clone, base: string) => Promise<CheckResult>,
+): Promise<CheckResult> {
+  const base = pinnedBase(specField(snapshot, 'baseRef'));
+  if (!base.ok) return rejected(name, base.reason);
+  const limits = { timeoutMs: deps.timeoutMs, maxOutputBytes: deps.maxOutputBytes };
+  const cloned = await deps.executor.clone({ repository: specField(snapshot, 'repository') ?? '', commit, bare, ...limits });
+  if (!cloned.ok) return rejected(name, cloned.reason);
+  const { clone } = cloned;
+  try {
+    const problem = await verifyClaimedCommit(deps.executor, clone, base.value, limits);
+    if (problem !== null) return rejected(name, problem);
+    return await work(clone, base.value);
+  } finally {
+    await deps.executor.discard(clone);
+  }
+}
+
+/**
+ * Runs the task's test or build command in a fresh clone of the commit the claim names, after the
  * task's setup command if it has one, and rejects on any exit code but 0. The commands and the
- * repository come from the task spec. The claim's evidence (what the agent says it ran) is not read.
+ * repository come from the task spec. The rest of the claim's evidence (what the agent says it
+ * ran) is not read.
  */
 function commandCheck(
   name: string,
@@ -76,15 +108,14 @@ function commandCheck(
     async run(evidence, snapshot, criterion) {
       const notTaken = kindNotTaken(name, evidence, criterion);
       if (notTaken !== null) return notTaken;
+      const commit = claimedCommit(evidence, snapshot);
+      if (!commit.ok) return rejected(name, commit.reason);
       const command = specField(snapshot, field);
       if (command === undefined) {
         return rejected(name, `The task names no ${what} command, so this claim cannot be checked. Add a ${what} command to the task.`);
       }
       const limits = { timeoutMs: deps.timeoutMs, maxOutputBytes: deps.maxOutputBytes };
-      const cloned = await deps.executor.clone({ repository: specField(snapshot, 'repository') ?? '', bare: false, ...limits });
-      if (!cloned.ok) return rejected(name, cloned.reason);
-      const { clone } = cloned;
-      try {
+      return inClaimedCommit(name, commit.value, snapshot, deps, false, async (clone) => {
         const setup = specField(snapshot, 'setupCommand');
         if (setup !== undefined) {
           const prepared = await deps.executor.run({ command: setup, cwd: clone.dir, ...limits });
@@ -93,9 +124,7 @@ function commandCheck(
         }
         const result = await deps.executor.run({ command, cwd: clone.dir, ...limits });
         return judgeRun(name, command, result, clone, deps.timeoutMs);
-      } finally {
-        await deps.executor.discard(clone);
-      }
+      });
     },
   };
 }
@@ -141,18 +170,22 @@ function namedFilesCheck(deps: CheckDeps): Check {
     async run(evidence, snapshot, criterion) {
       const notTaken = kindNotTaken(name, evidence, criterion);
       if (notTaken !== null) return notTaken;
+      const commit = claimedCommit(evidence, snapshot);
+      if (!commit.ok) return rejected(name, commit.reason);
       const named = parseFileList(specField(snapshot, 'expectedFiles'));
       if (named.length === 0) {
         return passed(name, 'The task names no files the change must touch, so there was nothing to compare here.');
       }
-      const diff = await diffOf(snapshot, deps);
-      if (!diff.ok) return rejected(name, diff.reason);
-      const untouched = named.filter((file) => !diff.files.includes(file));
-      const lines = [describeDiff(diff), `Named in the task: ${listFiles(named)}`, `Changed: ${listFiles(diff.files)}`];
-      if (untouched.length > 0) {
-        return rejected(name, [`The change does not touch ${listFiles(untouched)}, which the task names.`, ...lines].join('\n'));
-      }
-      return passed(name, [`The change touches every file the task names.`, ...lines].join('\n'));
+      return inClaimedCommit(name, commit.value, snapshot, deps, true, async (clone, base) => {
+        const diff = await readChangedFiles(deps.executor, clone, base, deps);
+        if (!diff.ok) return rejected(name, diff.reason);
+        const untouched = named.filter((file) => !diff.files.includes(file));
+        const lines = [describeDiff(diff), `Named in the task: ${listFiles(named)}`, `Changed: ${listFiles(diff.files)}`];
+        if (untouched.length > 0) {
+          return rejected(name, [`The change does not touch ${listFiles(untouched)}, which the task names.`, ...lines].join('\n'));
+        }
+        return passed(name, [`The change touches every file the task names.`, ...lines].join('\n'));
+      });
     },
   };
 }
@@ -167,24 +200,30 @@ function claimedFilesCheck(deps: CheckDeps): Check {
     async run(evidence, snapshot, criterion) {
       const notTaken = kindNotTaken(name, evidence, criterion);
       if (notTaken !== null) return notTaken;
+      const commit = claimedCommit(evidence, snapshot);
+      if (!commit.ok) return rejected(name, commit.reason);
       const claimed = claimedFiles(evidence);
       if (claimed === null) {
         return rejected(name, 'The claim does not list the files the agent changed. Send them as "files": a list of paths relative to the repository.');
       }
-      const diff = await diffOf(snapshot, deps);
-      if (!diff.ok) return rejected(name, diff.reason);
-      const notChanged = claimed.filter((file) => !diff.files.includes(file));
-      const notListed = diff.files.filter((file) => !claimed.includes(file));
-      const lines = [describeDiff(diff), `Listed by the agent: ${listFiles(claimed)}`, `Changed: ${listFiles(diff.files)}`];
-      if (notChanged.length > 0 || notListed.length > 0) {
-        const problems: string[] = [];
-        if (notChanged.length > 0) {
-          problems.push(`The agent lists ${listFiles(notChanged)}, which the change does not touch. Only committed work counts: an uncommitted change is not part of the claim.`);
+      return inClaimedCommit(name, commit.value, snapshot, deps, true, async (clone, base) => {
+        const diff = await readChangedFiles(deps.executor, clone, base, deps);
+        if (!diff.ok) return rejected(name, diff.reason);
+        const notChanged = claimed.filter((file) => !diff.files.includes(file));
+        const notListed = diff.files.filter((file) => !claimed.includes(file));
+        const lines = [describeDiff(diff), `Listed by the agent: ${listFiles(claimed)}`, `Changed: ${listFiles(diff.files)}`];
+        if (notChanged.length > 0 || notListed.length > 0) {
+          const problems: string[] = [];
+          if (notChanged.length > 0) {
+            problems.push(
+              `The agent lists ${listFiles(notChanged)}, which the change does not touch. Only the commit the claim names counts: an uncommitted change is not part of the claim.`,
+            );
+          }
+          if (notListed.length > 0) problems.push(`The change touches ${listFiles(notListed)}, which the agent does not list.`);
+          return rejected(name, [...problems, ...lines].join('\n'));
         }
-        if (notListed.length > 0) problems.push(`The change touches ${listFiles(notListed)}, which the agent does not list.`);
-        return rejected(name, [...problems, ...lines].join('\n'));
-      }
-      return passed(name, ["The agent's list matches the change.", ...lines].join('\n'));
+        return passed(name, ["The agent's list matches the change.", ...lines].join('\n'));
+      });
     },
   };
 }
@@ -206,10 +245,6 @@ function kindNotTaken(name: string, evidence: Evidence, criterion: Readonly<Crit
   return rejected(name, `This criterion takes ${criterion.rule.evidenceKind} evidence only, not ${evidence.evidenceKind}.`);
 }
 
-function diffOf(snapshot: Readonly<JobState>, deps: CheckDeps) {
-  return readChangedFiles(deps.executor, specField(snapshot, 'repository') ?? '', specField(snapshot, 'baseRef'), deps);
-}
-
 function claimedFiles(evidence: Evidence): string[] | null {
   const payload = evidence.payload;
   if (payload === null || typeof payload !== 'object' || !('files' in payload)) return null;
@@ -223,6 +258,7 @@ function claimedFiles(evidence: Evidence): string[] | null {
 // the "Run the demo agent" button on the sample tasks: it claims again, with its scripted evidence,
 // each criterion whose latest claim was rejected, returned or retired, or that has no claim yet.
 // The evidence is of the kind the criterion's rule names: the developer chose it, not the agent.
+// Its claims are about the sample's agent commit, as the seeded claims are, whatever HEAD is now.
 
 export class DemoAgentRunner implements AgentRunner {
   readonly #script: ReadonlyMap<string, ReadonlyMap<string, Evidence>>;
@@ -279,7 +315,9 @@ export const LABELS: Record<string, string> = {
   criteriaHeading: 'Done criteria',
   noClaimsForCriterion: 'The agent has not claimed this criterion yet.',
   runHeading: 'Demo agent',
-  runNotStarted: 'The demo agent has not run on this task. Claims shown here came with the sample data.',
+  // Shown whenever the task's record holds no run, whoever made its claims: the sample data, a coding
+  // agent through the CLI or MCP server, or a run cut off by a reset. So it says only what the record shows.
+  runNotStarted: 'No run of the demo agent is recorded for this task.',
   startRunButton: 'Run the demo agent',
   startingRun: 'The demo agent is claiming. The checks run before anything is stored…',
   runInProgress: 'The demo agent is running. This page updates on its own.',
@@ -327,6 +365,11 @@ export interface SampleTask {
   expectedFiles?: string;
   /** A full commit hash: the sample repositories are built the same way every time. */
   baseRef?: string;
+  /**
+   * The full hash of the agent's commit in the sample repository, built the same way every time.
+   * Every sample claim, and every claim of the demo agent, is about this commit.
+   */
+  commit: string;
   setupCommand?: string;
   /** Each criterion with the one evidence kind that proves it, as the developer set it. */
   criteria: Array<{ id: string; wording: string; evidenceKind: EvidenceKind }>;
@@ -366,17 +409,44 @@ function sampleFields(task: SampleTask, repoRoot: string): Record<string, string
   return fields;
 }
 
-/** A sample claim's payload, as evidence of the kind its criterion takes. */
+/** A sample claim's payload, about the sample's agent commit, as evidence of the kind its criterion takes. */
 function sampleEvidence(task: SampleTask, claim: SampleClaim): Evidence {
   const criterion = task.criteria.find((c) => c.id === claim.criterionId);
   if (criterion === undefined) throw new Error(`Sample task ${task.id} claims criterion ${claim.criterionId}, which it does not have.`);
-  return { evidenceKind: criterion.evidenceKind, payload: claim.payload };
+  return { evidenceKind: criterion.evidenceKind, payload: { ...claim.payload, commit: task.commit } };
 }
 
 function demoScript(): Record<string, Record<string, Evidence>> {
   return Object.fromEntries(
     SAMPLE_TASKS.map((task) => [task.id, Object.fromEntries(task.claims.map((claim) => [claim.criterionId, sampleEvidence(task, claim)]))]),
   );
+}
+
+// ── How long the checks can take ──────────────────────────────────────────────────────────────
+
+/**
+ * The most timeouts one claim's checks can wait through, by evidence kind. Each phase of a check is
+ * bounded by one timeout: copying the commit (LocalExecutor.clone, whose git commands share one),
+ * checking it against the base and for symlinks (verifyClaimedCommit, likewise), then the setup
+ * command and the test or build command, or reading the diff. The checks of a kind run one after
+ * another; files-changed has two, each with its own copy.
+ */
+export const TIMEOUTS_PER_CLAIM: Readonly<Record<EvidenceKind, number>> = {
+  'tests-pass': 4,
+  'build-passes': 4,
+  'files-changed': 6,
+};
+
+/**
+ * The longest one run of the demo agent can wait on its checks, if every phase runs to its timeout
+ * and nothing is written to the task meanwhile: it claims each criterion of a sample task at most
+ * once (it knows no other task), so the worst is the sample task whose criteria take the most
+ * timeouts in all. For truncate-helper, tests, build and files: 4 + 4 + 6 = 14 timeouts, 28 minutes
+ * at the default 120 seconds.
+ */
+export function demoRunWorstCaseMs(timeoutMs = DEFAULT_TIMEOUT_MS): number {
+  const perTask = SAMPLE_TASKS.map((task) => task.criteria.reduce((sum, criterion) => sum + TIMEOUTS_PER_CLAIM[criterion.evidenceKind], 0));
+  return Math.max(0, ...perTask) * timeoutMs;
 }
 
 // ── The definition ────────────────────────────────────────────────────────────────────────────
@@ -436,11 +506,20 @@ function describeRun(command: string, source: ResultSource, clone: Clone): strin
 }
 
 function where(source: ResultSource, clone: Clone): string {
-  return source.kind === 'recorded' ? 'in the recorded run' : `in a fresh clone of commit ${shortHash(clone.commit)}, the repository's HEAD`;
+  return source.kind === 'recorded' ? 'in the recorded run' : `in a fresh clone of commit ${shortHash(clone.commit)}, the commit the claim names`;
 }
 
+/**
+ * What a run in the clone does and does not rule out. The clone holds only the claimed commit, and
+ * the checks rejected it if it held a symlink out of the clone, but the commands run as the server
+ * does, so code they run can still reach files elsewhere by full path, and the network.
+ */
 function committedOnlyNote(source: ResultSource): string {
-  return source.kind === 'recorded' ? '' : '\nOnly committed work counts: the clone leaves out uncommitted changes and ignored files such as node_modules.';
+  return source.kind === 'recorded'
+    ? ''
+    : '\nOnly that commit counts: the clone leaves out uncommitted changes and ignored files such as node_modules, and the ' +
+        'commit holds no symlink that points outside the clone. Code the command runs can still read files outside the clone ' +
+        'by their full path, and use the network.';
 }
 
 function describeDiff(diff: ChangedFiles): string {
@@ -449,7 +528,7 @@ function describeDiff(diff: ChangedFiles): string {
   }
   return (
     `Read the change in a fresh clone: every file that differs between the task's base commit ${shortHash(diff.base)} ` +
-    `and HEAD ${shortHash(diff.commit)} (git diff --no-renames, so a moved file shows both paths). ` +
+    `and commit ${shortHash(diff.commit)}, the commit the claim names (git diff --no-renames, so a moved file shows both paths). ` +
     'Uncommitted changes are not part of the claim.'
   );
 }

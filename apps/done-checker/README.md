@@ -2,9 +2,10 @@
 
 A developer writes a coding task: what to change, in which repository, the test and build
 commands, the files the change must touch, and the done criteria. A coding agent then claims that
-each criterion is met. The done-checker does not take the agent's word. Its checks clone the
-agent's committed work into a fresh folder, re-run the task's own commands there and read the change
-themselves, and they reject any claim the results contradict. A check can only reject a claim.
+each criterion is met, about one commit it names. The done-checker does not take the agent's word.
+Its checks clone exactly that commit into a fresh folder, re-run the task's own commands there and
+read the change themselves, and they reject any claim the results contradict. A check can only
+reject a claim.
 Every claim that survives waits for the developer, who accepts or returns it with a reason.
 
 The agent can fetch tasks and submit claims through the API, the `marrow-done` CLI and an MCP
@@ -38,17 +39,39 @@ The agent works in the task's repository, so everything in that folder is under 
 working tree, ignored folders such as `node_modules/`, the index, the refs and tags, and the
 repository's own git config and hooks. The checks therefore never run anything in it:
 
-- **Each check works on a fresh clone** of the repository's HEAD, in a new temporary folder that
-  is deleted when the check ends. The test and build checks run the task's optional setup command
-  (such as `npm ci`) in the clone, then the test or build command. Each reason names the commit
-  that was checked.
+- **Each claim names the commit it is about**, as the full hash in its evidence (`"commit"`).
+  `marrow-done claim` and the MCP tool `submit_claim` fill it in from the repository's HEAD, or
+  from the commit you name; the server never resolves a name itself. A claim that names no commit,
+  or not a full hash, is rejected.
+- **Every live claim of a task is about the same commit.** A check rejects a claim whose commit
+  differs from the commit of any other live claim of the task (one whose checks are running, that
+  waits for review, or that a developer accepted; not one that is retired, rejected or returned),
+  and the reason names both commits. Without this rule, the agent could prove "the tests pass" on a
+  commit that only weakened the tests, then reset and prove "the change touches `lib.js`" on another
+  commit that still fails them. To move on to a new commit, have the developer return the claims
+  about the old one. An accepted claim cannot be returned; rewording its criterion retires it.
+- **Each check works on a fresh clone of exactly that commit**, in a new temporary folder that is
+  deleted when the check ends. The commit must be on a branch or tag of the repository (a clone
+  copies nothing else) and must be the task's base or descend from it. The clone has it checked
+  out, detached, and its HEAD is read back to confirm it. The test and build checks run the task's
+  optional setup command (such as `npm ci`) in the clone, then the test or build command. Each
+  reason names the commit that was checked.
 - **Uncommitted changes are not part of the claim.** Edited files, new files and anything in an
   ignored folder stay out of the clone, so the tests cannot use them, and a file the agent lists
   but has not committed is rejected as not in the change. Commit before you claim.
-- **"The change" is every file that differs between the task's base commit and HEAD**, read in the
-  clone with `git diff --no-renames --name-only <base> <HEAD>`. With `--no-renames`, a moved or
-  renamed file counts under both its old and its new path, so a deleted test cannot hide behind
-  its new name.
+- **No committed symlink may point outside the clone.** Git commits a symlink as the path it points
+  to, so `lib.js` committed as a symlink to a file in the agent's scratch folder would be checked
+  out in the clone and run the tests on a file that was never committed. Every check reads the
+  claimed commit's symlinks (`git ls-tree -r`, then `git cat-file blob` for each target) and
+  rejects the claim, naming each one, when a target is an absolute path or climbs out of the
+  repository with `..`, directly or through other symlinks in the commit, or loops. A symlink that
+  stays inside the repository is fine, even to a file the commit does not hold, such as one the
+  setup command makes. A commit with more than 1,000 symlinks, or a file list over 16 MiB, is
+  rejected unchecked.
+- **"The change" is every file that differs between the task's base commit and the claimed
+  commit**, read in the clone with `git diff --no-renames --name-only <base> <commit>`. With
+  `--no-renames`, a moved or renamed file counts under both its old and its new path, so a deleted
+  test cannot hide behind its new name.
 - **The base is pinned when the task is written.** Whatever branch, tag or commit the developer
   names is resolved once, then, and the task stores the full commit hash. With no base named, the
   base is the repository's HEAD at that moment, so the change is what the agent commits after the
@@ -60,9 +83,12 @@ repository's own git config and hooks. The checks therefore never run anything i
   tags only, never `refs/replace`. Every git command ignores the system and global config and
   replace refs (`GIT_NO_REPLACE_OBJECTS=1`), and sets `core.fsmonitor=false` and
   `core.hooksPath=/dev/null` at command-line level (`GIT_CONFIG_COUNT`), above any repository
-  config. The server's own `GIT_*` variables are not passed on. Only two git commands touch the
+  config, with `core.warnAmbiguousRefs=false` so a branch named like a commit hash adds nothing to
+  the output. The commit is checked out as `<hash>^{commit}`, which cannot name a branch. The
+  server's own `GIT_*` variables are not passed on. Only two git commands the server runs touch the
   agent's repository: the `git rev-parse` that pins the base when a task is written, and the
-  `git clone` that reads its committed objects.
+  `git clone` that reads its committed objects. The CLI and the MCP server run one more on the
+  agent's side, the `git rev-parse` that reads the commit to claim.
 - **The repository must be the top folder of a git repository**, the folder that holds `.git`. A
   subfolder of a repository is refused when the task is written.
 
@@ -76,16 +102,27 @@ reach it can write a task with any command and have the server run it on your ma
 
 - Commands come only from the task spec, never from claim evidence. A claim cannot add or change a
   command.
-- Each command runs in a fresh clone of the task's repository (see above), with a timeout (120
-  seconds each for the clone, the setup command and the test or build command) and an output cap
-  (64 KiB, keeping the tail). Each command runs in its own process group, and at the timeout the
+- Each command runs in a fresh clone of the claimed commit (see above), with a timeout (120
+  seconds each for copying the commit, for checking it against the base, for the setup command
+  and for the test or build command; the git commands of each of the first two share their 120
+  seconds) and an output cap (64 KiB, keeping the tail). A claim's checks thus wait through at most
+  4 timeouts (6 for `files-changed`, which has two checks), and a run of the demo agent through at
+  most 14. The local server lets a new run replace one still marked running only after 140 minutes,
+  above that worst case even if every claim's checks run again on each of the 4 write attempts
+  (`staleRunLimitMs` in `src/api.ts`). Each command runs in its own process group, and at the timeout the
   whole group is killed. The check then answers within about a second, even if something still holds
   the command's output open.
 - A process that leaves the group (started with `setsid`, or a daemon that detaches itself) is out
   of reach. It may keep running after the check has answered, and the reason says so when it still
-  held the output open. The done-checker is not a sandbox: the commands run as you, and committed
-  code can still read files outside the clone (an absolute path or a committed symlink), so a test
-  can depend on files the change does not show. Read the diff before you accept.
+  held the output open.
+- **The done-checker is not a sandbox.** The commands run as you, with your files and your network.
+  The checks rule out uncommitted work in the clone and committed symlinks that point out of it, but
+  not what the code does when it runs: committed code can still read any file by its full path
+  (say, a file in the agent's scratch folder), make a symlink out of the clone while it runs, or
+  fetch code and answers over the network, so a test can depend on things the change does not show.
+  The symlink check also compares names exactly, as a case-sensitive file system does; on a
+  case-insensitive one (macOS by default), a target that names a symlinked folder in another case
+  is followed by the file system but not by the check. Read the diff before you accept.
 - The server listens on 127.0.0.1 only. It refuses a request unless its `Host` names this machine
   (`127.0.0.1`, `localhost` or `[::1]`) on the API's port or the screens' port (5173), and refuses
   any `Origin` other than the app's own pages on those two ports. That blocks DNS rebinding,
@@ -189,6 +226,10 @@ prints as "proved by". Claim options:
 
 - `--kind <kind>`: the evidence kind. Leave it out to claim with the kind the criterion takes. The
   server refuses any other kind before any check runs, and the CLI says so and exits 3.
+- `--commit <rev>`: the commit the claim is about, as a full hash or a branch, tag or commit name
+  read in the task's repository. Leave it out to claim the repository's HEAD. `show` and `status`
+  print the commit each claim is about, and the one the task's live claims are about, which a new
+  claim must match.
 - `--files <paths>`: the files you changed, comma-separated. Needed for `files-changed`, and you can
   repeat it.
 - `--note <text>`: a short note for the developer.
@@ -210,17 +251,17 @@ now. A false claim looks like this:
 
 ```text
 $ marrow-done claim negative-prices tests --exit-code 0
-Claim 836dcf60-… for criterion tests: rejected by a check.
+Claim 836dcf60-… for criterion tests, about commit b0dd34834fc63a7cc8d668b195d04959ae3901ce: rejected by a check.
 - test-command-passes: FAILED
-    Ran `node --test` in a fresh clone of commit b0dd34834fc6, the repository's HEAD: exit code 1, so the claim is rejected.
-    Only committed work counts: the clone leaves out uncommitted changes and ignored files such as node_modules.
+    Ran `node --test` in a fresh clone of commit b0dd34834fc6, the commit the claim names: exit code 1, so the claim is rejected.
+    Only that commit counts: the clone leaves out uncommitted changes and ignored files such as node_modules, and the commit holds no symlink that points outside the clone. Code the command runs can still read files outside the clone by their full path, and use the network.
     Last lines of output:
     …
     + '-$-12.50'
     - '-$12.50'
     …
 A check rejected this claim, so it will not reach the developer. Fix the work, then claim again.
-Rejected: Ran `node --test` in a fresh clone of commit b0dd34834fc6, the repository's HEAD: exit code 1, so the claim is rejected.
+Rejected: Ran `node --test` in a fresh clone of commit b0dd34834fc6, the commit the claim names: exit code 1, so the claim is rejected.
 $ echo $?
 1
 ```
@@ -265,8 +306,8 @@ with no claims reports exit 1, "no claim yet".
 | -------------- | ----------------------------------------------------------------------------------------- |
 | `list_tasks`   | Lists the tasks with their status.                                                        |
 | `get_task`     | Returns one task: what to change, the commands, the named files, and the criteria with the evidence kind each takes. |
-| `submit_claim` | Claims a criterion with the evidence kind it takes (leave `kind` out). Returns the check results, or the rejection reason. |
-| `get_status`   | Says whether anything is left for the agent to fix, with the reasons.                     |
+| `submit_claim` | Claims a criterion with the evidence kind it takes (leave `kind` out), about the repository's HEAD or the `commit` given. Returns the check results, or the rejection reason. |
+| `get_status`   | Says whether anything is left for the agent to fix, with the reasons and the commit each claim is about. |
 
 There is no verdict tool. Every tool description tells the agent that a developer reviews every
 claim that passes the checks, and that the agent cannot record a verdict.
@@ -334,14 +375,16 @@ the changes and the claims. There are no real projects, people or personal data.
 
 - `sample/project/`: the library at the base commit, tested with `node --test`.
 - `sample/changes/<task>/`: the files the agent's change writes over the base.
-- `sample/tasks.json`: the tasks, their criteria and the agent's claims.
+- `sample/tasks.json`: the tasks, their criteria, the agent's commit and its claims.
 - `sample/recorded-results.json`: real runs of the checks with the local executor on the sample
   repositories, and the commit each clone held. Paths are shortened: `/clone` stands for the
   temporary clone a command ran in, and `~` for the home folder.
 
 The sample repositories are built the same way every time (fixed author, dates and hash format), so
-their base commit always has the same hash, and `sample/tasks.json` stores that hash as each task's
-base. A build that makes a different base commit stops with an error that gives the new hash.
+their base commit and the agent's commit always have the same hashes. `sample/tasks.json` stores
+the base as each task's base and the agent's commit as `commit`, which every sample claim and every
+demo agent claim is about. A build that makes a different commit stops with an error that gives the
+new hash.
 
 ```sh
 pnpm --filter @marrow/done-checker sample   # build the sample repositories and print their paths
@@ -363,7 +406,11 @@ The tests cover:
 - each check, with a fake executor and with real temporary git repositories;
 - each way an agent hid an edit from the old checks (moving the base tag, `assume-unchanged`,
   `.git/info/exclude`, edits in an ignored `node_modules/`, renames, `git replace`, a
-  `core.fsmonitor` hook), on real repositories through the real API (`test/agent-tricks.test.ts`);
+  `core.fsmonitor` hook, claims proven on different commits), on real repositories through the
+  real API (`test/agent-tricks.test.ts`);
+- the rules on a claim's commit: a full hash, the same for every live claim, on a branch or tag,
+  descending from the base, not swapped for a branch named like it, and holding no symlink out of
+  the clone (including one that escapes only through another symlink);
 - pinning the base when a task is written, and deleting every clone;
 - the local and recorded executors (clones, timeouts including a process that leaves its group,
   output caps, missing recordings);
@@ -385,7 +432,9 @@ The tests cover:
 | `src/local-executor.ts`      | Clones a repository's committed work; runs commands with `child_process`, a timeout and an output cap. |
 | `src/recorded-executor.ts`   | Replays recorded results for the hosted demo.                      |
 | `src/git.ts`                 | The hardened git settings, and pinning a task's base to a hash.    |
-| `src/changed-files.ts`       | Reads the change in a clone, from the pinned base to HEAD.         |
+| `src/claimed-commit.ts`      | The rules on a claim's commit: a full hash, one commit for every live claim, descending from the base, no symlink out of the clone. |
+| `src/changed-files.ts`       | Reads the change in a clone, from the pinned base to the claimed commit. |
+| `src/local-commit.ts`        | Reads the commit to claim in the task's repository, for the CLI and the MCP server. |
 | `src/api.ts`                 | The marrow server plus the agent and developer guards, under `/api`. |
 | `src/local-guard.ts`         | Refuses requests not addressed to the app's own local ports.         |
 | `src/server-node.ts`         | The local server.                                                  |

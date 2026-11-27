@@ -2,6 +2,7 @@
 // runs under plain Node.
 
 import type { Claim, ClaimStatus, Criterion, JobState } from '@marrow/core';
+import { commitOfPayload } from './evidence.ts';
 
 const STATUS_TEXT: Record<ClaimStatus, string> = {
   submitted: 'checks did not finish',
@@ -33,10 +34,39 @@ export function claimIsClear(claim: Claim): boolean {
   return claim.status === 'awaiting_review' || claim.status === 'accepted';
 }
 
+/** The commit a claim names, as its evidence gives it, or null when it names none. */
+export function claimCommit(claim: Claim): string | null {
+  return commitOfPayload(claim.evidence.payload) ?? null;
+}
+
+/** "about commit <hash>", or what to say when the claim names none. */
+export function commitText(claim: Claim): string {
+  const commit = claimCommit(claim);
+  return commit === null ? 'names no commit' : `about commit ${commit}`;
+}
+
+/**
+ * The commits the task's live claims name (any status but retired, rejected or returned). The
+ * checks keep this to one commit, so a new claim must be about it. Older records may hold more.
+ */
+export function liveCommits(task: JobState): string[] {
+  const live = new Set<string>();
+  for (const criterion of task.criteria) {
+    for (const claim of criterion.claims) {
+      if (claim.status === 'submitted' || claim.status === 'awaiting_review' || claim.status === 'accepted') {
+        live.add(claimCommit(claim) ?? '(no commit named)');
+      }
+    }
+  }
+  return [...live];
+}
+
 export interface TaskStatus {
   /** True when every criterion's current claim is waiting for a developer or accepted. */
   clear: boolean;
   done: boolean;
+  /** The commits the live claims are about: one, or none before the first claim passes its checks. */
+  commits: string[];
   /** One line per criterion. */
   lines: string[];
   /** What stops `clear`, one short sentence each. */
@@ -76,7 +106,7 @@ export function taskStatus(task: JobState): TaskStatus {
   task.criteria.forEach((criterion, index) => {
     const claim = currentClaim(criterion);
     const label = `${index + 1}. [${criterion.id}] ${criterion.wording}\n   proved by: ${kindText(criterion)}`;
-    lines.push(`${label}\n   ${claim === undefined ? 'no claim yet' : claimStatusText(claim.status)}`);
+    lines.push(`${label}\n   ${claim === undefined ? 'no claim yet' : `${claimStatusText(claim.status)}, ${commitText(claim)}`}`);
     // A developer's acceptance stands; until then, a criterion with no kind cannot be met.
     if (criterion.rule === null && !criterion.satisfied) {
       problems.push(noKindProblem(criterion));
@@ -91,7 +121,7 @@ export function taskStatus(task: JobState): TaskStatus {
     }
   });
   const clear = problems.length === 0 && task.criteria.length > 0;
-  return { clear, done: task.status === 'done', lines, problems };
+  return { clear, done: task.status === 'done', commits: liveCommits(task), lines, problems };
 }
 
 /** The reasons of the checks a claim failed. */
@@ -101,7 +131,7 @@ export function failedReasons(claim: Claim): string[] {
 
 /** A claim with every check result, for a person or an agent to read. */
 export function formatClaim(criterion: Criterion, claim: Claim): string {
-  const out = [`Claim ${claim.id} for criterion ${criterion.id}: ${claimStatusText(claim.status)}.`];
+  const out = [`Claim ${claim.id} for criterion ${criterion.id}, ${commitText(claim)}: ${claimStatusText(claim.status)}.`];
   for (const result of claim.checkResults) {
     out.push(`- ${result.checkName}: ${result.passed ? 'passed' : 'FAILED'}`);
     if (result.reason !== null) out.push(indent(result.reason, '    '));
@@ -134,8 +164,18 @@ export function formatTask(task: JobState): string {
     const value = fields[name];
     if (value !== undefined && String(value).trim() !== '') out.push(`${label}: ${String(value)}`);
   }
-  out.push('', 'Done criteria:', ...taskStatus(task).lines);
+  const status = taskStatus(task);
+  out.push('', 'Done criteria:', ...status.lines);
+  const commits = liveCommitsText(status.commits);
+  if (commits !== null) out.push('', commits);
   return out.join('\n');
+}
+
+/** What a new claim must be about, from the commits of the task's live claims, or null when it has none. */
+export function liveCommitsText(commits: readonly string[]): string | null {
+  if (commits.length === 0) return null;
+  if (commits.length === 1) return `The live claims are about commit ${commits[0]}. A new claim must be about that commit too.`;
+  return `The live claims are about more than one commit (${commits.join(', ')}), so no new claim passes its checks until a developer returns, or rewords to retire, the claims about all but one.`;
 }
 
 export function formatTaskLine(task: JobState): string {

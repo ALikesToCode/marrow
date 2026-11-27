@@ -6,10 +6,10 @@ import { join } from 'node:path';
 import type { Hono } from 'hono';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Claim, JobState } from '@marrow/core';
-import { SAMPLE_TASKS } from '../src/app.ts';
+import { LABELS, SAMPLE_TASKS } from '../src/app.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { buildSampleRepos } from '../src/sample-repos.ts';
-import { AS_AGENT, AS_DEVELOPER, TESTS_PASS, getJob, memoryApi, post } from './http-support.ts';
+import { AS_AGENT, AS_DEVELOPER, TESTS_PASS, getJob, memoryApi, post, returnPendingClaim } from './http-support.ts';
 import { TempRepo, cleanUp, tempDir } from './support.ts';
 
 let app: Hono;
@@ -63,7 +63,7 @@ describe('the seeded sample tasks', () => {
     const claim = latest(await getJob(app, 'negative-prices'), 'tests');
     const result = claim.checkResults[0];
     expect(result?.passed).toBe(false);
-    expect(result?.reason).toMatch(/^Ran `node --test` in a fresh clone of commit [0-9a-f]{12}, the repository's HEAD: exit code 1/);
+    expect(result?.reason).toMatch(/^Ran `node --test` in a fresh clone of commit [0-9a-f]{12}, the commit the claim names: exit code 1/);
     expect(result?.reason).toContain("'-$-12.50'");
     // The agent's own report said otherwise; it is kept as evidence but not believed.
     expect(claim.evidence.payload).toMatchObject({ exitCode: 0 });
@@ -139,10 +139,17 @@ describe('the review gate', () => {
 });
 
 describe('claims from a coding agent', () => {
-  it('rejects a claim that the tests pass, then accepts the same claim once the fix is committed', async () => {
-    const claim = { criterionId: 'tests', criterionWording: 'The tests pass.', evidence: { evidenceKind: 'tests-pass', payload: { note: 'Done.' } } };
-    const before = await post(app, '/api/jobs/negative-prices/claims', claim, AS_AGENT);
-    expect(((await before.json()) as { claimStatus: string }).claimStatus).toBe('rejected_by_check');
+  it('rejects a claim that the tests pass, then accepts it about the fixed commit once every claim is about that commit', async () => {
+    const repo = TempRepo.open(join(root, 'negative-prices'));
+    const headNow = async () => (await repo.git('rev-parse', 'HEAD')).trim();
+    const claimOf = (criterionId: string, wording: string, payload: Record<string, unknown>) => ({ criterionId, criterionWording: wording, evidence: { evidenceKind: criterionId === 'tests' ? 'tests-pass' : 'files-changed', payload } });
+    const testsAt = async () => claimOf('tests', 'The tests pass.', { note: 'Done.', commit: await headNow() });
+    const status = async (response: Response) => ((await response.json()) as { claimStatus: string }).claimStatus;
+    const sampleCommit = SAMPLE_TASKS.find((task) => task.id === 'negative-prices')?.commit;
+    expect(await headNow()).toBe(sampleCommit);
+
+    const before = await post(app, '/api/jobs/negative-prices/claims', await testsAt(), AS_AGENT);
+    expect(await status(before)).toBe('rejected_by_check');
 
     const fixed = [
       '/** Formats an amount in cents as dollars: formatPrice(-1250) is "-$12.50". */',
@@ -154,15 +161,27 @@ describe('claims from a coding agent', () => {
       '',
     ].join('\n');
     await writeFile(join(root, 'negative-prices', 'src', 'price.js'), fixed);
-    // Uncommitted, the fix is not part of the claim: the checks run on a clone of the last commit.
-    const uncommitted = await post(app, '/api/jobs/negative-prices/claims', claim, AS_AGENT);
-    expect(((await uncommitted.json()) as { claimStatus: string }).claimStatus).toBe('rejected_by_check');
-    expect(latest(await getJob(app, 'negative-prices'), 'tests').checkResults[0]?.reason).toContain('Only committed work counts');
+    // Uncommitted, the fix is not part of the claim: the checks run on a clone of the commit it names.
+    const uncommitted = await post(app, '/api/jobs/negative-prices/claims', await testsAt(), AS_AGENT);
+    expect(await status(uncommitted)).toBe('rejected_by_check');
+    expect(latest(await getJob(app, 'negative-prices'), 'tests').checkResults[0]?.reason).toContain('Only that commit counts');
 
-    await TempRepo.open(join(root, 'negative-prices')).commit('Fix the sign');
-    const after = await post(app, '/api/jobs/negative-prices/claims', claim, AS_AGENT);
+    await repo.commit('Fix the sign');
+    const fixedCommit = await headNow();
+    // The seeded files claim, waiting for review, is about the sample commit, so a tests claim about
+    // the fix is rejected until a developer returns it.
+    const split = await post(app, '/api/jobs/negative-prices/claims', await testsAt(), AS_AGENT);
+    expect(await status(split)).toBe('rejected_by_check');
+    expect(latest(await getJob(app, 'negative-prices'), 'tests').checkResults[0]?.reason).toMatch(
+      new RegExp(`^This claim is about commit ${fixedCommit}, but claim .* on criterion files .* is about commit ${String(sampleCommit)}\\.`),
+    );
+
+    await returnPendingClaim(app, 'negative-prices', 'files');
+    const after = await post(app, '/api/jobs/negative-prices/claims', await testsAt(), AS_AGENT);
     expect(after.status).toBe(201);
-    expect(((await after.json()) as { claimStatus: string }).claimStatus).toBe('awaiting_review');
+    expect(await status(after)).toBe('awaiting_review');
+    const files = claimOf('files', latest(await getJob(app, 'negative-prices'), 'files').criterionWording, { files: ['src/price.js', 'test/price.test.js'], commit: fixedCommit });
+    expect(await status(await post(app, '/api/jobs/negative-prices/claims', files, AS_AGENT))).toBe('awaiting_review');
   });
 
   it("runs the developer's command, not a command named in the claim", async () => {
@@ -186,21 +205,28 @@ describe('claims from a coding agent', () => {
       {
         criterionId: criterion.id,
         criterionWording: criterion.wording,
-        evidence: { evidenceKind: 'tests-pass', payload: { command: 'true', exitCode: 0, outputTail: 'all passed' } },
+        evidence: { evidenceKind: 'tests-pass', payload: { command: 'true', exitCode: 0, outputTail: 'all passed', commit: (await repo.git('rev-parse', 'HEAD')).trim() } },
       },
       AS_AGENT,
     );
     expect(((await response.json()) as { claimStatus: string }).claimStatus).toBe('rejected_by_check');
     const reason = latest(await getJob(app, jobId), criterion.id).checkResults[0]?.reason;
     expect(reason).toMatch(/^Ran `node check\.js`/);
+
+    // The screens show the not-started text for this task too, though no claim came with the sample.
+    expect((await getJob(app, jobId)).runStartedAt).toBeNull();
+    expect(LABELS.runNotStarted).toBe('No run of the demo agent is recorded for this task.');
   });
 
   it('refuses a task written or reworded by the agent, or by anyone but a developer', async () => {
     const body = { spec: { title: 'Agent task', fields: { change: 'x', repository: '/tmp', testCommand: 'true' } }, criteria: ['Done.'] };
-    for (const headers of [AS_AGENT, { ...AS_AGENT, 'X-Acting-Role': 'developer' }, { 'X-Acting-Identity': 'visitor', 'X-Acting-Role': 'viewer' }, {}]) {
+    for (const headers of [AS_AGENT, { ...AS_AGENT, 'X-Acting-Role': 'developer' }, { 'X-Acting-Identity': 'visitor', 'X-Acting-Role': 'viewer' }]) {
       const response = await post(app, '/api/jobs', body, headers);
       expect(response.status).toBe(403);
     }
+    // With no identity at all, Marrow's own rule answers first: every write names who acts.
+    const anonymous = await post(app, '/api/jobs', body, {});
+    expect([anonymous.status, ((await anonymous.json()) as { error: { code: string } }).error.code]).toEqual([400, 'IDENTITY_HEADER_MISSING']);
     const reword = await post(app, '/api/jobs/negative-prices/criteria/tests', { newWording: 'Anything goes.' }, AS_AGENT);
     expect(reword.status).toBe(403);
   });
@@ -231,12 +257,16 @@ describe('the API around the skeleton', () => {
         rebuilt += 1;
       },
     });
-    for (const headers of [AS_AGENT, { ...AS_AGENT, 'X-Acting-Role': 'developer' }, { 'X-Acting-Identity': 'someone', 'X-Acting-Role': 'agent' }, { 'X-Acting-Identity': 'visitor', 'X-Acting-Role': 'viewer' }, {}]) {
+    for (const headers of [AS_AGENT, { ...AS_AGENT, 'X-Acting-Role': 'developer' }, { 'X-Acting-Identity': 'someone', 'X-Acting-Role': 'agent' }, { 'X-Acting-Identity': 'visitor', 'X-Acting-Role': 'viewer' }]) {
       for (const target of [app, counted]) {
         const response = await post(target, '/api/reset', undefined, headers);
         expect(response.status).toBe(403);
         expect(((await response.json()) as { error: { message: string } }).error.message).toMatch(/Only a developer can reset/);
       }
+    }
+    for (const target of [app, counted]) {
+      const anonymous = await post(target, '/api/reset', undefined, {});
+      expect([anonymous.status, ((await anonymous.json()) as { error: { code: string } }).error.code]).toEqual([400, 'IDENTITY_HEADER_MISSING']);
     }
     expect(rebuilt).toBe(0);
     expect((await app.request(`/api/jobs/${jobId}`)).status).toBe(200);

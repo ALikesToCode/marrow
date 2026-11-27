@@ -20,10 +20,13 @@ export const REVIEWER_ROLE = 'developer';
 export const ACTING_ROLES = [REVIEWER_ROLE, AGENT_ROLE, 'viewer'] as const;
 
 /**
- * Payload of a `tests-pass` or `build-passes` claim: what the agent says it ran and saw. Every
- * field is optional. The checks never read it; they run the command written in the task.
+ * Payload of a `tests-pass` or `build-passes` claim: the commit it is about, and what the agent says
+ * it ran and saw. The checks clone exactly `commit`. They never read the other fields; they run the
+ * command written in the task.
  */
 export interface CommandReport {
+  /** The full hash of the commit the claim is about. The CLI and the MCP server fill it in from HEAD. */
+  commit: string;
   command?: string;
   exitCode?: number;
   outputTail?: string;
@@ -31,12 +34,22 @@ export interface CommandReport {
 }
 
 /**
- * Payload of a `files-changed` claim: the files the agent says it changed, relative to the task's
- * repository. The checks compare this list with the real diff.
+ * Payload of a `files-changed` claim: the commit it is about, and the files the agent says it
+ * changed, relative to the task's repository. The checks compare this list with the real diff from
+ * the task's base to `commit`.
  */
 export interface FilesReport {
+  /** The full hash of the commit the claim is about. The CLI and the MCP server fill it in from HEAD. */
+  commit: string;
   files: string[];
   note?: string;
+}
+
+/** The commit a claim's evidence names, as sent, or undefined when it names none. */
+export function commitOfPayload(payload: unknown): string | undefined {
+  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return undefined;
+  const commit = (payload as { commit?: unknown }).commit;
+  return typeof commit === 'string' ? commit : undefined;
 }
 
 /** Splits the task's "files the change must touch" field: commas or new lines between paths. */

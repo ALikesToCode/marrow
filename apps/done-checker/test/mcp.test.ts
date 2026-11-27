@@ -4,6 +4,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { Hono } from 'hono';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SAMPLE_TASKS } from '../src/app.ts';
 import { DoneCheckerClient } from '../src/client.ts';
 import { AGENT_IDENTITY } from '../src/evidence.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
@@ -86,7 +87,7 @@ describe('the MCP server', () => {
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent).toMatchObject({ status: 'rejected_by_check', passedChecks: false });
     expect(result.text).toContain('rejected by a check');
-    expect(result.text).toMatch(/Ran `node --test` in a fresh clone of commit [0-9a-f]{12}, the repository's HEAD: exit code 1/);
+    expect(result.text).toMatch(/Ran `node --test` in a fresh clone of commit [0-9a-f]{12}, the commit the claim names: exit code 1/);
     expect(result.text).toContain("'-$-12.50'");
   });
 
@@ -98,8 +99,23 @@ describe('the MCP server', () => {
       kind: 'files-changed',
       files: ['src/text.js', 'src/index.js', 'test/text.test.js'],
     });
-    expect(result.structuredContent).toMatchObject({ status: 'awaiting_review', passedChecks: true });
+    const commit = SAMPLE_TASKS.find((task) => task.id === 'truncate-helper')?.commit;
+    expect(result.structuredContent).toMatchObject({ status: 'awaiting_review', passedChecks: true, commit });
     expect(result.text).toMatch(/A developer will accept or return this claim/);
+    expect(result.text).toContain(`for criterion files, about commit ${String(commit)}: waiting for a developer.`);
+
+    const status = await call('get_status', { taskId: 'truncate-helper' });
+    expect(status.structuredContent).toMatchObject({ commits: [commit], criteria: [{ id: 'tests', commit }, { id: 'build', commit }, { id: 'files', commit }] });
+    expect(status.text).toContain(`waiting for a developer, about commit ${String(commit)}`);
+  });
+
+  it('claims about the commit it is given, and rejects one that another live claim contradicts', async () => {
+    await returnPendingClaim(app, 'truncate-helper', 'tests');
+    const onBase = await call('submit_claim', { taskId: 'truncate-helper', criterionId: 'tests', commit: 'base' });
+    expect(onBase.structuredContent).toMatchObject({ status: 'rejected_by_check', commit: 'af111cad2d62a8e3164ac66c9626941d90d5a644' });
+    expect(onBase.text).toMatch(/This claim is about commit af111cad2d62a8e3164ac66c9626941d90d5a644, but claim/);
+    const unknown = await call('submit_claim', { taskId: 'truncate-helper', criterionId: 'tests', commit: 'no-such-branch' });
+    expect([unknown.isError, unknown.text]).toEqual([true, expect.stringMatching(/There is no commit "no-such-branch"/)]);
   });
 
   it('reports status, including what needs work', async () => {

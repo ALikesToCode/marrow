@@ -1,5 +1,6 @@
 import type { EvidenceRenderers } from '@marrow/ui';
 import type { Evidence } from '@marrow/ui';
+import { commitOfPayload } from '../evidence.ts';
 
 /**
  * How each evidence kind is shown. Evidence is what the agent submitted; the checks' own findings
@@ -16,6 +17,22 @@ function record(payload: unknown): Record<string, unknown> {
   return payload !== null && typeof payload === 'object' && !Array.isArray(payload) ? (payload as Record<string, unknown>) : {};
 }
 
+/** The commit the claim is about. The checks clone exactly this commit. */
+function ClaimedCommit({ payload }: { payload: Record<string, unknown> }) {
+  const commit = commitOfPayload(payload);
+  return (
+    <p className="dc-report__commit">
+      {commit === undefined ? (
+        'The agent named no commit, so every check rejects this claim.'
+      ) : (
+        <>
+          About commit <code>{commit}</code>. The checks clone exactly this commit, and every live claim of the task must name the same one.
+        </>
+      )}
+    </p>
+  );
+}
+
 function CommandReport({ evidence }: { evidence: Evidence }) {
   const payload = record(evidence.payload);
   const command = typeof payload['command'] === 'string' ? payload['command'] : null;
@@ -26,6 +43,7 @@ function CommandReport({ evidence }: { evidence: Evidence }) {
 
   return (
     <div className="dc-report">
+      <ClaimedCommit payload={payload} />
       {note !== null && <p className="dc-report__note">“{note}”</p>}
       {reported ? (
         <dl className="dc-report__facts">
@@ -64,6 +82,7 @@ function FilesReport({ evidence }: { evidence: Evidence }) {
   const note = typeof payload['note'] === 'string' ? payload['note'] : null;
   return (
     <div className="dc-report">
+      <ClaimedCommit payload={payload} />
       {note !== null && <p className="dc-report__note">“{note}”</p>}
       {files === null || files.length === 0 ? (
         <p>The agent listed no files.</p>
@@ -81,7 +100,7 @@ function FilesReport({ evidence }: { evidence: Evidence }) {
       )}
       <p className="dc-report__trust">
         The checks compare this list, and the files the task names, with the committed change: every file that differs between the
-        task's base commit and the agent's last commit. Their findings are below.
+        task's base commit and the commit this claim names. Their findings are below.
       </p>
     </div>
   );
