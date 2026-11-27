@@ -1588,3 +1588,77 @@ describe('Property 14 — Inherited names are never registered keys', () => {
     );
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────
+// Property 15 — A decided claim is never decided again
+// Validates: recordVerdict tells a decided claim from one that is not ready for review
+// ─────────────────────────────────────────────────────────────────────────
+describe('Property 15 — recordVerdict refuses by claim status', () => {
+  it('accepted or returned → CLAIM_ALREADY_DECIDED; submitted, rejected or retired → CLAIM_NOT_AWAITING_REVIEW; awaiting review → ok', () => {
+    const appDef = makeAppDef();
+    const reviewer = { identity: 'reviewer@test', role: 'reviewer' };
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom('submitted', 'awaiting_review', 'rejected_by_check', 'accepted', 'returned'),
+        fc.boolean(),
+        fc.boolean(),
+        (outcome, retire, accept) => {
+          // Two criteria; only the first gets a claim, so the job is never done.
+          let { state } = buildBaseEvents(['Criterion A', 'Criterion B']);
+          const step = (r: Result<[JobEvent], AppError>): void => {
+            expect(r.ok).toBe(true);
+            if (!r.ok) return;
+            const applied = applyEvent(state, r.value[0]);
+            expect(applied.ok).toBe(true);
+            if (applied.ok) state = applied.value;
+          };
+          step(
+            submitClaim(
+              state,
+              appDef,
+              { criterionId: 'c0', criterionWording: 'Criterion A', evidence: { evidenceKind: 'test-evidence', payload: {} } },
+              'agent@test',
+              ['check-1'],
+              { claimId: 'p15-claim', eventId: 'p15-s' },
+              NOW,
+            ),
+          );
+          if (outcome !== 'submitted') {
+            const passed = outcome !== 'rejected_by_check';
+            step(
+              recordCheckResult(state, 'p15-claim', { checkName: 'check-1', passed, reason: passed ? null : 'failed' }, 'p15-c', NOW),
+            );
+          }
+          if (outcome === 'accepted' || outcome === 'returned') {
+            const decision = outcome === 'accepted' ? 'accept' : 'return';
+            step(recordVerdict(state, appDef, 'p15-claim', reviewer, decision, decision === 'return' ? 'No.' : null, 'p15-v', NOW));
+          }
+          if (retire) step(changeCriterion(state, 'c0', 'Criterion A, reworded', 'p15-w', NOW));
+          expect(state.status).not.toBe('done');
+
+          const status = state.criteria[0]!.claims[0]!.status;
+          const result = recordVerdict(
+            state,
+            appDef,
+            'p15-claim',
+            { identity: 'second-reviewer@test', role: 'reviewer' },
+            accept ? 'accept' : 'return',
+            accept ? null : 'Second look.',
+            'p15-v2',
+            LATER,
+          );
+          if (status === 'awaiting_review') {
+            expect(result.ok).toBe(true);
+            return;
+          }
+          expect(result.ok).toBe(false);
+          if (result.ok) return;
+          const decided = status === 'accepted' || status === 'returned';
+          expect(result.error.code).toBe(decided ? 'CLAIM_ALREADY_DECIDED' : 'CLAIM_NOT_AWAITING_REVIEW');
+        },
+      ),
+      { numRuns: 100 },
+    );
+  });
+});

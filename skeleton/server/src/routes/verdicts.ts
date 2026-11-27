@@ -78,6 +78,10 @@ function explain(
       const status = findClaim(state, claimId)?.status ?? 'unknown';
       return { code: error.code, message: `this claim is ${status.replace(/_/g, ' ')}, not awaiting review` };
     }
+    case 'CLAIM_ALREADY_DECIDED': {
+      const status = findClaim(state, claimId)?.status ?? 'unknown';
+      return { code: error.code, message: `this claim is ${status}, so it already has a verdict` };
+    }
     default:
       return error;
   }

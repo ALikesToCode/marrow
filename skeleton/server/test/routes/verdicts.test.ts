@@ -167,22 +167,25 @@ describe('POST /jobs/:jobId/claims/:claimId/verdict', () => {
     }
   });
 
-  it('responds 409 CLAIM_NOT_AWAITING_REVIEW for a decided, rejected or retired claim', async () => {
+  it('responds 409 CLAIM_ALREADY_DECIDED for a decided claim and CLAIM_NOT_AWAITING_REVIEW for a rejected or retired one', async () => {
     const { app } = await makeServer();
     const job = await newJob(app);
     const decided = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1);
     await call(app, 'POST', `/jobs/${job.id}/claims/${decided}/verdict`, { as: REVIEWER, body: { decision: 'return', reason: 'Wrong page.' } });
+    const accepted = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1);
+    await call(app, 'POST', `/jobs/${job.id}/claims/${accepted}/verdict`, { as: REVIEWER, body: { decision: 'accept' } });
     const rejected = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1, agent, falseEvidence());
     const retired = await claimOn(app, job.id, job.criteria[1]!.id, WORDING_2);
     await call(app, 'POST', `/jobs/${job.id}/criteria/${job.criteria[1]!.id}`, { as: REVIEWER, body: { newWording: 'Reworded.' } });
 
-    for (const [claimId, status] of [
-      [decided, 'returned'],
-      [rejected, 'rejected by check'],
-      [retired, 'retired'],
+    for (const [claimId, status, code] of [
+      [decided, 'returned', 'CLAIM_ALREADY_DECIDED'],
+      [accepted, 'accepted', 'CLAIM_ALREADY_DECIDED'],
+      [rejected, 'rejected by check', 'CLAIM_NOT_AWAITING_REVIEW'],
+      [retired, 'retired', 'CLAIM_NOT_AWAITING_REVIEW'],
     ] as const) {
       const reply = await call(app, 'POST', `/jobs/${job.id}/claims/${claimId}/verdict`, { as: OTHER_REVIEWER, body: { decision: 'accept' } });
-      expect([reply.status, reply.body.error.code]).toEqual([409, 'CLAIM_NOT_AWAITING_REVIEW']);
+      expect([reply.status, reply.body.error.code]).toEqual([409, code]);
       expect(reply.body.error.message).toContain(`This claim is ${status}`);
     }
   });

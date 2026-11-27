@@ -577,6 +577,115 @@ describe('recordVerdict', () => {
     expect(result.error.code).toBe('CLAIM_NOT_AWAITING_REVIEW');
   });
 
+  it('returned claim → CLAIM_ALREADY_DECIDED', () => {
+    const { state } = makeAwaitingReviewState();
+    const reviewer = { identity: 'reviewer@test', role: 'reviewer' };
+    const returned = recordVerdict(state, appDef, 'claim-1', reviewer, 'return', 'Not yet.', 'evt-v1', EVEN_LATER);
+    if (!returned.ok) throw new Error(returned.error.message);
+    const afterReturn = applyEvent(state, returned.value[0]);
+    if (!afterReturn.ok) throw new Error();
+    expect(afterReturn.value.criteria[0]!.claims[0]!.status).toBe('returned');
+
+    const result = recordVerdict(
+      afterReturn.value,
+      appDef,
+      'claim-1',
+      { identity: 'other-reviewer@test', role: 'reviewer' },
+      'accept',
+      null,
+      'evt-v2',
+      EVEN_LATER,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('CLAIM_ALREADY_DECIDED');
+    expect(result.error.message).toContain('returned');
+  });
+
+  it('accepted claim on a job that is not done → CLAIM_ALREADY_DECIDED', () => {
+    // Two criteria, so accepting the claim on the first does not finish the job.
+    const created = createJob(
+      appDef,
+      { title: 'Two', fields: { title: 'Two' } },
+      ['Criterion 1', 'Criterion 2'],
+      { jobId: 'job-2', criterionIds: ['c1', 'c2'], eventId: 'evt-create-2' },
+      NOW,
+    );
+    if (!created.ok) throw new Error();
+    let state = replayLog(created.value as JobEvent[]);
+    if (!state.ok) throw new Error();
+    const step = (r: { ok: true; value: [JobEvent] } | { ok: false; error: { message: string } }): void => {
+      if (!r.ok) throw new Error(r.error.message);
+      if (!state.ok) throw new Error();
+      state = applyEvent(state.value, r.value[0]);
+      if (!state.ok) throw new Error(state.error.message);
+    };
+    step(
+      submitClaim(
+        state.value,
+        appDef,
+        { criterionId: 'c1', criterionWording: 'Criterion 1', evidence: { evidenceKind: 'test-evidence', payload: {} } },
+        'agent@test',
+        ['check-1'],
+        { claimId: 'claim-a', eventId: 'evt-a' },
+        LATER,
+      ),
+    );
+    step(recordCheckResult(state.value, 'claim-a', { checkName: 'check-1', passed: true, reason: null }, 'evt-a-c', LATER));
+    const reviewer = { identity: 'reviewer@test', role: 'reviewer' };
+    step(recordVerdict(state.value, appDef, 'claim-a', reviewer, 'accept', null, 'evt-a-v', LATER));
+    if (!state.ok) throw new Error();
+    expect(state.value.status).not.toBe('done');
+    expect(state.value.criteria[0]!.claims[0]!.status).toBe('accepted');
+
+    const result = recordVerdict(state.value, appDef, 'claim-a', reviewer, 'return', 'Changed my mind.', 'evt-a-v2', EVEN_LATER);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('CLAIM_ALREADY_DECIDED');
+    expect(result.error.message).toContain('accepted');
+  });
+
+  it('claim rejected by a check → CLAIM_NOT_AWAITING_REVIEW', () => {
+    const draft = makeDraftState();
+    const submitted = submitClaim(
+      draft,
+      appDef,
+      { criterionId: 'c1', criterionWording: 'Criterion 1', evidence: { evidenceKind: 'test-evidence', payload: {} } },
+      'agent@test',
+      ['check-1'],
+      { claimId: 'claim-r', eventId: 'evt-r' },
+      LATER,
+    );
+    if (!submitted.ok) throw new Error();
+    const afterClaim = applyEvent(draft, submitted.value[0]);
+    if (!afterClaim.ok) throw new Error();
+    const failed = recordCheckResult(
+      afterClaim.value,
+      'claim-r',
+      { checkName: 'check-1', passed: false, reason: 'no such passage' },
+      'evt-r-c',
+      LATER,
+    );
+    if (!failed.ok) throw new Error();
+    const afterCheck = applyEvent(afterClaim.value, failed.value[0]);
+    if (!afterCheck.ok) throw new Error();
+    expect(afterCheck.value.criteria[0]!.claims[0]!.status).toBe('rejected_by_check');
+
+    const result = recordVerdict(
+      afterCheck.value,
+      appDef,
+      'claim-r',
+      { identity: 'reviewer@test', role: 'reviewer' },
+      'accept',
+      null,
+      'evt-r-v',
+      EVEN_LATER,
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe('CLAIM_NOT_AWAITING_REVIEW');
+  });
+
   it('empty identity → IDENTITY_MISSING', () => {
     const { state } = makeAwaitingReviewState();
     const result = recordVerdict(
