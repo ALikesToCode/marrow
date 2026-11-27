@@ -109,6 +109,22 @@ describe('POST /jobs/:jobId/claims/:claimId/verdict', () => {
     expect(person.status).toBe(200);
   });
 
+  it('counts a review by the submitter under another case or spacing as a self-review', async () => {
+    const sameButWritten = { identity: ` ${REVIEWER.identity.toUpperCase()} `, role: 'reviewer' };
+    const refusing = await makeServer({ appDef: stubApp({ gatePolicy: { allowedRoles: ['reviewer'], allowSelfReview: false } }) });
+    const job = await newJob(refusing.app);
+    const claimId = await claimOn(refusing.app, job.id, job.criteria[0]!.id, WORDING_1, REVIEWER);
+    const refused = await call(refusing.app, 'POST', `/jobs/${job.id}/claims/${claimId}/verdict`, { as: sameButWritten, body: { decision: 'accept' } });
+    expect([refused.status, refused.body.error.code]).toEqual([403, 'SELF_REVIEW_FORBIDDEN']);
+
+    const allowing = await makeServer({ appDef: stubApp({ gatePolicy: { allowedRoles: ['reviewer'], allowSelfReview: true } }) });
+    const other = await newJob(allowing.app);
+    const otherClaim = await claimOn(allowing.app, other.id, other.criteria[0]!.id, WORDING_1, REVIEWER);
+    const recorded = await call(allowing.app, 'POST', `/jobs/${other.id}/claims/${otherClaim}/verdict`, { as: sameButWritten, body: { decision: 'accept' } });
+    expect(recorded.status).toBe(200);
+    expect(recorded.body.criteria[0].claims[0].verdict).toMatchObject({ selfReviewed: true });
+  });
+
   it('records a self-review with selfReviewed: true when the gate policy allows it', async () => {
     const { app } = await makeServer({ appDef: stubApp({ gatePolicy: { allowedRoles: ['reviewer'], allowSelfReview: true } }) });
     const job = await newJob(app);

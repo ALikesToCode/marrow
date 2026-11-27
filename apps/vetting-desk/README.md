@@ -141,8 +141,10 @@ one space, because the deliverables are hard-wrapped.
 
 Only the role `officer` may accept or return a claim, and never a claim they submitted themselves.
 Only an officer may write a checklist, reword an item or reset the demo. The skeleton refuses all
-of these to the agent's identity, `vetting-agent`, whatever role a request names, comparing it
-trimmed and ignoring case (`AGENT_IDENTITY_NOT_PERMITTED`). `src/identity.ts` also gives that
+of these to the agent's identity, `vetting-agent`, whatever role a request names
+(`AGENT_IDENTITY_NOT_PERMITTED`). It compares identities trimmed, ignoring case and invisible
+format characters such as the zero-width space, both for the agent's identity and to tell whether
+an officer submitted the claim they are deciding. `src/identity.ts` also gives that
 identity the role `agent`. The acting identity comes from the `X-Acting-Identity` and
 `X-Acting-Role` headers, and every POST must carry `X-Acting-Identity`. That is a demo switcher,
 not a security boundary.

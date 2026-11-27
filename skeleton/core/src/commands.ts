@@ -25,7 +25,7 @@ import { ok, err } from './result';
 import type { Result } from './result';
 import { isRetired } from './replay';
 import { criterionNeedsClaim } from './agent-runner';
-import { checkContractAuthor, isAgentIdentity } from './acting-rules';
+import { checkContractAuthor, isAgentIdentity, sameIdentity } from './acting-rules';
 import { isBlank } from './text';
 import { normaliseVerdictReason } from './verdict-reason';
 
@@ -500,7 +500,8 @@ export function changeCriterion(
  * 5a. actingIdentity.identity is not the app's agent identity, compared as `sameIdentity`
  *     compares, whatever the role (AGENT_IDENTITY_NOT_PERMITTED)
  * 6. actingIdentity.role is in appDef.gatePolicy.allowedRoles (ROLE_NOT_PERMITTED)
- * 7. Self-review forbidden when allowSelfReview is false (SELF_REVIEW_FORBIDDEN)
+ * 7. Self-review forbidden when allowSelfReview is false (SELF_REVIEW_FORBIDDEN). The reviewer is
+ *    the submitter when `sameIdentity` says so, and `selfReviewed` is recorded from the same test.
  * 8. Reason length rules, once the spaces and format characters at either end are trimmed: return
  *    requires 1–1000 chars; accept allows null or ≤ 1000 chars (VERDICT_REASON_INVALID). The reason
  *    is recorded trimmed; a blank accept reason is recorded as null (see `normaliseVerdictReason`).
@@ -582,11 +583,9 @@ export function recordVerdict(
     });
   }
 
-  // 7. Self-review check
-  if (
-    !appDef.gatePolicy.allowSelfReview &&
-    actingIdentity.identity === foundClaim.submitterIdentity
-  ) {
+  // 7. Self-review check, comparing identities as the agent rule does: " Alice" is "alice".
+  const selfReviewed = sameIdentity(actingIdentity.identity, foundClaim.submitterIdentity);
+  if (!appDef.gatePolicy.allowSelfReview && selfReviewed) {
     return err({
       code: 'SELF_REVIEW_FORBIDDEN',
       message: 'reviewer must not be the same person who submitted the claim',
@@ -598,8 +597,6 @@ export function recordVerdict(
   const checkedReason = normaliseVerdictReason(decision, reason);
   if (!checkedReason.ok) return checkedReason;
   const recordedReason = checkedReason.value;
-
-  const selfReviewed = actingIdentity.identity === foundClaim.submitterIdentity;
 
   const event: VerdictRecordedEvent = {
     kind: 'verdict-recorded',

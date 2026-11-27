@@ -1025,6 +1025,26 @@ describe('recordVerdict', () => {
     expect(!agentOwn.ok && agentOwn.error.code).toBe('AGENT_IDENTITY_NOT_PERMITTED');
   });
 
+  it('compares the reviewer with the submitter as the agent rule compares identities: case, spaces and format characters aside', () => {
+    const { state: byAgent } = makeAwaitingReviewState();
+    const state: JobState = {
+      ...byAgent,
+      criteria: byAgent.criteria.map((c) => ({
+        ...c,
+        claims: c.claims.map((claim) => ({ ...claim, submitterIdentity: 'alice' })),
+      })),
+    };
+    const allowing = makeAppDef({ gatePolicy: { allowedRoles: ['reviewer'], allowSelfReview: true } });
+    for (const identity of [' Alice', 'ALICE', 'alice ', '\u200balice', 'Al\u200dice']) {
+      const forbidden = recordVerdict(state, appDef, 'claim-1', { identity, role: 'reviewer' }, 'accept', null, 'evt-v', EVEN_LATER);
+      expect(!forbidden.ok && forbidden.error.code, JSON.stringify(identity)).toBe('SELF_REVIEW_FORBIDDEN');
+      const allowed = recordVerdict(state, allowing, 'claim-1', { identity, role: 'reviewer' }, 'accept', null, 'evt-v', EVEN_LATER);
+      expect(allowed.ok && allowed.value[0].verdict.selfReviewed, JSON.stringify(identity)).toBe(true);
+    }
+    const other = recordVerdict(state, allowing, 'claim-1', { identity: 'alicia', role: 'reviewer' }, 'accept', null, 'evt-v', EVEN_LATER);
+    expect(other.ok && other.value[0].verdict.selfReviewed).toBe(false);
+  });
+
   it('return verdict with no reason → VERDICT_REASON_INVALID', () => {
     const { state } = makeAwaitingReviewState();
     const result = recordVerdict(

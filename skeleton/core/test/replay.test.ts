@@ -418,6 +418,18 @@ describe('applyEvent', () => {
       expect(applyEvent(stateAwaitingReview(), honest).ok).toBe(true);
     });
 
+    it('weighs the self-review flag with the same identity comparison as recordVerdict', () => {
+      // The claim in stateAwaitingReview was submitted by agent@test.
+      for (const reviewerIdentity of [' Agent@test', 'AGENT@TEST', '\u200bagent@test']) {
+        const hidden = makeVerdictRecorded('accept');
+        hidden.verdict = { ...hidden.verdict, reviewerIdentity, selfReviewed: false };
+        expect(applyEvent(stateAwaitingReview(), hidden), reviewerIdentity).toMatchObject({ ok: false, error: { code: 'SELF_REVIEW_FORBIDDEN' } });
+        const honest = makeVerdictRecorded('accept');
+        honest.verdict = { ...honest.verdict, reviewerIdentity, selfReviewed: true };
+        expect(applyEvent(stateAwaitingReview(), honest).ok, reviewerIdentity).toBe(true);
+      }
+    });
+
     it('refuses a verdict with no reviewer identity', () => {
       const anonymous = makeVerdictRecorded('accept');
       anonymous.verdict = { ...anonymous.verdict, reviewerIdentity: '  ' };
