@@ -100,3 +100,10 @@ function messageOf(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
   return 'Something went wrong while loading. Try again.';
 }
+
+/** When the shown data was fetched, for the "Last updated" line. */
+export function lastUpdatedOf<T>(state: FetchState<T>): Date | undefined {
+  if (state.status === 'ok' || state.status === 'empty') return state.lastUpdatedAt;
+  if (state.status === 'error') return state.previous?.lastUpdatedAt;
+  return undefined;
+}

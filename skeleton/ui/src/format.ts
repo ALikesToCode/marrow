@@ -46,3 +46,13 @@ export function labelFor(
 export function claimAnchorId(claimId: string): string {
   return `marrow-claim-${claimId}`;
 }
+
+/** Default link to a job's detail screen: `/jobs/<id>`. Apps with a router pass their own. */
+export function defaultJobHref(jobId: string): string {
+  return `/jobs/${encodeURIComponent(jobId)}`;
+}
+
+/** Default link to one claim on a job's detail screen: `/jobs/<id>#<claim anchor>`. */
+export function defaultClaimHref(jobId: string, claimId: string): string {
+  return `${defaultJobHref(jobId)}#${encodeURIComponent(claimAnchorId(claimId))}`;
+}
