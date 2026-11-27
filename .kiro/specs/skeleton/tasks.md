@@ -204,83 +204,83 @@ Implementation of the Marrow skeleton across three packages: `@marrow/core` (pur
   - [x] 21.3 — Run `pnpm test` and `pnpm typecheck` from root; confirm both pass
   - _Requirements: 12_
 
-- [ ] 22. UI — shared types and API client
+- [x] 22. UI — shared types and API client
   - **Files:** `skeleton/ui/src/types.ts`, `skeleton/ui/src/api-client.ts`
   - Define UI-side view types in `types.ts` mirroring the core types (no import from `@marrow/core` needed in the UI bundle — types are duplicated or imported as type-only). Write `api-client.ts` as a thin `fetch` wrapper: one function per server route; injects `X-Acting-Identity` and `X-Acting-Role` headers from a passed-in `ActingIdentity`; returns typed response objects.
-  - [~] 22.1 — Write `types.ts`: `JobStatus`, `ClaimStatus`, `JobState`, `Claim`, `Criterion`, `CheckResult`, `Verdict`, `ListEntry`, `FetchState<T>`
-  - [~] 22.2 — Write `api-client.ts`: one exported function per route; header injection; typed responses
+  - [x] 22.1 — Write `types.ts`: `JobStatus`, `ClaimStatus`, `JobState`, `Claim`, `Criterion`, `CheckResult`, `Verdict`, `ListEntry`, `FetchState<T>`
+  - [x] 22.2 — Write `api-client.ts`: one exported function per route; header injection; typed responses
   - _Requirements: 12, 13, 14, 15_
 
-- [ ] 23. UI — `useActingAs` hook and `ActingAsBar`
+- [x] 23. UI — `useActingAs` hook and `ActingAsBar`
   - **Files:** `skeleton/ui/src/hooks/useActingAs.ts`, `skeleton/ui/src/components/ActingAsBar.tsx`
   - `useActingAs`: reads/writes `identity` and `role` from `localStorage`; returns `{ actingAs: ActingIdentity; setActingAs: (a: ActingIdentity) => void }`. `ActingAsBar`: `<select>` for role (populated from `allowedRoles` prop); free-text `<input>` for identity; displays the demo-only disclaimer ("This switcher is for demo purposes only. It is not an authentication control.").
-  - [~] 23.1 — Write `useActingAs.ts` with `localStorage` persistence
-  - [~] 23.2 — Write `ActingAsBar.tsx` with disclaimer text; keyboard-reachable
+  - [x] 23.1 — Write `useActingAs.ts` with `localStorage` persistence
+  - [x] 23.2 — Write `ActingAsBar.tsx` with disclaimer text; keyboard-reachable
   - _Requirements: 19_
 
-- [ ] 24. UI — data-fetching hooks
+- [x] 24. UI — data-fetching hooks
   - **Files:** `skeleton/ui/src/hooks/useJobs.ts`, `skeleton/ui/src/hooks/useJob.ts`, `skeleton/ui/src/hooks/useReviewQueue.ts`
   - Each hook wraps the corresponding `api-client` call in `useState` + `useEffect` with an `AbortController`. Polling: `useJobs` every 30 s; `useJob` and `useReviewQueue` every 5 s while not done. All three hooks return `FetchState<T>` with `lastUpdatedAt`. `useJob` and `useReviewQueue` expose a `refetch()` function for immediate post-verdict refresh.
-  - [~] 24.1 — Write `useJobs.ts`: 30-second poll; `FetchState` variants; `lastUpdatedAt`
-  - [~] 24.2 — Write `useJob.ts`: 5-second poll while not done; `refetch()` for immediate refresh
-  - [~] 24.3 — Write `useReviewQueue.ts`: 5-second poll; `refetch()`
+  - [x] 24.1 — Write `useJobs.ts`: 30-second poll; `FetchState` variants; `lastUpdatedAt`
+  - [x] 24.2 — Write `useJob.ts`: 5-second poll while not done; `refetch()` for immediate refresh
+  - [x] 24.3 — Write `useReviewQueue.ts`: 5-second poll; `refetch()`
   - _Requirements: 13, 14, 15_
 
-- [ ] 25. UI — shared display components
+- [x] 25. UI — shared display components
   - **Files:** `skeleton/ui/src/components/StatusBadge.tsx`, `skeleton/ui/src/components/EvidenceSlot.tsx`, `skeleton/ui/src/components/LoadingSpinner.tsx`, `skeleton/ui/src/components/ErrorBanner.tsx`
   - `StatusBadge`: renders a `<span role="status">` with text label and optional icon; colour supplementary only. `EvidenceSlot`: accepts `evidence` and optional `EvidenceRenderer`; falls back to JSON display. `LoadingSpinner`: animated with `aria-label="Loading"`. `ErrorBanner`: message text and "Try again" button calling `retry()`.
-  - [~] 25.1 — Write `StatusBadge.tsx`; text label always present; colour supplementary
-  - [~] 25.2 — Write `EvidenceSlot.tsx`; renderer prop with JSON fallback
-  - [~] 25.3 — Write `LoadingSpinner.tsx` and `ErrorBanner.tsx`
+  - [x] 25.1 — Write `StatusBadge.tsx`; text label always present; colour supplementary
+  - [x] 25.2 — Write `EvidenceSlot.tsx`; renderer prop with JSON fallback
+  - [x] 25.3 — Write `LoadingSpinner.tsx` and `ErrorBanner.tsx`
   - _Requirements: 13, 14, 15_
 
-- [ ] 26. UI — `VerdictForm` and `ClaimRow`
+- [x] 26. UI — `VerdictForm` and `ClaimRow`
   - **Files:** `skeleton/ui/src/components/VerdictForm.tsx`, `skeleton/ui/src/components/ClaimRow.tsx`
   - `VerdictForm`: Accept / Return buttons; Return shows required `<textarea>` (1–1000 chars, counter, `aria-describedby`); Accept shows optional `<textarea>` (≤ 1000 chars); submit disabled until Return path has non-empty reason; focus moves to reason field when Return chosen; calls `onSubmit(decision, reason)`. `ClaimRow`: renders evidence via `EvidenceSlot`, submitter identity + timestamp, check results (pass/fail with reason), verdict (with "self-reviewed" label when `verdict.selfReviewed`), and `VerdictForm` when claim is `awaiting_review`.
-  - [~] 26.1 — Write `VerdictForm.tsx`: keyboard-reachable; focus management; character counter; submit guard
-  - [~] 26.2 — Write `ClaimRow.tsx`: evidence, checks, verdict, conditional `VerdictForm`; self-reviewed label
+  - [x] 26.1 — Write `VerdictForm.tsx`: keyboard-reachable; focus management; character counter; submit guard
+  - [x] 26.2 — Write `ClaimRow.tsx`: evidence, checks, verdict, conditional `VerdictForm`; self-reviewed label
   - _Requirements: 14, 2, 7_
 
-- [ ] 27. UI — labels context
+- [x] 27. UI — labels context
   - **Files:** `skeleton/ui/src/hooks/useLabels.ts`, `skeleton/ui/src/components/LabelsContext.tsx`
   - `LabelsContext.tsx` creates a React context typed `Record<string, string>` with a default of `{}`. `useLabels()` hook reads from the context. All skeleton UI strings that apps may customise come from `useLabels()`.
-  - [~] 27.1 — Write `LabelsContext.tsx` with `LabelsProvider` and context
-  - [~] 27.2 — Write `useLabels.ts`
+  - [x] 27.1 — Write `LabelsContext.tsx` with `LabelsProvider` and context
+  - [x] 27.2 — Write `useLabels.ts`
   - _Requirements: 8_
 
-- [ ] 28. UI — `JobList` screen
+- [x] 28. UI — `JobList` screen
   - **Files:** `skeleton/ui/src/components/JobList.tsx`, `skeleton/ui/test/JobList.test.tsx`
   - `JobList` uses `useJobs`; renders a `<table>` with columns for job ID, title, status badge, and a link to job detail. Shows all four `FetchState` variants (loading spinner, empty message, error banner, data table). Shows "Last updated: HH:MM:SS" below the table. Status conveyed by text, not colour alone. Full keyboard navigation.
-  - [~] 28.1 — Write `JobList.tsx` with all four screen states and "Last updated" timestamp
-  - [~] 28.2 — Write `JobList.test.tsx`: loading state; empty state; error state with retry; data renders rows; status badge text present
+  - [x] 28.1 — Write `JobList.tsx` with all four screen states and "Last updated" timestamp
+  - [x] 28.2 — Write `JobList.test.tsx`: loading state; empty state; error state with retry; data renders rows; status badge text present
   - _Requirements: 13_
 
-- [ ] 29. UI — `ReviewQueue` screen
+- [x] 29. UI — `ReviewQueue` screen
   - **Files:** `skeleton/ui/src/components/ReviewQueue.tsx`, `skeleton/ui/test/ReviewQueue.test.tsx`
   - `ReviewQueue` uses `useReviewQueue`; renders only jobs with ≥ 1 claim in `awaiting_review`; groups by job; shows job ID, criterion text, count of awaiting claims, link to job detail anchored to the claim. Shows all four `FetchState` variants with "Nothing to review." for empty. Shows "Last updated" timestamp. Calls `refetch()` after a verdict submission. Full keyboard navigation.
-  - [~] 29.1 — Write `ReviewQueue.tsx` with empty-queue message, loading, error, data states
-  - [~] 29.2 — Write `ReviewQueue.test.tsx`: empty queue; jobs with awaiting claims; immediate refetch after verdict
+  - [x] 29.1 — Write `ReviewQueue.tsx` with empty-queue message, loading, error, data states
+  - [x] 29.2 — Write `ReviewQueue.test.tsx`: empty queue; jobs with awaiting claims; immediate refetch after verdict
   - _Requirements: 15_
 
-- [ ] 30. UI — `JobDetail` screen
+- [x] 30. UI — `JobDetail` screen
   - **Files:** `skeleton/ui/src/components/JobDetail.tsx`, `skeleton/ui/test/JobDetail.test.tsx`
   - `JobDetail` uses `useJob`; renders job header (title, overall status badge, "Last updated"), `ActingAsBar`, and one `<ClaimRow>` per claim per criterion. Shows all four `FetchState` variants. Calls `refetch()` after a verdict is submitted via `VerdictForm`. Passes `evidenceRenderers` and `actingAs` to child components.
-  - [~] 30.1 — Write `JobDetail.tsx`: header, criteria list, claim rows, loading/error/empty/data states
-  - [~] 30.2 — Write `JobDetail.test.tsx`: renders criteria and claims; verdict submission triggers refetch; self-reviewed label shown; `awaiting_review` claim has verdict controls
+  - [x] 30.1 — Write `JobDetail.tsx`: header, criteria list, claim rows, loading/error/empty/data states
+  - [x] 30.2 — Write `JobDetail.test.tsx`: renders criteria and claims; verdict submission triggers refetch; self-reviewed label shown; `awaiting_review` claim has verdict controls
   - _Requirements: 14_
 
-- [ ] 31. UI — `index.ts` and package wiring
+- [x] 31. UI — `index.ts` and package wiring
   - **Files:** `skeleton/ui/src/index.ts`, `skeleton/ui/package.json`
   - Re-export all public components and hooks from `index.ts`. Configure `package.json` with a single `"."` export pointing to `src/index.ts`.
-  - [~] 31.1 — Write `index.ts` re-exporting all public symbols
-  - [~] 31.2 — Update `package.json` exports field
+  - [x] 31.1 — Write `index.ts` re-exporting all public symbols
+  - [x] 31.2 — Update `package.json` exports field
   - _Requirements: 13, 14, 15_
 
-- [ ] 32. UI checkpoint — full test and typecheck
+- [x] 32. UI checkpoint — full test and typecheck
   - Run `pnpm test` and `pnpm typecheck` from the workspace root. All packages must pass.
-  - [~] 32.1 — Run `pnpm --filter @marrow/ui test` and confirm all tests pass
-  - [~] 32.2 — Run `pnpm --filter @marrow/ui typecheck` and confirm zero type errors
-  - [~] 32.3 — Run `pnpm test` and `pnpm typecheck` from root; confirm both pass
+  - [x] 32.1 — Run `pnpm --filter @marrow/ui test` and confirm all tests pass
+  - [x] 32.2 — Run `pnpm --filter @marrow/ui typecheck` and confirm zero type errors
+  - [x] 32.3 — Run `pnpm test` and `pnpm typecheck` from root; confirm both pass
   - _Requirements: 13, 14, 15_
 
 ## Notes
