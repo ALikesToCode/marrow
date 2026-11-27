@@ -39,6 +39,9 @@ import type {
   VerdictRecordedEvent,
 } from '../src/index';
 
+/** A person the gate policy allows to write the done contract. */
+const AUTHOR = { identity: 'writer@test', role: 'reviewer' };
+
 // ── Shared fixtures ───────────────────────────────────────────────────────
 
 const NOW = '2024-01-01T00:00:00.000Z';
@@ -94,6 +97,7 @@ function buildBaseEvents(
     appDef,
     { title: 'Test Job', fields: { title: 'Test Job' } },
     criteriaWordings,
+    AUTHOR,
     { jobId: 'job-1', criterionIds, eventId: 'evt-create' },
     NOW,
   );
@@ -228,7 +232,7 @@ describe('Property 1 — Replay consistency', () => {
           } else if (cmd.type === 'changeCriterion') {
             if (state.criteria.length === 0) continue;
             const criterion = state.criteria[0]!;
-            const r = changeCriterion(state, criterion.id, cmd.newWording, `evt-change-${seq}`, LATER);
+            const r = changeCriterion(state, makeAppDef(), criterion.id, cmd.newWording, AUTHOR, `evt-change-${seq}`, LATER);
             if (!r.ok) continue;
             const applied = applyEvent(state, r.value[0]);
             if (!applied.ok) continue;
@@ -443,6 +447,7 @@ describe('Property 4 — All criteria required for done', () => {
             appDef,
             { title: 'Multi', fields: { title: 'Multi' } },
             wordings,
+            AUTHOR,
             {
               jobId: 'job-multi',
               criterionIds: wordings.map((_, i) => `c${i}`),
@@ -588,7 +593,7 @@ describe('Property 5 — Criterion change retires evidence', () => {
           if (newWording === state.criteria[0]?.wording) return;
 
           // Apply criterion-changed event
-          const changeR = changeCriterion(state, criterion.id, newWording, 'evt-change', LATER);
+          const changeR = changeCriterion(state, makeAppDef(), criterion.id, newWording, AUTHOR, 'evt-change', LATER);
           expect(changeR.ok).toBe(true);
           if (!changeR.ok) return;
           const afterChange = applyEvent(state, changeR.value[0]);
@@ -634,6 +639,7 @@ describe('Property 6 — Append-only log', () => {
             appDef,
             { title: 'Append Test', fields: { title: 'Append Test' } },
             ['Criterion A'],
+            AUTHOR,
             { jobId: 'job-append', criterionIds: ['ca0'], eventId: 'evt-create' },
             NOW,
           );
@@ -738,6 +744,7 @@ describe('Property 7 — Return requires reason; accept reason is optional', () 
       appDef,
       { title: 'Verdict Test', fields: { title: 'Verdict Test' } },
       ['Criterion A'],
+      AUTHOR,
       { jobId: 'job-vt', criterionIds: ['vt0'], eventId: 'evt-create' },
       NOW,
     );
@@ -787,7 +794,8 @@ describe('Property 7 — Return requires reason; accept reason is optional', () 
         fc.oneof(
           fc.constant(null),
           fc.constant(''),
-          fc.string({ minLength: 1001, maxLength: 1200 }),
+          fc.stringMatching(/^[ \t\n]{1,20}$/),
+          fc.string({ minLength: 1001, maxLength: 1200 }).filter((r) => r.trim().length > 1000),
         ),
         (reason) => {
           const appDef = makeAppDef();
@@ -815,10 +823,10 @@ describe('Property 7 — Return requires reason; accept reason is optional', () 
     );
   });
 
-  it('return with 1–1000 char reason → ok (given valid state)', () => {
+  it('return with a reason of 1–1000 characters once trimmed → ok (given valid state)', () => {
     fc.assert(
       fc.property(
-        fc.string({ minLength: 1, maxLength: 1000 }),
+        fc.string({ minLength: 1, maxLength: 1000 }).filter((r) => r.trim().length > 0),
         (reason) => {
           const appDef = makeAppDef();
           const state = buildAwaitingReviewState('agent@test');
@@ -869,10 +877,10 @@ describe('Property 7 — Return requires reason; accept reason is optional', () 
     );
   });
 
-  it('accept with reason >1000 chars → VERDICT_REASON_INVALID', () => {
+  it('accept with reason >1000 chars once trimmed → VERDICT_REASON_INVALID', () => {
     fc.assert(
       fc.property(
-        fc.string({ minLength: 1001, maxLength: 1200 }),
+        fc.string({ minLength: 1001, maxLength: 1200 }).filter((r) => r.trim().length > 1000),
         (reason) => {
           const appDef = makeAppDef();
           const state = buildAwaitingReviewState('agent@test');
@@ -958,6 +966,7 @@ describe('Property 9 — Self-reviewed verdict carries flag', () => {
             appDef,
             { title: 'Self Review Test', fields: { title: 'Self Review Test' } },
             ['Criterion A'],
+            AUTHOR,
             { jobId: 'job-sr', criterionIds: ['sr0'], eventId: 'evt-create' },
             NOW,
           );
@@ -1055,6 +1064,7 @@ describe('Property 10 — Zero criteria → never done', () => {
             appDef,
             { title: 'No Criteria', fields: { title: 'No Criteria' } },
             [],
+            AUTHOR,
             { jobId: 'job-nc', criterionIds: [], eventId: 'evt-create' },
             NOW,
           );
@@ -1118,6 +1128,7 @@ describe('Property 11 — awaiting_review only after all expected checks recorde
             appDef,
             { title: 'Check Test', fields: { title: 'Check Test' } },
             ['Criterion A'],
+            AUTHOR,
             { jobId: 'job-ct', criterionIds: ['ct0'], eventId: 'evt-create' },
             NOW,
           );
@@ -1179,6 +1190,7 @@ describe('Property 11 — awaiting_review only after all expected checks recorde
               appDef,
               { title: 'Fail Test', fields: { title: 'Fail Test' } },
               ['Criterion A'],
+              AUTHOR,
               { jobId: 'job-ft', criterionIds: ['ft0'], eventId: 'evt-create-ft' },
               NOW,
             );
@@ -1264,6 +1276,7 @@ describe('Property 12 — awaiting_review iff every expected name has a passing 
             appDef,
             { title: 'P12', fields: { title: 'P12' } },
             ['Criterion A'],
+            AUTHOR,
             { jobId: 'job-p12', criterionIds: ['p12-c0'], eventId: 'evt-create-p12' },
             NOW,
           );
@@ -1462,7 +1475,7 @@ describe('Property 13 — A done job accepts no more changes', () => {
               }
               case 'changeCriterion': {
                 const criterion = state.criteria[cmd.criterion % state.criteria.length]!;
-                step(changeCriterion(state, criterion.id, cmd.newWording, id, LATER));
+                step(changeCriterion(state, makeAppDef(), criterion.id, cmd.newWording, AUTHOR, id, LATER));
                 return;
               }
             }
@@ -1480,7 +1493,7 @@ describe('Property 13 — A done job accepts no more changes', () => {
             refused(completeRun(state, 'runner failed', 'p13-late', LATER));
             for (const [i, criterion] of state.criteria.entries()) {
               refused(submitOn(i));
-              refused(changeCriterion(state, criterion.id, 'Changed late.', 'p13-late', LATER));
+              refused(changeCriterion(state, makeAppDef(), criterion.id, 'Changed late.', AUTHOR, 'p13-late', LATER));
               for (const claim of criterion.claims) {
                 refused(recordVerdict(state, appDef, claim.id, reviewer, 'accept', null, 'p13-late', LATER));
                 refused(recordVerdict(state, appDef, claim.id, reviewer, 'return', 'Late.', 'p13-late', LATER));
@@ -1495,21 +1508,28 @@ describe('Property 13 — A done job accepts no more changes', () => {
           }
 
           // Finish the job through the commands: accept a claim on every unsatisfied criterion.
+          // A criterion takes one claim at a time, so a claim still in progress is finished
+          // rather than followed by a new one.
           for (let i = 0; i < state.criteria.length; i++) {
             if (state.criteria[i]!.satisfied) continue;
-            const claimId = `p13-claim-${seq}`;
-            expect(step(submitOn(i))).toBe(true);
-            expect(
-              step(
-                recordCheckResult(
-                  state,
-                  claimId,
-                  { checkName: 'check-1', passed: true, reason: null },
-                  `p13-evt-${seq}`,
-                  LATER,
+            const live = state.criteria[i]!.claims.filter((c) => c.status !== 'retired');
+            const latest = live[live.length - 1];
+            const inProgress = latest?.status === 'submitted' || latest?.status === 'awaiting_review';
+            const claimId = inProgress ? latest!.id : `p13-claim-${seq}`;
+            if (!inProgress) expect(step(submitOn(i))).toBe(true);
+            if (state.criteria[i]!.claims.find((c) => c.id === claimId)?.status === 'submitted') {
+              expect(
+                step(
+                  recordCheckResult(
+                    state,
+                    claimId,
+                    { checkName: 'check-1', passed: true, reason: null },
+                    `p13-evt-${seq}`,
+                    LATER,
+                  ),
                 ),
-              ),
-            ).toBe(true);
+              ).toBe(true);
+            }
             expect(
               step(recordVerdict(state, appDef, claimId, reviewer, 'accept', null, `p13-evt-${seq}`, LATER)),
             ).toBe(true);
@@ -1575,13 +1595,13 @@ describe('Property 14 — Inherited names are never registered keys', () => {
         const appDef = makeAppDef({ specShape: [{ name, type: 'string', required: true }] });
         const ids = { jobId: 'p14-job', criterionIds: ['c0'], eventId: 'p14-evt' };
 
-        const missing = createJob(appDef, { title: 'T', fields: {} }, ['Criterion A'], ids, NOW);
+        const missing = createJob(appDef, { title: 'T', fields: {} }, ['Criterion A'], AUTHOR, ids, NOW);
         expect(missing.ok).toBe(false);
         if (missing.ok) return;
         expect(missing.error.code).toBe('SPEC_SHAPE_INVALID');
 
         const fields = Object.fromEntries([[name, 'given']]);
-        const present = createJob(appDef, { title: 'T', fields }, ['Criterion A'], ids, NOW);
+        const present = createJob(appDef, { title: 'T', fields }, ['Criterion A'], AUTHOR, ids, NOW);
         expect(present.ok).toBe(true);
       }),
       { numRuns: 50 },
@@ -1634,7 +1654,7 @@ describe('Property 15 — recordVerdict refuses by claim status', () => {
             const decision = outcome === 'accepted' ? 'accept' : 'return';
             step(recordVerdict(state, appDef, 'p15-claim', reviewer, decision, decision === 'return' ? 'No.' : null, 'p15-v', NOW));
           }
-          if (retire) step(changeCriterion(state, 'c0', 'Criterion A, reworded', 'p15-w', NOW));
+          if (retire) step(changeCriterion(state, makeAppDef(), 'c0', 'Criterion A, reworded', AUTHOR, 'p15-w', NOW));
           expect(state.status).not.toBe('done');
 
           const status = state.criteria[0]!.claims[0]!.status;

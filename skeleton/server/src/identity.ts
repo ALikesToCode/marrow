@@ -8,7 +8,8 @@ export const ACTING_ROLE_HEADER = 'X-Acting-Role';
 
 /**
  * Demo identity provider. Reads the acting identity from the `X-Acting-Identity` header and the
- * role from the `X-Acting-Role` header, and falls back to the defaults when a header is absent.
+ * role from the `X-Acting-Role` header, and falls back to the defaults when a header is absent or
+ * blank.
  *
  * This is NOT a security boundary. Any caller can send any header value and the server will use
  * it without verification. It exists so a demo can switch between people without a login flow.
@@ -20,7 +21,12 @@ export function makeHeaderIdentityProvider(
   defaultRole = '',
 ): IdentityProvider {
   return (request) => ({
-    identity: request.header(ACTING_IDENTITY_HEADER) ?? defaultIdentity,
-    role: request.header(ACTING_ROLE_HEADER) ?? defaultRole,
+    identity: sent(request.header(ACTING_IDENTITY_HEADER)) ?? defaultIdentity,
+    role: sent(request.header(ACTING_ROLE_HEADER)) ?? defaultRole,
   });
+}
+
+/** A header's value, or undefined when it is absent or blank (as the client sends it on a write with no identity chosen). */
+function sent(value: string | undefined): string | undefined {
+  return value === undefined || value.trim() === '' ? undefined : value;
 }

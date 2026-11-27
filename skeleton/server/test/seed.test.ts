@@ -86,6 +86,36 @@ describe('validateSeedAtStartup', () => {
     }
   });
 
+  it('refuses a seed job whose author is blank or is the agent identity', async () => {
+    for (const createdBy of ['  ', ` ${AGENT_IDENTITY.toUpperCase()}`]) {
+      const seed = stubSeed();
+      seed.jobs[0]!.createdBy = createdBy;
+      const result = await validateSeedAtStartup(stubApp({ seedDefinition: seed }));
+      expect(!result.ok && result.error.code).toBe('SEED_INVALID');
+      expect(!result.ok && result.error.message).toMatch(/jobs\[0\]\.createdBy/);
+    }
+  });
+
+  it('refuses a seed criterion rule that is malformed, names an unregistered kind, or that a seed claim breaks', async () => {
+    const malformed = stubSeed();
+    malformed.jobs[0]!.criteria[0]!.rule = { evidenceKind: '', params: 'none' } as never;
+    const shape = await validateSeedAtStartup(stubApp({ seedDefinition: malformed }));
+    expect(!shape.ok && shape.error.message).toMatch(/jobs\[0\]\.criteria\[0\]\.rule\.evidenceKind, jobs\[0\]\.criteria\[0\]\.rule\.params/);
+
+    const unknown = stubSeed();
+    unknown.jobs[0]!.criteria[1]!.rule = { evidenceKind: 'screenshot', params: {} };
+    const kind = await validateSeedAtStartup(stubApp({ seedDefinition: unknown }));
+    expect(!kind.ok && kind.error.code).toBe('SEED_INVALID');
+    expect(!kind.ok && kind.error.message).toMatch(/seed job "seed-report-1".*"screenshot"/);
+
+    const broken = stubSeed();
+    broken.jobs[0]!.criteria[0]!.rule = { evidenceKind: 'page-count', params: {} };
+    const claim = await validateSeedAtStartup(
+      stubApp({ seedDefinition: broken, evidenceKinds: { 'quoted-passage': stubApp().evidenceKinds['quoted-passage']!, 'page-count': [] } }),
+    );
+    expect(!claim.ok && claim.error.message).toMatch(/claim 1: criterion seed-c1 takes evidence of kind "page-count" only/);
+  });
+
   it('checkSeedShape rejects a definition without a jobs array', () => {
     expect(checkSeedShape(undefined).ok).toBe(false);
     expect(checkSeedShape({ jobs: 'none' }).ok).toBe(false);
@@ -93,6 +123,16 @@ describe('validateSeedAtStartup', () => {
 });
 
 describe('buildSeedJobs and loadSeed', () => {
+  it('records the author a seed job names, or none', async () => {
+    const seed = stubSeed();
+    seed.jobs.push({ ...structuredClone(seed.jobs[0]!), id: 'seed-report-2', createdBy: 'officer-a', claims: [] });
+    const built = await buildSeedJobs(stubApp({ seedDefinition: seed }), NOW);
+    if (!built.ok) throw new Error(built.error.message);
+    const [first, second] = built.value.map((job) => replayLog(job.events));
+    expect(first?.ok && first.value.createdBy).toBeNull();
+    expect(second?.ok && second.value.createdBy).toBe('officer-a');
+  });
+
   it('runs seed claims through the real checks, so the check results come from the checks', async () => {
     const built = await buildSeedJobs(stubApp(), NOW);
     expect(built.ok).toBe(true);

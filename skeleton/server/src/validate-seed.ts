@@ -1,4 +1,4 @@
-import { err, ok } from '@marrow/core';
+import { err, isAgentIdentity, ok } from '@marrow/core';
 import type { AppDefinition, AppError, Result } from '@marrow/core';
 import { nowIso } from './ids';
 import { isRecord, validateSpec } from './request-validation';
@@ -8,7 +8,8 @@ import type { SeedJobEvents } from './seed-loader';
 /**
  * Start-up checks on the app's seed data, run before the server accepts requests:
  * 1. every required field is present (all missing fields are listed);
- * 2. ids are unique and each seed spec fits the app's spec shape;
+ * 2. ids are unique, each seed spec fits the app's spec shape, and no seed job names the agent
+ *    as its author;
  * 3. every seed claim is accepted by core and run through the app's checks;
  * 4. at least one seed claim has evidence that a check rejects, so the demo shows that path.
  * Returns the built seed jobs so start-up can store them without running the checks twice.
@@ -20,7 +21,7 @@ export async function validateSeedAtStartup(
   if (!shape.ok) return shape;
 
   const jobIds = new Set<string>();
-  for (const job of appDef.seedDefinition.jobs) {
+  for (const [j, job] of appDef.seedDefinition.jobs.entries()) {
     if (jobIds.has(job.id)) return seedInvalid(`two seed jobs share the id "${job.id}". Give each seed job its own id.`);
     jobIds.add(job.id);
     const criterionIds = new Set<string>();
@@ -29,6 +30,12 @@ export async function validateSeedAtStartup(
         return seedInvalid(`seed job "${job.id}" has two criteria with the id "${criterion.id}". Give each criterion its own id.`);
       }
       criterionIds.add(criterion.id);
+    }
+    if (job.createdBy !== undefined && isAgentIdentity(appDef.agentIdentity, job.createdBy)) {
+      return seedInvalid(
+        `seed job "${job.id}" names the agent identity in jobs[${j}].createdBy. ` +
+          'A person writes the done contract; name a person, or leave createdBy out.',
+      );
     }
     const spec = validateSpec(job.spec, appDef.specShape);
     if (!spec.ok) return seedInvalid(`seed job "${job.id}" does not fit the spec shape. ${spec.error}`);
@@ -65,6 +72,7 @@ export function checkSeedShape(seed: unknown): Result<void, AppError> {
       continue;
     }
     nonBlank(job['id'], `${at}.id`);
+    if (job['createdBy'] !== undefined) nonBlank(job['createdBy'], `${at}.createdBy`);
     const spec = job['spec'];
     if (!isRecord(spec)) missing.push(`${at}.spec`);
     else {
@@ -79,6 +87,15 @@ export function checkSeedShape(seed: unknown): Result<void, AppError> {
         else {
           nonBlank(criterion['id'], `${at}.criteria[${c}].id`);
           nonBlank(criterion['wording'], `${at}.criteria[${c}].wording`);
+          const rule = criterion['rule'];
+          if (rule !== undefined && rule !== null) {
+            const rat = `${at}.criteria[${c}].rule`;
+            if (!isRecord(rule)) missing.push(rat);
+            else {
+              nonBlank(rule['evidenceKind'], `${rat}.evidenceKind`);
+              if (!isRecord(rule['params'])) missing.push(`${rat}.params`);
+            }
+          }
         }
       }
     }

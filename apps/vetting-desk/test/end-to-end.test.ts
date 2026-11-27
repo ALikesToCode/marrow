@@ -63,7 +63,7 @@ async function getJob(app: Hono, jobId: string): Promise<JobState> {
 }
 
 async function runAgent(app: Hono, jobId: string): Promise<JobState> {
-  const reply = await call(app, 'POST', `/api/jobs/${jobId}/runs`);
+  const reply = await call(app, 'POST', `/api/jobs/${jobId}/runs`, { as: OFFICER });
   expect(reply.status, JSON.stringify(reply.body)).toBe(200);
   return reply.body as JobState;
 }
@@ -171,7 +171,7 @@ describe('the vetting desk API, end to end on memory storage', () => {
     expect(criterion(visit, 'vis-recs').satisfied).toBe(false);
 
     // A done job is closed.
-    const rerunDone = await call(app, 'POST', '/api/jobs/job-module-3/runs');
+    const rerunDone = await call(app, 'POST', '/api/jobs/job-module-3/runs', { as: OFFICER });
     expect(rerunDone.status).toBe(409);
     expect(rerunDone.body.error.code).toBe('JOB_DONE');
 
@@ -194,9 +194,9 @@ describe('the vetting desk API, end to end on memory storage', () => {
     const agentsClaim = latest(criterion(job, 'vis-count'))!;
 
     const asAgent = await verdict(app, job.id, agentsClaim.id, AGENT, 'accept');
-    expect([asAgent.status, asAgent.body.error.code]).toEqual([403, 'ROLE_NOT_PERMITTED']);
+    expect([asAgent.status, asAgent.body.error.code]).toEqual([403, 'AGENT_IDENTITY_NOT_PERMITTED']);
     const posingAsOfficer = await verdict(app, job.id, agentsClaim.id, { identity: AGENT_IDENTITY, role: 'officer' }, 'accept');
-    expect([posingAsOfficer.status, posingAsOfficer.body.error.code]).toEqual([403, 'ROLE_NOT_PERMITTED']);
+    expect([posingAsOfficer.status, posingAsOfficer.body.error.code]).toEqual([403, 'AGENT_IDENTITY_NOT_PERMITTED']);
 
     // A claim someone else submitted: self-review cannot be what stops the agent here.
     const recs = criterion(job, 'vis-recs');
@@ -220,7 +220,7 @@ describe('the vetting desk API, end to end on memory storage', () => {
 
     for (const as of [AGENT, { identity: AGENT_IDENTITY, role: 'officer' }, { identity: ' Vetting-Agent ', role: 'officer' }]) {
       const refused = await verdict(app, job.id, claimId, as, 'accept');
-      expect([refused.status, refused.body.error.code], JSON.stringify(as)).toEqual([403, 'ROLE_NOT_PERMITTED']);
+      expect([refused.status, refused.body.error.code], JSON.stringify(as)).toEqual([403, 'AGENT_IDENTITY_NOT_PERMITTED']);
     }
     const viewer = await verdict(app, job.id, claimId, VIEWER, 'accept');
     expect(viewer.body.error.code).toBe('ROLE_NOT_PERMITTED');
@@ -237,6 +237,7 @@ describe('the vetting desk API, end to end on memory storage', () => {
     const app = await demoApi();
     const october = SAMPLE_JOBS.find((job) => job.id === 'job-october-report')!;
     const created = await call(app, 'POST', '/api/jobs', {
+      as: OFFICER,
       body: {
         spec: {
           title: 'Vet the October report against an earlier due date',
@@ -259,7 +260,7 @@ describe('the vetting desk API, end to end on memory storage', () => {
   it('resets to the sample jobs in demo mode, reports demo mode, and answers unknown paths in JSON', async () => {
     const app = await demoApi();
     await runAgent(app, 'job-october-report');
-    const reset = await call(app, 'POST', '/api/reset');
+    const reset = await call(app, 'POST', '/api/reset', { as: OFFICER });
     expect(reset.status).toBe(200);
     expect((await getJob(app, 'job-october-report')).status).toBe('draft');
 
@@ -269,6 +270,6 @@ describe('the vetting desk API, end to end on memory storage', () => {
     expect(missing.body.error.code).toBe('NOT_FOUND');
 
     const noDemo = await createVettingApi(new MemoryAdapter(), { demo: false });
-    expect((await call(noDemo, 'POST', '/api/reset')).status).toBe(404);
+    expect((await call(noDemo, 'POST', '/api/reset', { as: OFFICER })).status).toBe(404);
   });
 });

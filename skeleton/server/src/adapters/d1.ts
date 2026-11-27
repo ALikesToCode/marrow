@@ -2,7 +2,15 @@ import { ok } from '@marrow/core';
 import type { AppError, Id, JobEvent, ListEntry, Result, StorageAdapter } from '@marrow/core';
 import type { MetaStore } from '../meta-store';
 import { checkAppendArgs, conflict, jobNotFound, storageError } from './adapter-errors';
-import { SCHEMA_STATEMENTS, SQL, eventRow, isUniqueViolation, parsePayload } from './sql-shared';
+import {
+  SCHEMA_STATEMENTS,
+  SQL,
+  eventRow,
+  guardedRow,
+  isSequenceGuardFailure,
+  isUniqueViolation,
+  parsePayload,
+} from './sql-shared';
 
 export { SCHEMA_SQL, SCHEMA_STATEMENTS } from './sql-shared';
 
@@ -27,10 +35,11 @@ export interface D1DatabaseLike {
  * Hosted storage in Cloudflare D1, with the same tables and rows as the SQLite adapter.
  *
  * `appendBatch` sends all inserts in one `db.batch([...])` call. D1 runs a batch as one SQL
- * transaction, so a batch is written completely or not at all. A stale `expectedSeq` makes an
- * insert collide with `PRIMARY KEY (job_id, seq)`, which is returned as `CONFLICT`. Before the
- * batch, the adapter reads the log length and refuses an `expectedSeq` beyond the end of the log,
- * so a demo reset that races a request cannot leave a gap.
+ * transaction, so a batch is written completely or not at all. The first insert carries the
+ * sequence guard (`SQL.guardedInsertEvent`): unless the log holds exactly `expectedSeq` events
+ * ending with `expectedLastEventId`, it fails and the batch rolls back, returned as `CONFLICT`.
+ * The check is part of the batch, so nothing can land between the check and the write, and a
+ * demo reset that races a request can neither leave a gap nor take a stale write.
  *
  * The tables are created on first use with `CREATE TABLE IF NOT EXISTS`. Methods never throw;
  * failures come back as `STORAGE_ERROR`.
@@ -47,6 +56,7 @@ export class D1Adapter implements StorageAdapter, MetaStore {
     jobId: Id,
     events: JobEvent[],
     expectedSeq: number,
+    expectedLastEventId?: Id | null,
   ): Promise<Result<void, AppError>> {
     const invalid = checkAppendArgs(events, expectedSeq);
     if (invalid !== null) return invalid;
@@ -54,19 +64,19 @@ export class D1Adapter implements StorageAdapter, MetaStore {
     if (!ready.ok) return ready;
 
     try {
-      const counted = await this.#db
-        .prepare(SQL.countEvents)
-        .bind(jobId)
-        .first<{ n: number }>();
-      if (Number(counted?.n ?? 0) < expectedSeq) return conflict(jobId, expectedSeq);
-
+      const rows = events.map((event, i) => eventRow(jobId, expectedSeq + i, event));
+      const guarded = this.#db.prepare(SQL.guardedInsertEvent);
       const insert = this.#db.prepare(SQL.insertEvent);
       await this.#db.batch(
-        events.map((event, i) => insert.bind(...eventRow(jobId, expectedSeq + i, event))),
+        rows.map((row, i) =>
+          i === 0 ? guarded.bind(...guardedRow(row, expectedLastEventId ?? null)) : insert.bind(...row),
+        ),
       );
       return ok(undefined);
     } catch (thrown: unknown) {
-      return isUniqueViolation(thrown) ? conflict(jobId, expectedSeq) : storageError(thrown);
+      return isUniqueViolation(thrown) || isSequenceGuardFailure(thrown)
+        ? conflict(jobId, expectedSeq)
+        : storageError(thrown);
     }
   }
 

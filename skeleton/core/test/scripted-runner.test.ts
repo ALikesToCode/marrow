@@ -9,6 +9,9 @@ import { applyEvent, EMPTY_STATE } from '../src/replay';
 import type { JobEvent, SpecCreatedEvent } from '../src/events';
 import { changeCriterion, recordCheckResult, recordVerdict, submitClaim } from '../src/commands';
 
+/** A person the gate policy allows to write the done contract. */
+const AUTHOR = { identity: 'writer@test', role: 'reviewer' };
+
 const NOW = '2024-01-01T00:00:00.000Z';
 
 function makeSpecCreated(): SpecCreatedEvent {
@@ -140,21 +143,36 @@ function applyOk(state: JobState, r: Result<[JobEvent], AppError>): JobState {
   return applied.value;
 }
 
-/** Submits a claim on the criterion and drives it to the given outcome through the commands. */
+/**
+ * Submits a claim on the criterion and drives it to the given outcome through the commands.
+ *
+ * submitClaim refuses a claim on a satisfied criterion or one whose latest claim is still in
+ * progress. Logs written before that rule can hold such claims, and the runner must handle them
+ * too, so when the command refuses for that reason the claim event is written directly, as such a
+ * log holds it. Checks and verdicts still go through the commands.
+ */
 function addClaim(state: JobState, criterionId: string, outcome: Outcome): JobState {
   const criterion = state.criteria.find((c) => c.id === criterionId)!;
   const claimId = `claim-${++counter}`;
+  const input = { criterionId, criterionWording: criterion.wording, evidence: evidenceFor(counter) };
+  const submitted = submitClaim(state, appDef, input, 'agent@test', ['check-1'], { claimId, eventId: `evt-${counter}-s` }, NOW);
+  const legacy = !submitted.ok && (submitted.error.code === 'CRITERION_SATISFIED' || submitted.error.code === 'CLAIM_PENDING');
   let next = applyOk(
     state,
-    submitClaim(
-      state,
-      appDef,
-      { criterionId, criterionWording: criterion.wording, evidence: evidenceFor(counter) },
-      'agent@test',
-      ['check-1'],
-      { claimId, eventId: `evt-${counter}-s` },
-      NOW,
-    ),
+    legacy
+      ? ok([
+          {
+            kind: 'claim-submitted',
+            id: `evt-${counter}-s`,
+            occurredAt: NOW,
+            jobId: state.id,
+            claimId,
+            ...input,
+            submitterIdentity: 'agent@test',
+            expectedChecks: ['check-1'],
+          },
+        ])
+      : submitted,
   );
   if (outcome === 'submitted') return next;
   const passed = outcome !== 'rejected_by_check';
@@ -173,7 +191,7 @@ function addClaim(state: JobState, criterionId: string, outcome: Outcome): JobSt
 
 function reword(state: JobState, criterionId: string): JobState {
   const criterion = state.criteria.find((c) => c.id === criterionId)!;
-  return applyOk(state, changeCriterion(state, criterionId, `${criterion.wording} (reworded)`, `evt-${++counter}-w`, NOW));
+  return applyOk(state, changeCriterion(state, appDef, criterionId, `${criterion.wording} (reworded)`, AUTHOR, `evt-${++counter}-w`, NOW));
 }
 
 function claimedIds(claims: ClaimInput[]): string[] {

@@ -1,4 +1,4 @@
-export { createApp, StartupError } from './factory';
+export { DEFAULT_STALE_RUN_AFTER_MS, createApp, StartupError } from './factory';
 export type { CreateAppOptions } from './factory';
 export { MemoryAdapter } from './adapters/memory';
 export { LAST_RESET_AT_KEY, hasMetaStore } from './meta-store';

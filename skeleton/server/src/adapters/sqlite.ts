@@ -1,9 +1,17 @@
 import { ok } from '@marrow/core';
 import type { AppError, Id, JobEvent, ListEntry, Result, StorageAdapter } from '@marrow/core';
-import type { DatabaseSync, StatementSync } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite';
 import type { MetaStore } from '../meta-store';
 import { checkAppendArgs, conflict, jobNotFound, storageError } from './adapter-errors';
-import { SCHEMA_SQL, SQL, eventRow, isUniqueViolation, parsePayload } from './sql-shared';
+import {
+  SCHEMA_SQL,
+  SQL,
+  eventRow,
+  guardedRow,
+  isSequenceGuardFailure,
+  isUniqueViolation,
+  parsePayload,
+} from './sql-shared';
 
 export { SCHEMA_SQL, SCHEMA_STATEMENTS } from './sql-shared';
 
@@ -46,9 +54,10 @@ function loadSqlite(): SqliteModule {
  * Each event is one row: job id, sequence number, event kind, JSON payload and timestamp.
  *
  * `appendBatch` runs inside one transaction, so a batch is written completely or not at all.
- * A stale `expectedSeq` makes an insert collide with `PRIMARY KEY (job_id, seq)`, which is
- * returned as `CONFLICT`. An `expectedSeq` beyond the end of the log (possible only when a demo
- * reset races a request) is also refused as `CONFLICT`, so a log never has gaps.
+ * Its first insert carries the same sequence guard as the D1 adapter (`SQL.guardedInsertEvent`):
+ * unless the log holds exactly `expectedSeq` events ending with `expectedLastEventId`, the batch
+ * is rolled back and `CONFLICT` returned. So a log never has gaps, and a write read before a demo
+ * reset is not appended to the log that replaced it.
  *
  * Methods never throw; failures come back as `STORAGE_ERROR`. The constructor throws when the
  * database cannot be opened, which stops start-up with the reason.
@@ -56,7 +65,7 @@ function loadSqlite(): SqliteModule {
 export class SqliteAdapter implements StorageAdapter, MetaStore {
   readonly #db: DatabaseSync;
   readonly #insert: StatementSync;
-  readonly #count: StatementSync;
+  readonly #guardedInsert: StatementSync;
   readonly #read: StatementSync;
   readonly #list: StatementSync;
   readonly #clear: StatementSync;
@@ -69,7 +78,7 @@ export class SqliteAdapter implements StorageAdapter, MetaStore {
     this.#db = new sqlite.DatabaseSync(path);
     this.#db.exec(SCHEMA_SQL);
     this.#insert = this.#db.prepare(SQL.insertEvent);
-    this.#count = this.#db.prepare(SQL.countEvents);
+    this.#guardedInsert = this.#db.prepare(SQL.guardedInsertEvent);
     this.#read = this.#db.prepare(SQL.readEvents);
     this.#list = this.#db.prepare(SQL.listJobs);
     this.#clear = this.#db.prepare(SQL.clearEvents);
@@ -81,6 +90,7 @@ export class SqliteAdapter implements StorageAdapter, MetaStore {
     jobId: Id,
     events: JobEvent[],
     expectedSeq: number,
+    expectedLastEventId?: Id | null,
   ): Promise<Result<void, AppError>> {
     const invalid = checkAppendArgs(events, expectedSeq);
     if (invalid !== null) return invalid;
@@ -98,17 +108,17 @@ export class SqliteAdapter implements StorageAdapter, MetaStore {
       return storageError(thrown);
     }
     try {
-      const counted = this.#count.get(jobId);
-      if (Number(counted?.['n'] ?? 0) < expectedSeq) {
-        this.#rollback();
-        return conflict(jobId, expectedSeq);
+      for (const [i, row] of rows.entries()) {
+        if (i === 0) this.#guardedInsert.run(...(guardedRow(row, expectedLastEventId ?? null) as SQLInputValue[]));
+        else this.#insert.run(...row);
       }
-      for (const row of rows) this.#insert.run(...row);
       this.#db.exec('COMMIT');
       return ok(undefined);
     } catch (thrown: unknown) {
       this.#rollback();
-      return isUniqueViolation(thrown) ? conflict(jobId, expectedSeq) : storageError(thrown);
+      return isUniqueViolation(thrown) || isSequenceGuardFailure(thrown)
+        ? conflict(jobId, expectedSeq)
+        : storageError(thrown);
     }
   }
 

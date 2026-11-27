@@ -127,6 +127,31 @@ describe('applyEvent', () => {
       expect(result.value.createdAt).toBe('2024-01-01T00:00:00.000Z');
     });
 
+    it('records the author named in the event, and none for a log written before authors were recorded', () => {
+      const named = applyEvent(EMPTY_STATE, makeSpecCreated({ createdBy: 'writer@test' }));
+      expect(named.ok && named.value.createdBy).toBe('writer@test');
+      const legacy = applyEvent(EMPTY_STATE, makeSpecCreated());
+      expect(legacy.ok && legacy.value.createdBy).toBeNull();
+      expect(legacy.ok && legacy.value.criteria[0]?.changedBy).toBeNull();
+    });
+
+    it('records each criterion rule, and none for a criterion without one or a log written before rules', () => {
+      const rule = { evidenceKind: 'test-evidence', params: { minimum: 2 } };
+      const event = makeSpecCreated({
+        criteria: [
+          { id: 'c1', wording: 'Criterion 1', rule },
+          { id: 'c2', wording: 'Criterion 2', rule: null },
+          { id: 'c3', wording: 'Criterion 3' },
+        ],
+      });
+      const result = applyEvent(EMPTY_STATE, event);
+      if (!result.ok) throw new Error(result.error.message);
+      expect(result.value.criteria.map((c) => c.rule)).toEqual([rule, null, null]);
+      // The state holds its own copy, so changing the event later cannot change the state.
+      rule.params.minimum = 5;
+      expect(result.value.criteria[0]?.rule?.params).toEqual({ minimum: 2 });
+    });
+
     it('returns CONFLICT when applied to an already-created job', () => {
       const existing = stateWithSpec();
       const result = applyEvent(existing, makeSpecCreated());
@@ -152,6 +177,44 @@ describe('applyEvent', () => {
       expect(result.ok).toBe(true);
       if (!result.ok) return;
       expect(result.value.criteria[0]?.wording).toBe('Updated criterion');
+      // A log written before authors were recorded has no changedBy.
+      expect(result.value.criteria[0]?.changedBy).toBeNull();
+    });
+
+    it('records who changed the wording, and leaves it alone when the wording is the same', () => {
+      const change = (newWording: string, changedBy: string): CriterionChangedEvent => ({
+        kind: 'criterion-changed',
+        id: `evt-${changedBy}`,
+        occurredAt: '2024-01-02T00:00:00.000Z',
+        jobId: 'job-1',
+        criterionId: 'c1',
+        previousWording: 'Criterion 1',
+        newWording,
+        changedBy,
+      });
+      const changed = applyEvent(stateWithSpec(), change('Updated criterion', 'writer-1'));
+      if (!changed.ok) throw new Error(changed.error.message);
+      expect(changed.value.criteria[0]?.changedBy).toBe('writer-1');
+      const same = applyEvent(changed.value, change('Updated criterion', 'writer-2'));
+      expect(same).toEqual({ ok: true, value: changed.value });
+    });
+  });
+
+  describe('agent-run-started clears the last run error', () => {
+    it('a new run shows no error from the run before it while it is running', () => {
+      let state = stateWithSpec();
+      const events: JobEvent[] = [
+        { kind: 'agent-run-started', id: 'r1', occurredAt: '2024-01-02T00:00:00.000Z', jobId: 'job-1' },
+        { kind: 'agent-run-completed', id: 'r2', occurredAt: '2024-01-02T00:01:00.000Z', jobId: 'job-1', error: 'runner broke' },
+      ];
+      for (const event of events) {
+        const r = applyEvent(state, event);
+        if (!r.ok) throw new Error(r.error.message);
+        state = r.value;
+      }
+      expect(state.lastRunError).toBe('runner broke');
+      const restarted = applyEvent(state, { kind: 'agent-run-started', id: 'r3', occurredAt: '2024-01-03T00:00:00.000Z', jobId: 'job-1' });
+      expect(restarted.ok && [restarted.value.status, restarted.value.lastRunError]).toEqual(['running', null]);
     });
   });
 
@@ -275,6 +338,90 @@ describe('applyEvent', () => {
       const claim = result.value.criteria[0]?.claims[0];
       expect(claim?.verdict?.decision).toBe('return');
       expect(claim?.status).toBe('returned');
+    });
+
+    it('refuses a verdict on a claim that does not exist', () => {
+      const result = applyEvent(stateAwaitingReview(), makeVerdictRecorded('accept', { claimId: 'no-such-claim' }));
+      expect(!result.ok && result.error.code).toBe('CLAIM_NOT_FOUND');
+    });
+
+    it('refuses a verdict on a claim whose checks have not all passed', () => {
+      expect(applyEvent(stateWithClaim(), makeVerdictRecorded('accept'))).toMatchObject({
+        ok: false,
+        error: { code: 'CLAIM_NOT_AWAITING_REVIEW' },
+      });
+      const rejected = applyEvent(stateWithClaim(), makeCheckResult('check-1', false));
+      if (!rejected.ok) throw new Error(rejected.error.message);
+      expect(applyEvent(rejected.value, makeVerdictRecorded('accept'))).toMatchObject({
+        ok: false,
+        error: { code: 'CLAIM_NOT_AWAITING_REVIEW' },
+      });
+    });
+
+    it('refuses a second verdict on a decided claim', () => {
+      const twoCriteria = makeSpecCreated({ criteria: [{ id: 'c1', wording: 'Criterion 1' }, { id: 'c2', wording: 'Criterion 2' }] });
+      const decided = replayLog([
+        twoCriteria,
+        makeClaimSubmitted(),
+        makeCheckResult('check-1', true),
+        makeCheckResult('check-2', true),
+        makeVerdictRecorded('return'),
+      ]);
+      if (!decided.ok) throw new Error(decided.error.message);
+      const again = applyEvent(decided.value, makeVerdictRecorded('accept', { id: 'evt-v2' }));
+      expect(!again.ok && again.error.code).toBe('CLAIM_ALREADY_DECIDED');
+    });
+
+    it('refuses a verdict on a retired claim', () => {
+      const retired = applyEvent(stateAwaitingReview(), {
+        kind: 'criterion-changed',
+        id: 'evt-chg',
+        occurredAt: '2024-01-10T00:00:00.000Z',
+        jobId: 'job-1',
+        criterionId: 'c1',
+        previousWording: 'Criterion 1',
+        newWording: 'Revised criterion',
+      });
+      if (!retired.ok) throw new Error(retired.error.message);
+      const result = applyEvent(retired.value, makeVerdictRecorded('accept'));
+      expect(!result.ok && result.error.code).toBe('CLAIM_NOT_AWAITING_REVIEW');
+    });
+
+    it('refuses a verdict on a done job', () => {
+      const twoClaims = replayLog([
+        makeSpecCreated(),
+        makeClaimSubmitted(),
+        makeCheckResult('check-1', true),
+        makeCheckResult('check-2', true),
+        makeClaimSubmitted({ id: 'evt-5b', claimId: 'claim-2' }),
+        makeCheckResult('check-1', true, { id: 'evt-cr-1b', claimId: 'claim-2' }),
+        makeCheckResult('check-2', true, { id: 'evt-cr-2b', claimId: 'claim-2' }),
+        makeVerdictRecorded('accept'),
+      ]);
+      if (!twoClaims.ok) throw new Error(twoClaims.error.message);
+      expect(twoClaims.value.status).toBe('done');
+      const late = applyEvent(twoClaims.value, makeVerdictRecorded('return', { id: 'evt-v2', claimId: 'claim-2' }));
+      expect(!late.ok && late.error.code).toBe('JOB_DONE');
+    });
+
+    it('refuses a verdict whose self-review flag does not match who reviewed', () => {
+      const hidden = makeVerdictRecorded('accept');
+      hidden.verdict = { ...hidden.verdict, reviewerIdentity: 'agent@test', selfReviewed: false };
+      expect(applyEvent(stateAwaitingReview(), hidden)).toMatchObject({ ok: false, error: { code: 'SELF_REVIEW_FORBIDDEN' } });
+
+      const claimed = makeVerdictRecorded('accept');
+      claimed.verdict = { ...claimed.verdict, selfReviewed: true };
+      expect(applyEvent(stateAwaitingReview(), claimed)).toMatchObject({ ok: false, error: { code: 'SELF_REVIEW_FORBIDDEN' } });
+
+      const honest = makeVerdictRecorded('accept');
+      honest.verdict = { ...honest.verdict, reviewerIdentity: 'agent@test', selfReviewed: true };
+      expect(applyEvent(stateAwaitingReview(), honest).ok).toBe(true);
+    });
+
+    it('refuses a verdict with no reviewer identity', () => {
+      const anonymous = makeVerdictRecorded('accept');
+      anonymous.verdict = { ...anonymous.verdict, reviewerIdentity: '  ' };
+      expect(applyEvent(stateAwaitingReview(), anonymous)).toMatchObject({ ok: false, error: { code: 'IDENTITY_MISSING' } });
     });
   });
 
@@ -458,6 +605,98 @@ describe('deriveClaimStatus', () => {
     expect(changedResult.ok).toBe(true);
     if (!changedResult.ok) return;
     expect(changedResult.value.criteria[0]?.claims[0]?.status).toBe('retired');
+  });
+});
+
+// ── Retirement is permanent ───────────────────────────────────────────────
+
+describe('criterion-changed retires claims for good', () => {
+  function reword(newWording: string, id: string): CriterionChangedEvent {
+    return {
+      kind: 'criterion-changed',
+      id,
+      occurredAt: '2024-01-10T00:00:00.000Z',
+      jobId: 'job-1',
+      criterionId: 'c1',
+      previousWording: 'unused',
+      newWording,
+    };
+  }
+
+  const twoCriteria = makeSpecCreated({
+    criteria: [
+      { id: 'c1', wording: 'Criterion 1' },
+      { id: 'c2', wording: 'Criterion 2' },
+    ],
+  });
+
+  it('keeps an accepted claim retired when the wording is changed and then changed back', () => {
+    const result = replayLog([
+      twoCriteria,
+      makeClaimSubmitted(),
+      makeCheckResult('check-1', true),
+      makeCheckResult('check-2', true),
+      makeVerdictRecorded('accept'),
+      reword('Revised criterion', 'evt-chg-1'),
+      reword('Criterion 1', 'evt-chg-2'),
+    ]);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const c1 = result.value.criteria[0]!;
+    expect(c1.wording).toBe('Criterion 1');
+    expect(c1.claims[0]?.status).toBe('retired');
+    expect(c1.satisfied).toBe(false);
+  });
+
+  it('keeps a claim awaiting review retired after A, B, then A again', () => {
+    const result = replayLog([
+      makeSpecCreated(),
+      makeClaimSubmitted(),
+      makeCheckResult('check-1', true),
+      makeCheckResult('check-2', true),
+      reword('Revised criterion', 'evt-chg-1'),
+      reword('Criterion 1', 'evt-chg-2'),
+    ]);
+    expect(result.ok && result.value.criteria[0]?.claims[0]?.status).toBe('retired');
+  });
+
+  it('treats a change to the same wording as no change at all', () => {
+    const before = stateAwaitingReview();
+    const after = applyEvent(before, reword('Criterion 1', 'evt-same'));
+    expect(after).toEqual({ ok: true, value: before });
+  });
+
+  it('refuses a check result for a claim retired by an earlier change, even after the wording returns', () => {
+    const result = replayLog([
+      makeSpecCreated(),
+      makeClaimSubmitted(),
+      makeCheckResult('check-1', true),
+      reword('Revised criterion', 'evt-chg-1'),
+      reword('Criterion 1', 'evt-chg-2'),
+      makeCheckResult('check-2', true),
+    ]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.message).toMatch(/retired/);
+  });
+});
+
+// ── applyEvent leaves its input alone ─────────────────────────────────────
+
+describe('applyEvent purity', () => {
+  it('records a check result without writing it into the state it was given', () => {
+    const spec = applyEvent(EMPTY_STATE, makeSpecCreated());
+    if (!spec.ok) throw new Error(spec.error.message);
+    const claimed = applyEvent(spec.value, makeClaimSubmitted());
+    if (!claimed.ok) throw new Error(claimed.error.message);
+    const before = claimed.value;
+    const snapshot = structuredClone(before);
+
+    const after = applyEvent(before, makeCheckResult('check-1', true));
+    expect(after.ok).toBe(true);
+    if (!after.ok) return;
+    expect(after.value.criteria[0]?.claims[0]?.checkResults).toHaveLength(1);
+    expect(before).toEqual(snapshot);
+    expect(before.criteria[0]?.claims[0]?.checkResults).toEqual([]);
   });
 });
 

@@ -1,4 +1,4 @@
-import { EMPTY_STATE, applyEvent, createJob, err, ok } from '@marrow/core';
+import { EMPTY_STATE, applyEvent, createSeedJob, err, ok } from '@marrow/core';
 import type {
   AppDefinition,
   AppError,
@@ -31,13 +31,7 @@ export async function buildSeedJobs(
 ): Promise<Result<SeedJobEvents[], AppError>> {
   const built: SeedJobEvents[] = [];
   for (const job of appDef.seedDefinition.jobs) {
-    const created = createJob(
-      appDef,
-      job.spec,
-      job.criteria.map((criterion) => criterion.wording),
-      { jobId: job.id, criterionIds: job.criteria.map((criterion) => criterion.id), eventId: makeId() },
-      now,
-    );
+    const created = createSeedJob(appDef, job, makeId(), now);
     if (!created.ok) return seedInvalid(`seed job "${job.id}": ${created.error.message}`);
     const [specEvent] = created.value;
     const initial = applyEvent(EMPTY_STATE, specEvent);
@@ -73,7 +67,7 @@ export async function appendSeedJobs(
   const loaded: Id[] = [];
   const alreadyPresent: Id[] = [];
   for (const job of seedJobs) {
-    const appended = await storage.appendBatch(job.jobId, job.events, 0);
+    const appended = await storage.appendBatch(job.jobId, job.events, 0, null);
     if (appended.ok) loaded.push(job.jobId);
     else if (appended.error.code === 'CONFLICT') alreadyPresent.push(job.jobId);
     else return appended;

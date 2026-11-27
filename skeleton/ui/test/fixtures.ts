@@ -23,7 +23,7 @@ export function claim(overrides: Partial<Claim> & Pick<Claim, 'id' | 'criterionI
 export function criterion(
   overrides: Partial<Criterion> & Pick<Criterion, 'id' | 'wording'>,
 ): Criterion {
-  return { claims: [], satisfied: false, ...overrides };
+  return { rule: null, claims: [], satisfied: false, changedBy: null, ...overrides };
 }
 
 export function job(overrides: Partial<JobState> & Pick<JobState, 'id'>): JobState {
@@ -32,6 +32,7 @@ export function job(overrides: Partial<JobState> & Pick<JobState, 'id'>): JobSta
     criteria: [],
     status: 'draft',
     createdAt: '2026-11-20T09:00:00.000Z',
+    createdBy: null,
     runStartedAt: null,
     runCompletedAt: null,
     lastRunError: null,

@@ -49,6 +49,21 @@ describe('D1Adapter', () => {
     expect(seqs.map((row) => row['seq'])).toEqual([0, 1, 3]);
   });
 
+  it('checks the log inside the batch, so a reset that lands just before the batch leaves no gap', async () => {
+    const db = new FakeD1Database();
+    const adapter = new D1Adapter(db);
+    await adapter.appendBatch('job-a', sampleEvents('job-a', 2), 0);
+    // A reset clears the table after the request read the log and before its batch runs.
+    const batch = db.batch.bind(db);
+    db.batch = async (statements) => {
+      db.sqlite.exec('DELETE FROM events');
+      return batch(statements);
+    };
+    const result = await adapter.appendBatch('job-a', sampleEvents('job-a', 2, 2), 2, 'job-a-event-1');
+    expect(!result.ok && result.error.code).toBe('CONFLICT');
+    expect(db.sqlite.prepare('SELECT COUNT(*) AS n FROM events').get()?.['n']).toBe(0);
+  });
+
   it('returns STORAGE_ERROR, not CONFLICT, for other database failures', async () => {
     const failing: D1DatabaseLike = {
       prepare: () => {

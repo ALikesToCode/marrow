@@ -1,7 +1,7 @@
-import { err, ok } from '@marrow/core';
-import type { ActingIdentity, AppError, ClaimInput, ClaimStatus, Id, JobState, Result } from '@marrow/core';
+import { checkContractAuthor, err, ok } from '@marrow/core';
+import type { ActingIdentity, AppDefinition, AppError, ClaimInput, ClaimStatus, Id, JobState, Result } from '@marrow/core';
 import { buildClaimBatch, findClaim } from './claim-batch';
-import { loadJob, withConflictRetry } from './job-store';
+import { appendToJob, loadJob, withConflictRetry } from './job-store';
 import type { ServerDeps } from './job-store';
 
 export const MAX_IDENTITY_LENGTH = 256;
@@ -18,6 +18,15 @@ export function checkActingIdentity(acting: ActingIdentity): AppError | null {
     };
   }
   return null;
+}
+
+/**
+ * Who may write or change the done contract, or reset the demo: a named identity of 1 to 256
+ * characters, not the agent, in a role the gate policy lets review. Checked before the body is
+ * read, so a refused caller learns nothing about the request.
+ */
+export function checkContractWriter(appDef: AppDefinition, acting: ActingIdentity): AppError | null {
+  return checkActingIdentity(acting) ?? checkContractAuthor(appDef, acting);
 }
 
 export interface ClaimIntake {
@@ -50,12 +59,12 @@ export async function submitClaimWithChecks(
       deps.now(),
     );
     if (!batch.ok) return batch;
-    const appended = await deps.storage.appendBatch(jobId, batch.value.events, loaded.value.seq);
+    const appended = await appendToJob(deps.storage, jobId, loaded.value, batch.value.events);
     if (!appended.ok) return appended;
-    const claim = findClaim(batch.value.state, batch.value.claimId);
+    const claim = findClaim(appended.value, batch.value.claimId);
     if (claim === undefined) {
       return err({ code: 'CLAIM_NOT_FOUND', message: `claim ${batch.value.claimId} is missing after it was saved` });
     }
-    return ok({ claimId: claim.id, claimStatus: claim.status, state: batch.value.state });
+    return ok({ claimId: claim.id, claimStatus: claim.status, state: appended.value });
   });
 }

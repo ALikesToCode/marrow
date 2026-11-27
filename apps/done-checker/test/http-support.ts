@@ -29,6 +29,20 @@ export async function post(app: Hono, path: string, body: unknown, headers: Reco
   });
 }
 
+/**
+ * Returns, as the developer, the claim waiting for review on a criterion. The server takes one
+ * claim at a time per criterion, so a test that claims a criterion the sample data already
+ * claimed returns that claim first.
+ */
+export async function returnPendingClaim(app: Hono, jobId: string, criterionId: string): Promise<void> {
+  const job = await getJob(app, jobId);
+  const claims = job.criteria.find((c) => c.id === criterionId)?.claims ?? [];
+  const pending = claims.filter((c) => c.status === 'awaiting_review').at(-1);
+  if (pending === undefined) return;
+  const response = await post(app, `/api/jobs/${jobId}/claims/${pending.id}/verdict`, { decision: 'return', reason: 'Claim it again.' }, AS_DEVELOPER);
+  if (response.status !== 200) throw new Error(`returning claim ${pending.id} answered ${response.status}`);
+}
+
 /** Serves an app over real HTTP on 127.0.0.1 and a free port, for tests that spawn the bins. */
 export async function listen(app: Hono): Promise<{ url: string; close: () => Promise<void> }> {
   return new Promise((resolve) => {

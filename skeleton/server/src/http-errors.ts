@@ -3,10 +3,16 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { AppError, ErrorCode } from '@marrow/core';
 
 /**
- * Codes the HTTP layer adds to core's catalogue: a body that is not the expected shape, a path
- * with no route, and an unexpected failure inside the server.
+ * Codes the HTTP layer adds to core's catalogue: a body that is not the expected shape, a write
+ * without the acting-identity header, a path with no route, and an unexpected failure inside the
+ * server.
  */
-export type ServerErrorCode = ErrorCode | 'INVALID_REQUEST' | 'NOT_FOUND' | 'INTERNAL_ERROR';
+export type ServerErrorCode =
+  | ErrorCode
+  | 'INVALID_REQUEST'
+  | 'IDENTITY_HEADER_MISSING'
+  | 'NOT_FOUND'
+  | 'INTERNAL_ERROR';
 
 export interface HttpError {
   code: ServerErrorCode;
@@ -31,15 +37,20 @@ export const HTTP_STATUS: Record<ServerErrorCode, ContentfulStatusCode> = {
   CHECK_ALREADY_RECORDED: 409,
   CLAIM_NOT_AWAITING_REVIEW: 409,
   CLAIM_ALREADY_DECIDED: 409,
+  CRITERION_SATISFIED: 409,
+  CLAIM_PENDING: 409,
   CONFLICT: 409,
   SELF_REVIEW_FORBIDDEN: 403,
   ROLE_NOT_PERMITTED: 403,
+  AGENT_IDENTITY_NOT_PERMITTED: 403,
   IDENTITY_MISSING: 400,
   VERDICT_REASON_INVALID: 400,
   SPEC_SHAPE_INVALID: 400,
   ZERO_CLAIMS: 400,
   UNKNOWN_EVIDENCE_KIND: 400,
+  EVIDENCE_KIND_NOT_ALLOWED: 400,
   INVALID_REQUEST: 400,
+  IDENTITY_HEADER_MISSING: 400,
   UNKNOWN_EVENT_KIND: 500,
   REPLAY_ERROR: 500,
   STORAGE_ERROR: 500,
@@ -66,14 +77,20 @@ const NEXT_STEP: Partial<Record<ServerErrorCode, string>> = {
   CLAIM_NOT_AWAITING_REVIEW:
     'Only a claim that passed all its checks and has no verdict can be reviewed. Review a claim that is awaiting review.',
   CLAIM_ALREADY_DECIDED: 'Submit a new claim if more work is needed.',
+  CRITERION_SATISFIED: 'Claim a criterion that has no accepted claim yet.',
+  CLAIM_PENDING: 'Wait for a person to accept or return that claim. If it is returned, claim the criterion again.',
   CONFLICT: 'Reload the job and try again.',
   SELF_REVIEW_FORBIDDEN: 'Ask a different reviewer to record the verdict.',
   ROLE_NOT_PERMITTED: 'Act as a role that may review, or ask someone who has one.',
+  AGENT_IDENTITY_NOT_PERMITTED: 'A person must do this. Act as a person, not as the agent.',
   IDENTITY_MISSING: 'Act as a named identity of 1 to 256 characters, then try again.',
   VERDICT_REASON_INVALID: 'A return needs a reason of 1 to 1000 characters; an accept reason may be up to 1000.',
   SPEC_SHAPE_INVALID: 'Correct that field and send the job again.',
   UNKNOWN_EVIDENCE_KIND: 'Use one of the evidence kinds this app accepts.',
+  EVIDENCE_KIND_NOT_ALLOWED: "Read the criterion's rule and submit evidence of the kind it names.",
   INVALID_REQUEST: 'Correct the request body and try again.',
+  IDENTITY_HEADER_MISSING:
+    'Send every write with an X-Acting-Identity header. A page on another site cannot add it, so the server refuses writes without it.',
   UNKNOWN_EVENT_KIND: "The job's stored record is damaged. Ask the operator to check storage.",
   REPLAY_ERROR: "The job's stored record is damaged. Ask the operator to check storage.",
   STORAGE_ERROR: 'Try again shortly. If it keeps failing, ask the operator to check storage.',

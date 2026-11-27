@@ -1,4 +1,4 @@
-import type { Check, CheckResult, Evidence, JobState } from '@marrow/core';
+import type { Check, CheckResult, Criterion, Evidence, JobState } from '@marrow/core';
 import { describeThrown, readOnlyCopy } from './plain-data';
 
 /**
@@ -9,17 +9,19 @@ import { describeThrown, readOnlyCopy } from './plain-data';
  * with a reason, so a broken check can never move a claim towards review.
  *
  * The recorded `checkName` always comes from `check.name`, never from what the check returned.
- * Each check receives a frozen copy of the evidence and the snapshot, so it cannot change the
- * evidence that is stored or the state the server holds.
+ * Each check receives a frozen copy of the evidence, the snapshot and the criterion the claim is
+ * on (whose rule carries the params the person set), so it cannot change the evidence that is
+ * stored or the state the server holds.
  */
 export async function runChecks(
   checks: readonly Check[],
   evidence: Evidence,
   snapshot: Readonly<JobState>,
+  criterion: Readonly<Criterion>,
 ): Promise<CheckResult[]> {
   const results: CheckResult[] = [];
   for (const check of checks) {
-    results.push(await runOneCheck(check, evidence, snapshot));
+    results.push(await runOneCheck(check, evidence, snapshot, criterion));
   }
   return results;
 }
@@ -28,10 +30,11 @@ async function runOneCheck(
   check: Check,
   evidence: Evidence,
   snapshot: Readonly<JobState>,
+  criterion: Readonly<Criterion>,
 ): Promise<CheckResult> {
   let returned: unknown;
   try {
-    returned = await check.run(readOnlyCopy(evidence), readOnlyCopy(snapshot));
+    returned = await check.run(readOnlyCopy(evidence), readOnlyCopy(snapshot), readOnlyCopy(criterion));
   } catch (thrown: unknown) {
     return {
       checkName: check.name,

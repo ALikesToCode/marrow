@@ -40,9 +40,16 @@ export const DEFAULT_LABELS = {
   jobIdColumn: 'ID',
   jobTitleColumn: 'Title',
   jobStatusColumn: 'Status',
+  jobUnreadable: 'This job could not be loaded: {message}',
 
   // Job detail
   jobIdLabel: 'Job ID',
+  createdByLabel: 'Written by',
+  authorNotRecorded: 'Not recorded',
+  criterionChangedByLabel: 'Wording changed by',
+  ruleEvidenceKindLabel: 'Evidence required',
+  ruleAnyEvidenceKind: 'Any kind this app accepts',
+  ruleParamsLabel: 'Rule parameters',
   statusLabel: 'Status',
   specHeading: 'Task spec',
   criteriaHeading: 'Criteria',

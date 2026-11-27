@@ -15,7 +15,8 @@ function checksFor(executor: CommandExecutor, kind: string): Check[] {
 }
 
 async function runAll(checks: Check[], evidence: Evidence, snapshot: JobState): Promise<CheckResult[]> {
-  return Promise.all(checks.map((check) => check.run(evidence, snapshot)));
+  const criterion = { id: 'c1', wording: 'A criterion.', rule: null, claims: [], satisfied: false, changedBy: null };
+  return Promise.all(checks.map((check) => check.run(evidence, snapshot, criterion)));
 }
 
 const testsClaim = (payload: unknown = {}): Evidence => ({ evidenceKind: 'tests-pass', payload });
@@ -218,7 +219,9 @@ describe('DemoAgentRunner', () => {
       criteria: Object.entries(claims).map(([criterionId, statuses]) => ({
         id: criterionId,
         wording: `Criterion ${criterionId}`,
+        rule: null,
         satisfied: false,
+        changedBy: null,
         claims: statuses.map((status, i) => ({
           id: `${criterionId}-${i}`,
           criterionId,

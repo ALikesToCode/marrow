@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { AppError, Id, JobEvent, Result } from '@marrow/core';
 import { MemoryAdapter } from '../../src/adapters/memory';
 import { MAX_WRITE_ATTEMPTS } from '../../src/job-store';
-import { WORDING_1, call, makeServer, newJob } from '../support/http';
+import { WORDING_1, WORDING_2, WORDING_3, call, makeServer, newJob } from '../support/http';
 import { REVIEWER, goodEvidence } from '../support/stub-app';
 
 /**
@@ -76,7 +76,7 @@ describe('CONFLICT retry', () => {
   it(`responds 409 CONFLICT after ${MAX_WRITE_ATTEMPTS} attempts that all conflict, for every write route`, async () => {
     const storage = new RacingStorage();
     const { app } = await makeServer({ storage });
-    const job = await newJob(app, [WORDING_1]);
+    const job = await newJob(app, [WORDING_1, WORDING_2]);
     const claimed = await call(app, 'POST', `/jobs/${job.id}/claims`, {
       as: { identity: 'outside-agent', role: 'agent' },
       body: { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: goodEvidence() },
@@ -84,15 +84,15 @@ describe('CONFLICT retry', () => {
     storage.alwaysConflict = true;
 
     const writes = [
-      () => call(app, 'POST', '/jobs', { body: { spec: { title: 'T', fields: { programme: 'P' } }, criteria: ['C'] } }),
+      () => call(app, 'POST', '/jobs', { as: REVIEWER, body: { spec: { title: 'T', fields: { programme: 'P' } }, criteria: ['C'] } }),
       () =>
         call(app, 'POST', `/jobs/${job.id}/claims`, {
           as: { identity: 'outside-agent', role: 'agent' },
-          body: { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: goodEvidence() },
+          body: { criterionId: job.criteria[1]!.id, criterionWording: WORDING_2, evidence: goodEvidence() },
         }),
       () => call(app, 'POST', `/jobs/${job.id}/claims/${claimed.body.claimId}/verdict`, { as: REVIEWER, body: { decision: 'accept' } }),
-      () => call(app, 'POST', `/jobs/${job.id}/criteria/${job.criteria[0]!.id}`, { body: { newWording: 'New.' } }),
-      () => call(app, 'POST', `/jobs/${job.id}/runs`),
+      () => call(app, 'POST', `/jobs/${job.id}/criteria/${job.criteria[0]!.id}`, { as: REVIEWER, body: { newWording: 'New.' } }),
+      () => call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER }),
     ];
     for (const write of writes) {
       storage.appendCalls = 0;
@@ -106,8 +106,28 @@ describe('CONFLICT retry', () => {
     expect(state.criteria[0].claims).toHaveLength(1);
   });
 
-  it('stores both of two claims submitted at the same moment', async () => {
+  it('stores every one of three claims submitted at the same moment on different criteria', async () => {
     const { app, storage } = await makeServer();
+    const job = await newJob(app, [WORDING_1, WORDING_2, WORDING_3]);
+    const submit = (identity: string, index: number) =>
+      call(app, 'POST', `/jobs/${job.id}/claims`, {
+        as: { identity, role: 'agent' },
+        body: { criterionId: job.criteria[index]!.id, criterionWording: job.criteria[index]!.wording, evidence: goodEvidence() },
+      });
+    const replies = await Promise.all([submit('agent-one', 0), submit('agent-two', 1), submit('agent-three', 2)]);
+    expect(replies.map((r) => r.status)).toEqual([201, 201, 201]);
+    const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    expect(state.criteria.map((c: { claims: { submitterIdentity: string }[] }) => c.claims.map((claim) => claim.submitterIdentity))).toEqual([
+      ['agent-one'],
+      ['agent-two'],
+      ['agent-three'],
+    ]);
+    const events = await storage.readEvents(job.id);
+    expect(events.ok && events.value.length).toBe(1 + 3 * 3);
+  });
+
+  it('stores one of three claims submitted at the same moment on one criterion, and refuses the others', async () => {
+    const { app } = await makeServer();
     const job = await newJob(app, [WORDING_1]);
     const submit = (identity: string) =>
       call(app, 'POST', `/jobs/${job.id}/claims`, {
@@ -115,14 +135,9 @@ describe('CONFLICT retry', () => {
         body: { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: goodEvidence() },
       });
     const replies = await Promise.all([submit('agent-one'), submit('agent-two'), submit('agent-three')]);
-    expect(replies.map((r) => r.status)).toEqual([201, 201, 201]);
+    expect(replies.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+    expect(replies.filter((r) => r.status === 409).map((r) => r.body.error.code)).toEqual(['CLAIM_PENDING', 'CLAIM_PENDING']);
     const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
-    expect(state.criteria[0].claims.map((c: { submitterIdentity: string }) => c.submitterIdentity).sort()).toEqual([
-      'agent-one',
-      'agent-three',
-      'agent-two',
-    ]);
-    const events = await storage.readEvents(job.id);
-    expect(events.ok && events.value.length).toBe(1 + 3 * 3);
+    expect(state.criteria[0].claims).toHaveLength(1);
   });
 });

@@ -2,6 +2,7 @@ import type {
   ActingIdentity,
   ClaimInput,
   ClaimStatus,
+  CriterionInput,
   Decision,
   ErrorCode,
   JobSpec,
@@ -47,7 +48,10 @@ export interface ApiClientConfig {
   /**
    * Returns who the person is acting as. It is read at the moment of each
    * request and sent in the X-Acting-Identity and X-Acting-Role headers.
-   * Return null to send neither header, so the server uses its own default.
+   * Return null to send no identity, so the server uses its own default.
+   * Every POST carries X-Acting-Identity all the same, empty when there is
+   * no identity: the server refuses a write without it, which is what stops
+   * a page on another site from making one.
    */
   getActingAs?: () => ActingIdentity | null | undefined;
   /** The fetch to use. Defaults to the global fetch. */
@@ -60,7 +64,8 @@ export interface RequestOptions {
 
 export interface CreateJobInput {
   spec: JobSpec;
-  criteria: string[];
+  /** Each criterion is a wording, or a wording with the rule that says which evidence it takes. */
+  criteria: Array<string | CriterionInput>;
 }
 
 export interface CreateJobResponse {
@@ -149,6 +154,8 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
       }
       headers.set(ACTING_IDENTITY_HEADER, identity);
       headers.set(ACTING_ROLE_HEADER, role);
+    } else if (method === 'POST') {
+      headers.set(ACTING_IDENTITY_HEADER, '');
     }
     const init: RequestInit = { method, headers };
     if (body !== undefined) {

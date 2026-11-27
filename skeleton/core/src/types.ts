@@ -33,7 +33,11 @@ export type ErrorCode =
   | 'CONFLICT'
   | 'AGENT_RUN_ERROR'
   | 'CHECK_NOT_EXPECTED'
-  | 'CHECK_ALREADY_RECORDED';
+  | 'CHECK_ALREADY_RECORDED'
+  | 'CRITERION_SATISFIED'
+  | 'CLAIM_PENDING'
+  | 'AGENT_IDENTITY_NOT_PERMITTED'
+  | 'EVIDENCE_KIND_NOT_ALLOWED';
 
 export interface AppError {
   code: ErrorCode;
@@ -100,11 +104,31 @@ export interface Claim {
 
 // ── Criterion ───────────────────────────────────────────────────────────────
 
+/**
+ * What a criterion takes as proof: evidence of one registered kind, with parameters the app's
+ * checks read (a file path, a minimum count, a command name). The person who writes the criterion
+ * sets the rule; a claim of any other kind is refused, so the agent cannot pick a weaker check.
+ */
+export interface CriterionRule {
+  evidenceKind: string;
+  params: Record<string, string | number | boolean>;
+}
+
+/** A criterion as the person writing a job gives it. A plain string is a wording with no rule. */
+export interface CriterionInput {
+  wording: string;
+  rule?: CriterionRule | null;
+}
+
 export interface Criterion {
   id: Id;
   wording: string;
+  /** The evidence kind and parameters this criterion takes; null takes any registered kind. */
+  rule: CriterionRule | null;
   claims: Claim[];
   satisfied: boolean;
+  /** Who last changed the wording; null while it is as the contract was written, or not recorded. */
+  changedBy: string | null;
 }
 
 // ── Job ─────────────────────────────────────────────────────────────────────
@@ -122,6 +146,8 @@ export interface JobState {
   criteria: Criterion[];
   status: JobStatus;
   createdAt: IsoTimestamp;
+  /** Who wrote the done contract; null when no author was recorded. */
+  createdBy: string | null;
   runStartedAt: IsoTimestamp | null;
   runCompletedAt: IsoTimestamp | null;
   lastRunError: string | null;
@@ -165,8 +191,10 @@ export interface SeedClaim {
 export interface SeedJob {
   id: Id;
   spec: JobSpec;
-  criteria: Array<{ id: Id; wording: string }>;
+  criteria: Array<{ id: Id; wording: string; rule?: CriterionRule | null }>;
   claims?: SeedClaim[];
+  /** The person named as the author of the sample contract. Recorded as no author when absent. */
+  createdBy?: string;
 }
 
 export interface SeedDefinition {
@@ -175,9 +203,14 @@ export interface SeedDefinition {
 
 // ── Check ───────────────────────────────────────────────────────────────────
 
+/**
+ * A check on one claim's evidence. `criterion` is the criterion the claim is on, so a check can
+ * read the parameters of its rule.
+ */
 export type CheckFn = (
   evidence: Evidence,
   snapshot: Readonly<JobState>,
+  criterion: Readonly<Criterion>,
 ) => Promise<CheckResult> | CheckResult;
 
 export interface Check {
@@ -200,10 +233,18 @@ export interface AppDefinition {
 export type ListEntry = { id: Id; createdAt: IsoTimestamp };
 
 export interface StorageAdapter {
+  /**
+   * Appends `events` as one atomic batch, at sequence numbers from `expectedSeq`. Returns CONFLICT,
+   * writing nothing, unless the log holds exactly `expectedSeq` events and, when
+   * `expectedLastEventId` is given, its last event has that id. The id catches a log that was
+   * replaced since it was read (a demo reset) and has the same length again. Pass null for a new
+   * log.
+   */
   appendBatch(
     jobId: Id,
     events: JobEvent[],
     expectedSeq: number,
+    expectedLastEventId?: Id | null,
   ): Promise<Result<void, AppError>>;
 
   readEvents(jobId: Id): Promise<Result<JobEvent[], AppError>>;

@@ -9,7 +9,7 @@ import { AGENT_IDENTITY } from '../src/evidence.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { createMcpServer } from '../src/mcp-server.ts';
 import { buildSampleRepos } from '../src/sample-repos.ts';
-import { listen, memoryApi } from './http-support.ts';
+import { listen, memoryApi, returnPendingClaim } from './http-support.ts';
 import { cleanUp, tempDir } from './support.ts';
 
 const BIN = fileURLToPath(new URL('../bin/marrow-done-mcp.js', import.meta.url));
@@ -75,6 +75,7 @@ describe('the MCP server', () => {
   });
 
   it('returns an honest claim as waiting for a developer', async () => {
+    await returnPendingClaim(app, 'truncate-helper', 'files');
     const result = await call('submit_claim', {
       taskId: 'truncate-helper',
       criterionId: 'files',

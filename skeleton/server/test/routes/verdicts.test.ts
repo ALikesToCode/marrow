@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Hono } from 'hono';
 import type { ActingIdentity } from '@marrow/core';
 import type { ServerEnv } from '../../src/job-store';
-import { WORDING_1, WORDING_2, call, makeServer, newJob } from '../support/http';
+import { WORDING_1, WORDING_2, WORDING_3, call, makeServer, newJob } from '../support/http';
 import { AGENT_IDENTITY, OTHER_REVIEWER, REVIEWER, VIEWER, falseEvidence, goodEvidence, stubApp } from '../support/stub-app';
 
 const agent: ActingIdentity = { identity: AGENT_IDENTITY, role: 'agent' };
@@ -72,7 +72,7 @@ describe('POST /jobs/:jobId/claims/:claimId/verdict', () => {
     expect(again.body.claimStatus).toBe('awaiting_review');
   });
 
-  it('responds 403 SELF_REVIEW_FORBIDDEN when the submitter reviews their own claim, agent or person', async () => {
+  it('responds 403 SELF_REVIEW_FORBIDDEN when a person reviews their own claim, and refuses the agent first as the agent', async () => {
     const { app } = await makeServer({ appDef: stubApp({ gatePolicy: { allowedRoles: ['reviewer', 'agent'], allowSelfReview: false } }) });
     const job = await newJob(app);
     const byAgent = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1);
@@ -81,8 +81,7 @@ describe('POST /jobs/:jobId/claims/:claimId/verdict', () => {
       body: { decision: 'accept' },
     });
     expect(agentReview.status).toBe(403);
-    expect(agentReview.body.error.code).toBe('SELF_REVIEW_FORBIDDEN');
-    expect(agentReview.body.error.message).toMatch(/Self-review is not permitted/);
+    expect(agentReview.body.error.code).toBe('AGENT_IDENTITY_NOT_PERMITTED');
 
     const byPerson = await claimOn(app, job.id, job.criteria[1]!.id, WORDING_2, REVIEWER);
     const personReview = await call(app, 'POST', `/jobs/${job.id}/claims/${byPerson}/verdict`, {
@@ -95,12 +94,19 @@ describe('POST /jobs/:jobId/claims/:claimId/verdict', () => {
     expect(state.criteria.every((c: { claims: { verdict: unknown }[] }) => c.claims[0]!.verdict === null)).toBe(true);
   });
 
-  it('lets an agent identity review someone else\'s claim when its role is allowed', async () => {
-    const { app } = await makeServer({ appDef: stubApp({ gatePolicy: { allowedRoles: ['reviewer', 'agent'], allowSelfReview: false } }) });
+  it('responds 403 AGENT_IDENTITY_NOT_PERMITTED to the agent identity on someone else\'s claim, whatever role, case or spacing it sends', async () => {
+    const { app } = await makeServer({ appDef: stubApp({ gatePolicy: { allowedRoles: ['reviewer', 'agent'], allowSelfReview: true } }) });
     const job = await newJob(app);
     const claimId = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1, REVIEWER);
-    const reply = await call(app, 'POST', `/jobs/${job.id}/claims/${claimId}/verdict`, { as: agent, body: { decision: 'accept' } });
-    expect(reply.status).toBe(200);
+    for (const as of [agent, { identity: AGENT_IDENTITY, role: 'reviewer' }, { identity: ` ${AGENT_IDENTITY.toUpperCase()} `, role: 'reviewer' }]) {
+      const reply = await call(app, 'POST', `/jobs/${job.id}/claims/${claimId}/verdict`, { as, body: { decision: 'accept' } });
+      expect([reply.status, reply.body.error.code], JSON.stringify(as)).toEqual([403, 'AGENT_IDENTITY_NOT_PERMITTED']);
+      expect(reply.body.error.message).toMatch(/never records a verdict/);
+    }
+    const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    expect(state.criteria[0].claims[0].verdict).toBeNull();
+    const person = await call(app, 'POST', `/jobs/${job.id}/claims/${claimId}/verdict`, { as: OTHER_REVIEWER, body: { decision: 'accept' } });
+    expect(person.status).toBe(200);
   });
 
   it('records a self-review with selfReviewed: true when the gate policy allows it', async () => {
@@ -127,15 +133,19 @@ describe('POST /jobs/:jobId/claims/:claimId/verdict', () => {
     const { app } = await makeServer();
     const job = await newJob(app);
     const claimId = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1);
-    for (const as of [undefined, { identity: '', role: 'reviewer' }, { identity: 'r'.repeat(257), role: 'reviewer' }]) {
+    for (const as of [{ identity: '', role: 'reviewer' }, { identity: 'r'.repeat(257), role: 'reviewer' }]) {
       const reply = await call(app, 'POST', `/jobs/${job.id}/claims/${claimId}/verdict`, { as, body: { decision: 'accept' } });
       expect([reply.status, reply.body.error.code]).toEqual([400, 'IDENTITY_MISSING']);
     }
+    // With no header at all, the cross-site guard refuses the write first.
+    const headerless = await call(app, 'POST', `/jobs/${job.id}/claims/${claimId}/verdict`, { body: { decision: 'accept' } });
+    expect([headerless.status, headerless.body.error.code]).toEqual([400, 'IDENTITY_HEADER_MISSING']);
   });
 
   it.each([
     [{ decision: 'return' }],
     [{ decision: 'return', reason: '' }],
+    [{ decision: 'return', reason: '   ' }],
     [{ decision: 'return', reason: 'x'.repeat(1001) }],
     [{ decision: 'accept', reason: 'x'.repeat(1001) }],
     [{ decision: 'accept', reason: 12 }],
@@ -169,12 +179,12 @@ describe('POST /jobs/:jobId/claims/:claimId/verdict', () => {
 
   it('responds 409 CLAIM_ALREADY_DECIDED for a decided claim and CLAIM_NOT_AWAITING_REVIEW for a rejected or retired one', async () => {
     const { app } = await makeServer();
-    const job = await newJob(app);
+    const job = await newJob(app, [WORDING_1, WORDING_2, WORDING_3]);
     const decided = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1);
     await call(app, 'POST', `/jobs/${job.id}/claims/${decided}/verdict`, { as: REVIEWER, body: { decision: 'return', reason: 'Wrong page.' } });
     const accepted = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1);
     await call(app, 'POST', `/jobs/${job.id}/claims/${accepted}/verdict`, { as: REVIEWER, body: { decision: 'accept' } });
-    const rejected = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1, agent, falseEvidence());
+    const rejected = await claimOn(app, job.id, job.criteria[2]!.id, WORDING_3, agent, falseEvidence());
     const retired = await claimOn(app, job.id, job.criteria[1]!.id, WORDING_2);
     await call(app, 'POST', `/jobs/${job.id}/criteria/${job.criteria[1]!.id}`, { as: REVIEWER, body: { newWording: 'Reworded.' } });
 
@@ -201,10 +211,25 @@ describe('POST /jobs/:jobId/claims/:claimId/verdict', () => {
   });
 
   it('responds 409 JOB_DONE to a verdict on a done job, even for a claim still awaiting review', async () => {
-    const { app } = await makeServer();
+    const { app, storage } = await makeServer();
     const job = await newJob(app, [WORDING_1]);
     const first = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1);
-    const spare = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1);
+    // The server now refuses a second claim while the first awaits review, so the spare claim is
+    // written into the log directly, as a log stored before that rule can hold it.
+    const spare = 'spare-claim';
+    const read = await storage.readEvents(job.id);
+    if (!read.ok) throw new Error(read.error.message);
+    const at = '2026-11-01T00:00:00.000Z';
+    const appended = await storage.appendBatch(
+      job.id,
+      [
+        { kind: 'claim-submitted', id: 'spare-e1', occurredAt: at, jobId: job.id, claimId: spare, criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, submitterIdentity: AGENT_IDENTITY, evidence: goodEvidence(), expectedChecks: ['quote-present', 'quote-not-flagged'] },
+        { kind: 'check-result-recorded', id: 'spare-e2', occurredAt: at, jobId: job.id, claimId: spare, checkResult: { checkName: 'quote-present', passed: true, reason: null } },
+        { kind: 'check-result-recorded', id: 'spare-e3', occurredAt: at, jobId: job.id, claimId: spare, checkResult: { checkName: 'quote-not-flagged', passed: true, reason: null } },
+      ],
+      read.value.length,
+    );
+    expect(appended.ok).toBe(true);
     const done = await call(app, 'POST', `/jobs/${job.id}/claims/${first}/verdict`, { as: REVIEWER, body: { decision: 'accept' } });
     expect(done.body.status).toBe('done');
     expect(done.body.criteria[0].claims[1].status).toBe('awaiting_review');

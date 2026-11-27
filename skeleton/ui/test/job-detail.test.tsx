@@ -99,6 +99,55 @@ describe('JobDetail', () => {
     expect(screen.getByText('period').nextSibling?.textContent).toBe('October');
   });
 
+  it('shows who wrote the done contract, and who changed a criterion', async () => {
+    const written = reportJob();
+    written.createdBy = 'officer-writer';
+    written.criteria[2]!.changedBy = 'officer-editor';
+    setup(() => [written]);
+    await screen.findByRole('heading', { level: 2, name: 'Sample monthly report' });
+    expect(screen.getByText('Written by').nextSibling?.textContent).toBe('officer-writer');
+    const dates = criterionSection('Every action item has a due date.');
+    expect(within(dates).getByText('Wording changed by', { exact: false }).textContent).toBe(
+      'Wording changed by officer-editor',
+    );
+    const summary = criterionSection('The report includes a summary section.');
+    expect(within(summary).queryByText('Wording changed by', { exact: false })).toBeNull();
+  });
+
+  it('shows the evidence kind and params a criterion takes, with app labels', async () => {
+    const ruled = reportJob();
+    ruled.criteria[0]!.rule = { evidenceKind: 'quoted-passage', params: { section: 'Summary', minimumWords: 20, exact: false } };
+    const server = mockServer(jobRoutes(() => [ruled]));
+    const store = createActingAsStore({ defaultActingAs: { identity: REVIEWER, role: 'reviewer' }, storage: null });
+    const client = createApiClient({ baseUrl: server.baseUrl, fetch: server.fetch, getActingAs: store.get });
+    render(
+      <LabelsProvider labels={{ 'evidenceKind.quoted-passage': 'Quoted passage' }}>
+        <JobDetail client={client} jobId="job-report" actingAsStore={store} allowedRoles={['reviewer']} pollIntervalMs={60_000} />
+      </LabelsProvider>,
+    );
+    await screen.findByRole('heading', { level: 2, name: 'Sample monthly report' });
+    const summary = criterionSection('The report includes a summary section.');
+    expect(within(summary).getByText('Evidence required:', { exact: false }).textContent).toBe(
+      'Evidence required: Quoted passage',
+    );
+    const params = within(summary).getByRole('list', { name: 'Rule parameters' });
+    expect(within(params).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'section: Summary',
+      'minimumWords: 20',
+      'exact: false',
+    ]);
+    const totals = criterionSection('The session counts add up to the stated total.');
+    expect(within(totals).getByText('Evidence required:', { exact: false }).textContent).toBe(
+      'Evidence required: Any kind this app accepts',
+    );
+  });
+
+  it('says when no author was recorded', async () => {
+    setup(() => [reportJob()]);
+    await screen.findByRole('heading', { level: 2, name: 'Sample monthly report' });
+    expect(screen.getByText('Written by').nextSibling?.textContent).toBe('Not recorded');
+  });
+
   it('shows every criterion with the status of its latest claim that still counts', async () => {
     setup(() => [reportJob()]);
     await screen.findByRole('heading', { level: 2, name: 'Sample monthly report' });

@@ -128,6 +128,10 @@ function JobBody({
             <code>{job.id}</code>
           </dd>
         </div>
+        <div>
+          <dt>{labels.createdByLabel}</dt>
+          <dd>{job.createdBy ?? labels.authorNotRecorded}</dd>
+        </div>
       </dl>
 
       {fields.length > 0 && (
@@ -187,6 +191,26 @@ function CriterionBlock({
       <p className="marrow-criterion__status">
         {labels.statusLabel}: <StatusBadge status={criterionStatus(criterion)} />
       </p>
+      <p className="marrow-criterion__rule">
+        {labels.ruleEvidenceKindLabel}:{' '}
+        {criterion.rule
+          ? labelFor(labels, 'evidenceKind', criterion.rule.evidenceKind)
+          : labels.ruleAnyEvidenceKind}
+      </p>
+      {criterion.rule && Object.keys(criterion.rule.params).length > 0 && (
+        <ul className="marrow-criterion__params" aria-label={labels.ruleParamsLabel}>
+          {Object.entries(criterion.rule.params).map(([name, value]) => (
+            <li key={name}>
+              <code>{name}</code>: {String(value)}
+            </li>
+          ))}
+        </ul>
+      )}
+      {typeof criterion.changedBy === 'string' && (
+        <p className="marrow-criterion__changed-by">
+          {labels.criterionChangedByLabel} {criterion.changedBy}
+        </p>
+      )}
       {criterion.claims.length === 0 ? (
         <p className="marrow-empty">{labels.noClaimsForCriterion}</p>
       ) : (

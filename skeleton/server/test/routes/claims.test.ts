@@ -5,8 +5,10 @@ import {
   AGENT_IDENTITY,
   OTHER_REVIEWER,
   REVIEWER,
+  VIEWER,
   falseEvidence,
   goodEvidence,
+  quoteNotFlagged,
   quotePresent,
   stubApp,
 } from '../support/stub-app';
@@ -174,12 +176,36 @@ describe('POST /jobs/:jobId/claims', () => {
     const { app } = await makeServer();
     const job = await newJob(app);
     const body = { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: goodEvidence() };
-    const none = await call(app, 'POST', `/jobs/${job.id}/claims`, { body });
+    // With no header at all, the cross-site guard refuses the write first.
+    const headerless = await call(app, 'POST', `/jobs/${job.id}/claims`, { body });
+    expect([headerless.status, headerless.body.error.code]).toEqual([400, 'IDENTITY_HEADER_MISSING']);
+    const none = await call(app, 'POST', `/jobs/${job.id}/claims`, { body, as: { identity: '', role: '' } });
     expect([none.status, none.body.error.code]).toEqual([400, 'IDENTITY_MISSING']);
     const long = await call(app, 'POST', `/jobs/${job.id}/claims`, { body, as: { identity: 'x'.repeat(257), role: 'agent' } });
     expect([long.status, long.body.error.code]).toEqual([400, 'IDENTITY_MISSING']);
     const longest = await call(app, 'POST', `/jobs/${job.id}/claims`, { body, as: { identity: 'x'.repeat(256), role: 'agent' } });
     expect(longest.status).toBe(201);
+  });
+
+  it('responds 409 CLAIM_PENDING while the criterion has a claim awaiting review, and CRITERION_SATISFIED once one is accepted', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    const body = { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: goodEvidence() };
+    const first = await call(app, 'POST', `/jobs/${job.id}/claims`, { as: agent, body });
+    expect(first.body.claimStatus).toBe('awaiting_review');
+
+    const pending = await call(app, 'POST', `/jobs/${job.id}/claims`, { as: agent, body });
+    expect([pending.status, pending.body.error.code]).toEqual([409, 'CLAIM_PENDING']);
+    expect(pending.body.error.message).toContain(first.body.claimId);
+    expect(pending.body.error.message).toMatch(/Wait for a person to accept or return that claim/);
+
+    await call(app, 'POST', `/jobs/${job.id}/claims/${first.body.claimId}/verdict`, { as: REVIEWER, body: { decision: 'accept' } });
+    const satisfied = await call(app, 'POST', `/jobs/${job.id}/claims`, { as: agent, body });
+    expect([satisfied.status, satisfied.body.error.code]).toEqual([409, 'CRITERION_SATISFIED']);
+
+    const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    expect(state.status).toBe('in_review');
+    expect(state.criteria[0].claims).toHaveLength(1);
   });
 
   it('responds 409 JOB_DONE once every criterion is accepted', async () => {
@@ -199,6 +225,64 @@ describe('POST /jobs/:jobId/claims', () => {
       body: { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: goodEvidence() },
     });
     expect([late.status, late.body.error.code]).toEqual([409, 'JOB_DONE']);
+  });
+});
+
+describe('claims on a criterion with a rule', () => {
+  const twoKinds = () =>
+    stubApp({ evidenceKinds: { 'quoted-passage': [quotePresent, quoteNotFlagged], 'page-count': [quotePresent] } });
+  const rule = { evidenceKind: 'quoted-passage', params: { section: 'Summary' } };
+
+  async function ruledJob(app: Awaited<ReturnType<typeof makeServer>>['app']) {
+    const created = await call(app, 'POST', '/jobs', {
+      as: REVIEWER,
+      body: { spec: { title: 'Ruled', fields: { programme: 'P' } }, criteria: [{ wording: WORDING_1, rule }] },
+    });
+    return (await call(app, 'GET', `/jobs/${created.body.jobId}`)).body;
+  }
+
+  it('responds 400 EVIDENCE_KIND_NOT_ALLOWED to evidence of another registered kind, and stores nothing', async () => {
+    const { app } = await makeServer({ appDef: twoKinds() });
+    const job = await ruledJob(app);
+    const reply = await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: { criterionId: job.criteria[0].id, criterionWording: WORDING_1, evidence: { evidenceKind: 'page-count', payload: { quote: 'Twelve pages.' } } },
+    });
+    expect([reply.status, reply.body.error.code]).toEqual([400, 'EVIDENCE_KIND_NOT_ALLOWED']);
+    expect(reply.body.error.message).toContain('"quoted-passage"');
+    expect((await call(app, 'GET', `/jobs/${job.id}`)).body.criteria[0].claims).toEqual([]);
+
+    const right = await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: { criterionId: job.criteria[0].id, criterionWording: WORDING_1, evidence: goodEvidence() },
+    });
+    expect(right.status).toBe(201);
+  });
+
+  it('keeps the rule when the criterion is reworded', async () => {
+    const { app } = await makeServer({ appDef: twoKinds() });
+    const job = await ruledJob(app);
+    await call(app, 'POST', `/jobs/${job.id}/criteria/${job.criteria[0].id}`, { as: REVIEWER, body: { newWording: 'Reworded.' } });
+    const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    expect([state.criteria[0].wording, state.criteria[0].rule]).toEqual(['Reworded.', rule]);
+  });
+
+  it('runs the checks with the criterion, so a check can read its rule', async () => {
+    let section: unknown;
+    const readsRule: Check = {
+      name: 'reads-rule',
+      run: (_evidence, _snapshot, criterion) => {
+        section = criterion.rule?.params['section'];
+        return { checkName: 'reads-rule', passed: true, reason: null };
+      },
+    };
+    const { app } = await makeServer({ appDef: stubApp({ evidenceKinds: { 'quoted-passage': [quoteNotFlagged, readsRule] } }) });
+    const job = await ruledJob(app);
+    await call(app, 'POST', `/jobs/${job.id}/claims`, {
+      as: agent,
+      body: { criterionId: job.criteria[0].id, criterionWording: WORDING_1, evidence: goodEvidence() },
+    });
+    expect(section).toBe('Summary');
   });
 });
 
@@ -236,12 +320,37 @@ describe('POST /jobs/:jobId/criteria/:criterionId', () => {
   it('responds 404 for an unknown job or criterion, and 400 for a blank wording', async () => {
     const { app } = await makeServer();
     const job = await newJob(app);
-    const missingJob = await call(app, 'POST', '/jobs/missing/criteria/c1', { body: { newWording: 'New.' } });
+    const missingJob = await call(app, 'POST', '/jobs/missing/criteria/c1', { as: REVIEWER, body: { newWording: 'New.' } });
     expect([missingJob.status, missingJob.body.error.code]).toEqual([404, 'JOB_NOT_FOUND']);
-    const missingCriterion = await call(app, 'POST', `/jobs/${job.id}/criteria/nope`, { body: { newWording: 'New.' } });
+    const missingCriterion = await call(app, 'POST', `/jobs/${job.id}/criteria/nope`, { as: REVIEWER, body: { newWording: 'New.' } });
     expect([missingCriterion.status, missingCriterion.body.error.code]).toEqual([404, 'CRITERION_NOT_FOUND']);
-    const blank = await call(app, 'POST', `/jobs/${job.id}/criteria/${job.criteria[0]!.id}`, { body: { newWording: ' ' } });
+    const blank = await call(app, 'POST', `/jobs/${job.id}/criteria/${job.criteria[0]!.id}`, { as: REVIEWER, body: { newWording: ' ' } });
     expect([blank.status, blank.body.error.code]).toEqual([400, 'INVALID_REQUEST']);
+  });
+
+  it('records who changed the wording', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    const criterion = job.criteria[0]!;
+    expect(criterion.changedBy).toBeNull();
+    await call(app, 'POST', `/jobs/${job.id}/criteria/${criterion.id}`, { as: OTHER_REVIEWER, body: { newWording: 'Reworded.' } });
+    const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    expect(state.criteria[0].changedBy).toBe(OTHER_REVIEWER.identity);
+    expect(state.createdBy).toBe(REVIEWER.identity);
+  });
+
+  it.each([
+    ['a blank identity', { identity: ' ', role: 'reviewer' }, 400, 'IDENTITY_MISSING'],
+    ['the agent identity in a reviewing role', { identity: AGENT_IDENTITY, role: 'reviewer' }, 403, 'AGENT_IDENTITY_NOT_PERMITTED'],
+    ['the agent identity in the agent role', { identity: AGENT_IDENTITY.toUpperCase(), role: 'agent' }, 403, 'AGENT_IDENTITY_NOT_PERMITTED'],
+    ['a role the gate policy does not allow', VIEWER, 403, 'ROLE_NOT_PERMITTED'],
+  ])('refuses %s and leaves the wording as it was', async (_label, as, status, code) => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    const criterion = job.criteria[0]!;
+    const reply = await call(app, 'POST', `/jobs/${job.id}/criteria/${criterion.id}`, { as, body: { newWording: 'Reworded.' } });
+    expect([reply.status, reply.body.error.code]).toEqual([status, code]);
+    expect((await call(app, 'GET', `/jobs/${job.id}`)).body.criteria[0].wording).toBe(WORDING_1);
   });
 
   it('responds 409 JOB_DONE on a done job', async () => {
@@ -252,7 +361,7 @@ describe('POST /jobs/:jobId/criteria/:criterionId', () => {
       body: { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: goodEvidence() },
     });
     await call(app, 'POST', `/jobs/${job.id}/claims/${claimed.body.claimId}/verdict`, { as: REVIEWER, body: { decision: 'accept' } });
-    const reply = await call(app, 'POST', `/jobs/${job.id}/criteria/${job.criteria[0]!.id}`, { body: { newWording: 'New.' } });
+    const reply = await call(app, 'POST', `/jobs/${job.id}/criteria/${job.criteria[0]!.id}`, { as: REVIEWER, body: { newWording: 'New.' } });
     expect([reply.status, reply.body.error.code]).toEqual([409, 'JOB_DONE']);
   });
 });

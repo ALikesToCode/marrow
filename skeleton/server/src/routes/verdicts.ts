@@ -1,10 +1,10 @@
 import type { Hono } from 'hono';
-import { applyEvent, err, ok, recordVerdict } from '@marrow/core';
+import { err, recordVerdict } from '@marrow/core';
 import type { AppError, JobState, Result } from '@marrow/core';
 import { checkActingIdentity } from '../claim-intake';
 import { findClaim } from '../claim-batch';
 import { errorResponse } from '../http-errors';
-import { loadJob, withConflictRetry } from '../job-store';
+import { appendToJob, loadJob, withConflictRetry } from '../job-store';
 import type { ServerDeps, ServerEnv } from '../job-store';
 import { parseVerdictBody } from '../request-validation';
 import { readJsonBody } from './read-body';
@@ -36,19 +36,14 @@ export function registerVerdictRoutes(app: Hono<ServerEnv>, deps: ServerDeps): v
     const recorded = await withConflictRetry(async (): Promise<Result<JobState, AppError>> => {
       const loaded = await loadJob(deps.storage, jobId);
       if (!loaded.ok) return loaded;
-      const { state, seq } = loaded.value;
+      const { state } = loaded.value;
       // Done is terminal. Core's recordVerdict refuses it too; checking here gives a clearer message.
       if (state.status === 'done') {
         return err({ code: 'JOB_DONE', message: 'this job is already done, so no further verdicts can be recorded' });
       }
       const command = recordVerdict(state, deps.appDef, claimId, acting, decision, reason, deps.newId(), deps.now());
       if (!command.ok) return err(explain(command.error, state, claimId, acting.role, deps.appDef.gatePolicy.allowedRoles));
-      const [event] = command.value;
-      const appended = await deps.storage.appendBatch(jobId, command.value, seq);
-      if (!appended.ok) return appended;
-      const next = applyEvent(state, event);
-      if (!next.ok) return next;
-      return ok(next.value);
+      return appendToJob(deps.storage, jobId, loaded.value, command.value);
     });
     if (!recorded.ok) return errorResponse(c, recorded.error);
     return c.json(recorded.value, 200);

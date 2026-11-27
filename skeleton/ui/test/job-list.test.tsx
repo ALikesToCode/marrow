@@ -66,6 +66,28 @@ describe('JobList', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it('shows a job that cannot be read as an error row, and the other jobs as usual', async () => {
+    const server = mockServer({
+      ...jobRoutes(() => [reportJob()]),
+      'GET /jobs': () =>
+        json(200, {
+          jobs: [
+            { id: 'job-broken', createdAt: '2026-11-20T08:00:00.000Z' },
+            { id: 'job-report', createdAt: reportJob().createdAt },
+          ],
+        }),
+      'GET /jobs/job-broken': () => errorResponse(500, 'REPLAY_ERROR', "The job's stored record is damaged."),
+    });
+    const client = createApiClient({ baseUrl: server.baseUrl, fetch: server.fetch });
+    render(<JobList client={client} />);
+    await screen.findByRole('table', { name: 'Jobs' });
+    expect(bodyRows()).toEqual([
+      ['job-broken', "This job could not be loaded: The job's stored record is damaged."],
+      ['job-report', 'Sample monthly report', '◆In review'],
+    ]);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   it('shows each job with its id, a link to it and its status as text', async () => {
     const { client } = clientFor(() => [reportJob(), doneJob(), draftJob()]);
     render(<JobList client={client} jobHref={(id) => `#/jobs/${id}`} />);

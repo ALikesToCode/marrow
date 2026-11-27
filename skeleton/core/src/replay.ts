@@ -25,18 +25,28 @@ export const EMPTY_STATE: JobState = {
   criteria: [],
   status: 'draft',
   createdAt: '',
+  createdBy: null,
   runStartedAt: null,
   runCompletedAt: null,
   lastRunError: null,
 };
 
+/**
+ * A copy of the state that the event handlers may change freely: every object and array they
+ * write to is new. Evidence payloads are shared, because nothing in core writes to them.
+ */
 function cloneState(state: Readonly<JobState>): JobState {
   return {
     ...state,
     spec: { title: state.spec.title, fields: { ...state.spec.fields } },
     criteria: state.criteria.map((criterion) => ({
       ...criterion,
-      claims: criterion.claims.map((claim) => ({ ...claim })),
+      claims: criterion.claims.map((claim) => ({
+        ...claim,
+        expectedChecks: [...claim.expectedChecks],
+        checkResults: claim.checkResults.map((result) => ({ ...result })),
+        verdict: claim.verdict === null ? null : { ...claim.verdict },
+      })),
     })),
   };
 }
@@ -47,11 +57,18 @@ function emptyState(): JobState {
 
 // ── Claim status derivation ───────────────────────────────────────────────
 
+/**
+ * A claim's status from its own record and its criterion's current wording.
+ *
+ * Retirement is permanent: a claim retired by a criterion change stays retired even when the
+ * criterion later gets its old wording back. Proof of one wording is not proof of another, and a
+ * person changed the contract after the claim was made.
+ */
 export function deriveClaimStatus(
   claim: Readonly<Claim>,
   criterionWording: string,
 ): ClaimStatus {
-  if (claim.criterionWording !== criterionWording) return 'retired';
+  if (isRetired(claim, criterionWording)) return 'retired';
   if (claim.verdict !== null) {
     return claim.verdict.decision === 'accept' ? 'accepted' : 'returned';
   }
@@ -67,13 +84,9 @@ export function deriveClaimStatus(
   return 'submitted';
 }
 
-function applyCriterionWordingToClaims(
-  criterion: Criterion,
-  newWording: string,
-): void {
-  for (const claim of criterion.claims) {
-    claim.status = deriveClaimStatus(claim, newWording);
-  }
+/** Retired by an earlier criterion change, or made against wording the criterion no longer has. */
+export function isRetired(claim: Readonly<Claim>, criterionWording: string): boolean {
+  return claim.status === 'retired' || claim.criterionWording !== criterionWording;
 }
 
 // ── Job status derivation ─────────────────────────────────────────────────
@@ -143,11 +156,15 @@ function applySpecCreated(
     criteria: event.criteria.map((c) => ({
       id: c.id,
       wording: c.wording,
+      // A copy, so the state shares nothing with the event it came from.
+      rule: c.rule == null ? null : { evidenceKind: c.rule.evidenceKind, params: { ...c.rule.params } },
       claims: [],
       satisfied: false,
+      changedBy: null,
     })),
     status: 'draft',
     createdAt: event.occurredAt,
+    createdBy: event.createdBy ?? null,
     runStartedAt: null,
     runCompletedAt: null,
     lastRunError: null,
@@ -162,8 +179,14 @@ function applyCriterionChanged(
   const next = cloneState(state);
   const found = findCriterion(next, event.criterionId);
   if (!found.ok) return found;
-  found.value.wording = event.newWording;
-  applyCriterionWordingToClaims(found.value, event.newWording);
+  const criterion = found.value;
+  // Changing to the same wording changes nothing, so it retires nothing.
+  if (criterion.wording === event.newWording) return ok(finalize(next));
+  criterion.wording = event.newWording;
+  criterion.changedBy = event.changedBy ?? null;
+  // Every claim that exists at this point is retired, whatever wording it was made against, and
+  // stays retired for good.
+  for (const claim of criterion.claims) claim.status = 'retired';
   return ok(finalize(next));
 }
 
@@ -174,6 +197,8 @@ function applyRunStarted(
   const next = cloneState(state);
   next.runStartedAt = event.occurredAt;
   next.runCompletedAt = null;
+  // The error belongs to the run before this one.
+  next.lastRunError = null;
   next.status = deriveJobStatus(next);
   return ok(next);
 }
@@ -221,7 +246,7 @@ function applyCheckResult(
   const { claim, criterion } = found.value;
 
   // A retired claim cannot receive further check results.
-  if (claim.criterionWording !== criterion.wording) {
+  if (isRetired(claim, criterion.wording)) {
     return err({
       code: 'CRITERION_RETIRED',
       message: `claim ${claim.id} is retired; check results are not accepted for retired claims`,
@@ -256,18 +281,53 @@ function applyCheckResult(
     });
   }
 
-  claim.checkResults.push({ ...event.checkResult });
+  claim.checkResults = [...claim.checkResults, { ...event.checkResult }];
   claim.status = deriveClaimStatus(claim, criterion.wording);
   return ok(finalize(next));
 }
 
+/**
+ * Applies a verdict under the same guards recordVerdict uses, so a log can never hold a verdict
+ * that the command would have refused: the job is not done, the claim exists and is awaiting
+ * review, a reviewer is named, and the self-review flag says truly whether the reviewer is the
+ * submitter. The gate policy itself (roles, whether self-review is allowed) belongs to the app
+ * and is not in the log, so it is enforced by the command only.
+ */
 function applyVerdict(
   state: Readonly<JobState>,
   event: VerdictRecordedEvent,
 ): Result<JobState, AppError> {
+  if (state.status === 'done') {
+    return err({ code: 'JOB_DONE', message: 'the job is already done, so it takes no more verdicts' });
+  }
   const next = cloneState(state);
   const found = findClaim(next, event.claimId);
   if (!found.ok) return found;
+  const { claim } = found.value;
+  if (claim.status === 'accepted' || claim.status === 'returned') {
+    return err({
+      code: 'CLAIM_ALREADY_DECIDED',
+      message: `claim ${claim.id} is already ${claim.status}; a claim with a verdict cannot be reviewed again`,
+    });
+  }
+  if (claim.status !== 'awaiting_review') {
+    return err({
+      code: 'CLAIM_NOT_AWAITING_REVIEW',
+      message: `claim ${claim.id} is not awaiting review; its status is ${claim.status}`,
+    });
+  }
+  const reviewer = event.verdict.reviewerIdentity;
+  if (typeof reviewer !== 'string' || reviewer.trim() === '') {
+    return err({ code: 'IDENTITY_MISSING', message: `the verdict on claim ${claim.id} names no reviewer` });
+  }
+  if (event.verdict.selfReviewed !== (reviewer === claim.submitterIdentity)) {
+    return err({
+      code: 'SELF_REVIEW_FORBIDDEN',
+      message: event.verdict.selfReviewed
+        ? `the verdict on claim ${claim.id} is marked as a self-review, but its reviewer did not submit the claim`
+        : `the verdict on claim ${claim.id} is by the claim's own submitter but is not marked as a self-review`,
+    });
+  }
   found.value.claim.verdict = { ...event.verdict };
   found.value.claim.status = deriveClaimStatus(
     found.value.claim,

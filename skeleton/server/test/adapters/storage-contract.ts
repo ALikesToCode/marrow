@@ -91,6 +91,21 @@ export function storageContract(label: string, makeAdapter: () => Promise<Contra
       expect((await storage.readEvents('job-new')).ok).toBe(false);
     });
 
+    it('returns CONFLICT when the event before expectedSeq is not the one named, so a log replaced since it was read is not appended to', async () => {
+      const storage = await makeAdapter();
+      const original = sampleEvents('job-a', 2);
+      await storage.appendBatch('job-a', original, 0);
+      // A demo reset replaces the log with one of the same length but new event ids.
+      await storage.clear();
+      const replaced = sampleEvents('job-a', 2).map((event) => ({ ...event, id: `${event.id}-after-reset` }));
+      await storage.appendBatch('job-a', replaced, 0, null);
+      const stale = await storage.appendBatch('job-a', [sampleEvent('job-a', 2)], 2, original[1]!.id);
+      expect(!stale.ok && stale.error.code).toBe('CONFLICT');
+      expect(await storage.readEvents('job-a')).toEqual({ ok: true, value: replaced });
+      const fresh = await storage.appendBatch('job-a', [sampleEvent('job-a', 2)], 2, replaced[1]!.id);
+      expect(fresh.ok).toBe(true);
+    });
+
     it('refuses an empty batch and a negative or fractional expectedSeq without throwing', async () => {
       const storage = await makeAdapter();
       for (const [events, seq] of [

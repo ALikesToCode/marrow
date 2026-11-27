@@ -60,7 +60,7 @@ describe('POST /jobs/:jobId/runs', () => {
     const appDef = stubApp({ agentRunner: { run: async (s) => new ScriptedRunner(Object.fromEntries(s.criteria.map((c) => [c.id, falseEvidence()]))).run(s) } });
     const { app } = await makeServer({ appDef });
     const job = await newJob(app);
-    const reply = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const reply = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     expect(reply.status).toBe(200);
     expect(reply.body.criteria.map((c: { claims: { status: string }[] }) => c.claims[0]!.status)).toEqual([
       'rejected_by_check',
@@ -80,7 +80,7 @@ describe('POST /jobs/:jobId/runs', () => {
     });
     const { app } = await makeServer({ appDef });
     const job = await newJob(app, [WORDING_1]);
-    await call(app, 'POST', `/jobs/${job.id}/runs`);
+    await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     expect(frozen).toBe(true);
   });
 
@@ -88,7 +88,7 @@ describe('POST /jobs/:jobId/runs', () => {
     const appDef = stubApp({ agentRunner: { run: async () => err({ code: 'CLAIM_NOT_FOUND', message: 'No scripted evidence for criterion x.' }) } });
     const { app, storage } = await makeServer({ appDef });
     const job = await newJob(app);
-    const reply = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const reply = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     expect(reply.status).toBe(500);
     expect(reply.body.error.code).toBe('AGENT_RUN_ERROR');
     expect(reply.body.error.message).toContain('No scripted evidence for criterion x.');
@@ -107,19 +107,19 @@ describe('POST /jobs/:jobId/runs', () => {
     });
     const { app, storage } = await makeServer({ appDef });
     const job = await newJob(app);
-    const reply = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const reply = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     expect(reply.status).toBe(500);
     expect(reply.body.error.code).toBe('AGENT_RUN_ERROR');
     expect(reply.body.jobState.lastRunError).toContain('model endpoint unreachable');
     expect(await kinds(storage, job.id)).toEqual(['spec-created', 'agent-run-started', 'agent-run-completed']);
-    expect((await call(app, 'POST', `/jobs/${job.id}/runs`)).status).toBe(500);
+    expect((await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER })).status).toBe(500);
   });
 
   it('responds 400 ZERO_CLAIMS when the runner returns no claims, appending no claim events', async () => {
     const appDef = stubApp({ agentRunner: { run: async () => ok([]) } });
     const { app, storage } = await makeServer({ appDef });
     const job = await newJob(app);
-    const reply = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const reply = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     expect(reply.status).toBe(400);
     expect(reply.body.error.code).toBe('ZERO_CLAIMS');
     expect(reply.body.error.message).toMatch(/at least one claim is required/);
@@ -131,11 +131,11 @@ describe('POST /jobs/:jobId/runs', () => {
   it('responds 400 ZERO_CLAIMS saying nothing is left to claim when every criterion is accepted or waiting for review', async () => {
     const { app, storage } = await makeServer();
     const job = await newJob(app);
-    const first = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const first = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     await call(app, 'POST', `/jobs/${job.id}/claims/${first.body.criteria[0].claims[0].id}/verdict`, { as: REVIEWER, body: { decision: 'accept' } });
     const before = await kinds(storage, job.id);
 
-    const again = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const again = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     expect([again.status, again.body.error.code]).toEqual([400, 'ZERO_CLAIMS']);
     expect(again.body.error.message).toBe(
       'The agent returned no claims because nothing is left to claim: every criterion is accepted or has a claim waiting for review. Review the waiting claims, and start a new run if one is returned.',
@@ -151,11 +151,11 @@ describe('POST /jobs/:jobId/runs', () => {
     };
     const { app } = await makeServer({ appDef: stubApp({ agentRunner }) });
     const job = await newJob(app);
-    const first = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const first = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     expect(first.status).toBe(200);
     expect(first.body.criteria.map((c: { claims: unknown[] }) => c.claims.length)).toEqual([1, 0]);
 
-    const again = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const again = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     expect([again.status, again.body.error.code]).toEqual([400, 'ZERO_CLAIMS']);
     expect(again.body.error.message).toBe(
       'The agent returned no claims; at least one claim is required. A criterion still needs a claim: it has none, or its latest claim was returned or rejected by a check. If the agent should claim it, check the agent runner or its script, then start a new run.',
@@ -165,10 +165,10 @@ describe('POST /jobs/:jobId/runs', () => {
   it('claims again only the criterion whose claim was returned', async () => {
     const { app } = await makeServer();
     const job = await newJob(app);
-    const first = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const first = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     const returned = first.body.criteria[0].claims[0].id;
     await call(app, 'POST', `/jobs/${job.id}/claims/${returned}/verdict`, { as: REVIEWER, body: { decision: 'return', reason: 'Quote the final report.' } });
-    const second = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const second = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     expect(second.status).toBe(200);
     expect(second.body.criteria.map((c: { claims: { status: string }[] }) => c.claims.map((claim) => claim.status))).toEqual([
       ['returned', 'awaiting_review'],
@@ -186,7 +186,7 @@ describe('POST /jobs/:jobId/runs', () => {
     for (const agentRunner of cases) {
       const { app, storage } = await makeServer({ appDef: stubApp({ agentRunner }) });
       const job = await newJob(app);
-      const reply = await call(app, 'POST', `/jobs/${job.id}/runs`);
+      const reply = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
       expect(reply.status).toBe(500);
       expect(reply.body.error.code).toBe('AGENT_RUN_ERROR');
       expect(reply.body.jobState.runCompletedAt).not.toBeNull();
@@ -204,7 +204,7 @@ describe('POST /jobs/:jobId/runs', () => {
     };
     const { app } = await makeServer({ appDef: stubApp({ agentRunner }) });
     const job = await newJob(app);
-    const reply = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const reply = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     expect(reply.status).toBe(500);
     expect(reply.body.error.message).toContain('claim 2 of 2 (criterion "no-such-criterion") was refused: CRITERION_NOT_FOUND');
     expect(reply.body.jobState.criteria[0].claims).toHaveLength(1);
@@ -215,10 +215,10 @@ describe('POST /jobs/:jobId/runs', () => {
     const gated = gatedRunner();
     const { app } = await makeServer({ appDef: stubApp({ agentRunner: gated.runner }) });
     const job = await newJob(app);
-    const first = call(app, 'POST', `/jobs/${job.id}/runs`);
+    const first = call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     await gated.started;
     expect((await call(app, 'GET', `/jobs/${job.id}`)).body.status).toBe('running');
-    const second = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const second = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     expect(second.status).toBe(409);
     expect(second.body.error.code).toBe('RUN_IN_PROGRESS');
     expect(second.body.error.message).toMatch(/Wait for the current run to finish/);
@@ -230,7 +230,7 @@ describe('POST /jobs/:jobId/runs', () => {
     const gated = gatedRunner();
     const { app } = await makeServer({ appDef: stubApp({ agentRunner: gated.runner }) });
     const job = await newJob(app);
-    const both = Promise.all([call(app, 'POST', `/jobs/${job.id}/runs`), call(app, 'POST', `/jobs/${job.id}/runs`)]);
+    const both = Promise.all([call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER }), call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER })]);
     await gated.started;
     gated.release();
     const statuses = (await both).map((reply) => reply.status).sort();
@@ -240,10 +240,10 @@ describe('POST /jobs/:jobId/runs', () => {
   it('allows a new run after a claim is returned', async () => {
     const { app } = await makeServer();
     const job = await newJob(app, [WORDING_1]);
-    const first = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const first = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     const claimId = first.body.criteria[0].claims[0].id;
     await call(app, 'POST', `/jobs/${job.id}/claims/${claimId}/verdict`, { as: REVIEWER, body: { decision: 'return', reason: 'Quote the final report.' } });
-    const second = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const second = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     expect(second.status).toBe(200);
     expect(second.body.criteria[0].claims.map((c: { status: string }) => c.status)).toEqual(['returned', 'awaiting_review']);
   });
@@ -251,11 +251,11 @@ describe('POST /jobs/:jobId/runs', () => {
   it('responds 409 JOB_DONE for a done job and 404 for an unknown job', async () => {
     const { app } = await makeServer();
     const job = await newJob(app, [WORDING_1]);
-    const run = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const run = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     await call(app, 'POST', `/jobs/${job.id}/claims/${run.body.criteria[0].claims[0].id}/verdict`, { as: REVIEWER, body: { decision: 'accept' } });
-    const again = await call(app, 'POST', `/jobs/${job.id}/runs`);
+    const again = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     expect([again.status, again.body.error.code]).toEqual([409, 'JOB_DONE']);
-    const missing = await call(app, 'POST', '/jobs/missing/runs');
+    const missing = await call(app, 'POST', '/jobs/missing/runs', { as: REVIEWER });
     expect([missing.status, missing.body.error.code]).toEqual([404, 'JOB_NOT_FOUND']);
   });
 
@@ -267,7 +267,7 @@ describe('POST /jobs/:jobId/runs', () => {
       as: { identity: 'outside-agent', role: 'agent' },
       body: { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: goodEvidence() },
     });
-    const run = call(app, 'POST', `/jobs/${job.id}/runs`);
+    const run = call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
     await gated.started;
     await call(app, 'POST', `/jobs/${job.id}/claims/${claimed.body.claimId}/verdict`, { as: REVIEWER, body: { decision: 'accept' } });
     gated.release();
@@ -276,5 +276,115 @@ describe('POST /jobs/:jobId/runs', () => {
     expect(reply.body.jobState.status).toBe('done');
     const stored = await kinds(storage, job.id);
     expect(stored.at(-1)).toBe('verdict-recorded');
+  });
+});
+
+describe('a run that stays running', () => {
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /** Storage whose appends of agent-run-completed fail `times` times with STORAGE_ERROR. */
+  function failingCompletion(times: number): MemoryAdapter {
+    const storage = new MemoryAdapter();
+    const append = storage.appendBatch.bind(storage);
+    let left = times;
+    storage.appendBatch = async (jobId, events, expectedSeq) => {
+      if (left > 0 && events.some((event) => event.kind === 'agent-run-completed')) {
+        left -= 1;
+        return { ok: false, error: { code: 'STORAGE_ERROR', message: 'database is locked' } };
+      }
+      return append(jobId, events, expectedSeq);
+    };
+    return storage;
+  }
+
+  it('retries the completion when storing it fails, so the run still ends', async () => {
+    const storage = failingCompletion(2);
+    const { app } = await makeServer({ storage });
+    const job = await newJob(app);
+    const reply = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    expect(reply.status).toBe(200);
+    expect(reply.body.status).toBe('in_review');
+    expect((await kinds(storage, job.id)).at(-1)).toBe('agent-run-completed');
+  });
+
+  it('refuses a new run while the stuck one is younger than staleRunAfterMs, and allows one after', async () => {
+    const storage = failingCompletion(Number.POSITIVE_INFINITY);
+    const { app } = await makeServer({ storage, appDef: stubApp({ agentRunner: { run: async () => ok([]) } }) });
+    const job = await newJob(app);
+    const stuck = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    expect([stuck.status, stuck.body.error.code]).toEqual([500, 'STORAGE_ERROR']);
+    expect((await call(app, 'GET', `/jobs/${job.id}`)).body.status).toBe('running');
+
+    // The default limit is ten minutes.
+    const refused = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    expect([refused.status, refused.body.error.code]).toEqual([409, 'RUN_IN_PROGRESS']);
+    expect(refused.body.error.message).toContain('10 minutes');
+
+    // A second server on the same storage with a short limit lets a new run replace it.
+    const shared = await makeServer({ storage, staleRunAfterMs: 5 });
+    await pause(20);
+    const replaced = await call(shared.app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    expect(replaced.body.error?.code).not.toBe('RUN_IN_PROGRESS');
+    const events = await storage.readEvents(job.id);
+    const starts = events.ok ? events.value.filter((event) => event.kind === 'agent-run-started') : [];
+    expect(starts).toHaveLength(2);
+    expect(starts[1]).toMatchObject({ replacesRunStartedAt: stuck.body.jobState.runStartedAt });
+  });
+
+  it('does not let a replaced run that finishes late complete the run that replaced it', async () => {
+    let calls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => (markStarted = resolve));
+    const agentRunner: AgentRunner = {
+      run: async (snapshot) => {
+        calls += 1;
+        if (calls === 1) {
+          markStarted();
+          await gate;
+        }
+        return ok(snapshot.criteria.filter((c) => c.claims.length === 0).map((c) => ({ criterionId: c.id, criterionWording: c.wording, evidence: goodEvidence() })));
+      },
+    };
+    const { app, storage } = await makeServer({ appDef: stubApp({ agentRunner }), staleRunAfterMs: 5 });
+    const job = await newJob(app, [WORDING_1]);
+    const first = call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    await started;
+    await pause(20);
+    const second = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    expect(second.status).toBe(200);
+    release();
+    await first;
+    const stored = await kinds(storage, job.id);
+    expect(stored.filter((kind) => kind === 'agent-run-completed')).toHaveLength(1);
+    expect(stored.at(-1)).toBe('agent-run-completed');
+    const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    expect(state.status).toBe('in_review');
+  });
+
+  it('shows no error from the last run while a new run is going', async () => {
+    let fail = true;
+    const gated = gatedRunner();
+    const agentRunner: AgentRunner = {
+      run: async (snapshot) => (fail ? err({ code: 'AGENT_RUN_ERROR', message: 'the runner broke' }) : gated.runner.run(snapshot)),
+    };
+    const { app } = await makeServer({ appDef: stubApp({ agentRunner }) });
+    const job = await newJob(app);
+    await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    expect((await call(app, 'GET', `/jobs/${job.id}`)).body.lastRunError).toContain('the runner broke');
+    fail = false;
+    const run = call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    await gated.started;
+    const during = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    expect([during.status, during.lastRunError]).toEqual(['running', null]);
+    gated.release();
+    await run;
+  });
+});
+
+describe('createApp staleRunAfterMs', () => {
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])('refuses %s as the limit', async (staleRunAfterMs) => {
+    await expect(makeServer({ staleRunAfterMs })).rejects.toThrow(/staleRunAfterMs/);
   });
 });

@@ -12,7 +12,8 @@ import { checkAppendArgs, conflict, jobNotFound, storageError } from './adapter-
  * SQL adapters: a caller cannot change a stored event by keeping a reference to it.
  *
  * A batch is checked and appended within one synchronous step, so concurrent requests in the
- * same process cannot interleave inside it. A stale `expectedSeq` returns `CONFLICT`.
+ * same process cannot interleave inside it. A stale `expectedSeq`, or a last event other than
+ * `expectedLastEventId`, returns `CONFLICT`.
  */
 export class MemoryAdapter implements StorageAdapter, MetaStore {
   #logs = new Map<Id, JobEvent[]>();
@@ -22,12 +23,16 @@ export class MemoryAdapter implements StorageAdapter, MetaStore {
     jobId: Id,
     events: JobEvent[],
     expectedSeq: number,
+    expectedLastEventId?: Id | null,
   ): Promise<Result<void, AppError>> {
     const invalid = checkAppendArgs(events, expectedSeq);
     if (invalid !== null) return invalid;
 
     const log = this.#logs.get(jobId) ?? [];
     if (log.length !== expectedSeq) return conflict(jobId, expectedSeq);
+    if (expectedLastEventId != null && log[expectedSeq - 1]?.id !== expectedLastEventId) {
+      return conflict(jobId, expectedSeq);
+    }
 
     let copies: JobEvent[];
     try {

@@ -8,6 +8,9 @@ import type {
   Id,
   IsoTimestamp,
   AppError,
+  CriterionInput,
+  CriterionRule,
+  SeedJob,
 } from './types';
 import type {
   SpecCreatedEvent,
@@ -20,19 +23,77 @@ import type {
 } from './events';
 import { ok, err } from './result';
 import type { Result } from './result';
+import { isRetired } from './replay';
+import { criterionNeedsClaim } from './agent-runner';
+import { checkContractAuthor, isAgentIdentity } from './acting-rules';
 
 /**
- * Produce the event that creates a new job.
+ * Produce the event that creates a new job, written by `author`.
  *
- * Validates that:
- * - `appDef.specShape` has at least one field
- * - every required field in `specShape` has a value in `spec.fields`
+ * Validates, in order:
+ * - `author` may write the done contract (see `checkContractAuthor`): IDENTITY_MISSING,
+ *   AGENT_IDENTITY_NOT_PERMITTED or ROLE_NOT_PERMITTED
+ * - `appDef.specShape` has at least one field (SPEC_SHAPE_INVALID)
+ * - every required field in `specShape` has a value in `spec.fields` (SPEC_SHAPE_INVALID)
+ * - each criterion rule names an evidence kind the app registers (UNKNOWN_EVIDENCE_KIND), and its
+ *   params are strings, finite numbers or booleans (SPEC_SHAPE_INVALID)
+ *
+ * A criterion is a wording, or `{ wording, rule }`; a plain wording has no rule. The event records
+ * `author.identity` as `createdBy`.
  */
 export function createJob(
   appDef: AppDefinition,
   spec: { title: string; fields: Record<string, string | number | boolean> },
-  criteriaWordings: string[],
+  criteria: ReadonlyArray<string | CriterionInput>,
+  author: ActingIdentity,
   ids: { jobId: Id; criterionIds: Id[]; eventId: Id },
+  now: IsoTimestamp,
+): Result<[SpecCreatedEvent], AppError> {
+  const refused = checkContractAuthor(appDef, author);
+  if (refused !== null) return err(refused);
+  return specCreated(
+    appDef,
+    spec,
+    criteria.map((criterion, i) => {
+      const { wording, rule } = typeof criterion === 'string' ? { wording: criterion, rule: null } : criterion;
+      return { id: ids.criterionIds[i] ?? `criterion-${i}`, wording, rule: rule ?? null };
+    }),
+    author.identity,
+    ids.jobId,
+    ids.eventId,
+    now,
+  );
+}
+
+/**
+ * Produce the event that creates one of the app's seed jobs. The seed is the app's own data, not a
+ * request, so no acting identity is checked; the event records `seed.createdBy`, or no author.
+ * The spec and the criterion rules are validated as `createJob` validates them.
+ */
+export function createSeedJob(
+  appDef: AppDefinition,
+  seed: SeedJob,
+  eventId: Id,
+  now: IsoTimestamp,
+): Result<[SpecCreatedEvent], AppError> {
+  return specCreated(
+    appDef,
+    seed.spec,
+    seed.criteria.map((criterion) => ({ id: criterion.id, wording: criterion.wording, rule: criterion.rule ?? null })),
+    seed.createdBy ?? null,
+    seed.id,
+    eventId,
+    now,
+  );
+}
+
+function specCreated(
+  appDef: AppDefinition,
+  spec: { title: string; fields: Record<string, string | number | boolean> },
+  criteria: Array<{ id: Id; wording: string; rule: CriterionRule | null }>,
+  createdBy: string | null,
+  jobId: Id,
+  eventId: Id,
   now: IsoTimestamp,
 ): Result<[SpecCreatedEvent], AppError> {
   if (appDef.specShape.length === 0) {
@@ -52,19 +113,55 @@ export function createJob(
     }
   }
 
+  for (const [i, criterion] of criteria.entries()) {
+    if (criterion.rule === null) continue;
+    const refused = checkCriterionRule(appDef, criterion.rule, `criterion ${i + 1} ("${criterion.wording}")`);
+    if (refused !== null) return err(refused);
+  }
+
   const event: SpecCreatedEvent = {
     kind: 'spec-created',
-    id: ids.eventId,
+    id: eventId,
     occurredAt: now,
-    jobId: ids.jobId,
+    jobId,
     spec: { title: spec.title, fields: { ...spec.fields } },
-    criteria: criteriaWordings.map((wording, i) => ({
-      id: ids.criterionIds[i] ?? `criterion-${i}`,
+    criteria: criteria.map(({ id, wording, rule }) => ({
+      id,
       wording,
+      rule: rule === null ? null : { evidenceKind: rule.evidenceKind, params: { ...rule.params } },
     })),
+    createdBy,
   };
 
   return ok([event]);
+}
+
+/**
+ * A rule must name an evidence kind the app registers, as an own key (an inherited name such as
+ * "toString" is not registered), and its params must be plain values a check can read.
+ */
+function checkCriterionRule(appDef: AppDefinition, rule: CriterionRule, at: string): AppError | null {
+  if (typeof rule.evidenceKind !== 'string' || !Object.hasOwn(appDef.evidenceKinds, rule.evidenceKind)) {
+    return {
+      code: 'UNKNOWN_EVIDENCE_KIND',
+      message: `${at}: the rule names evidence kind "${String(rule.evidenceKind)}", which this app does not register; it registers: ${Object.keys(appDef.evidenceKinds).join(', ')}`,
+    };
+  }
+  const params: unknown = rule.params;
+  if (params === null || typeof params !== 'object' || Array.isArray(params)) {
+    return { code: 'SPEC_SHAPE_INVALID', message: `${at}: the rule's params must be an object` };
+  }
+  for (const [name, value] of Object.entries(params)) {
+    const plain =
+      typeof value === 'string' || typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value));
+    if (!plain) {
+      return {
+        code: 'SPEC_SHAPE_INVALID',
+        message: `${at}: rule param "${name}" must be a string, a finite number or true or false`,
+      };
+    }
+  }
+  return null;
 }
 
 /**
@@ -72,22 +169,34 @@ export function createJob(
  *
  * Guards:
  * - `state.status === 'done'` → JOB_DONE
- * - `state.status === 'running'` → RUN_IN_PROGRESS
+ * - `state.status === 'running'` → RUN_IN_PROGRESS, unless `options.staleRunAfterMs` is given and
+ *   the current run started more than that many milliseconds before `now`. A run whose process
+ *   died, or whose completion could not be stored, would otherwise block the job for good. The
+ *   event then records the start time of the run it replaces.
  */
 export function startRun(
   state: JobState,
   id: Id,
   now: IsoTimestamp,
+  options: { staleRunAfterMs?: number } = {},
 ): Result<[AgentRunStartedEvent], AppError> {
   if (state.status === 'done') {
     return err({ code: 'JOB_DONE', message: 'job is already done' });
   }
 
+  let replaces: IsoTimestamp | null = null;
   if (state.status === 'running') {
-    return err({
-      code: 'RUN_IN_PROGRESS',
-      message: 'an agent run is already in progress',
-    });
+    const startedAt = state.runStartedAt ?? '';
+    const limit = options.staleRunAfterMs;
+    const elapsed = Date.parse(now) - Date.parse(startedAt);
+    if (limit === undefined || !(elapsed > limit)) {
+      const after = limit === undefined ? '' : `; a new run can replace it once it has run for more than ${describeDuration(limit)}`;
+      return err({
+        code: 'RUN_IN_PROGRESS',
+        message: `an agent run is already in progress, started at ${startedAt}${after}`,
+      });
+    }
+    replaces = startedAt;
   }
 
   const event: AgentRunStartedEvent = {
@@ -95,9 +204,17 @@ export function startRun(
     id,
     occurredAt: now,
     jobId: state.id,
+    ...(replaces !== null ? { replacesRunStartedAt: replaces } : {}),
   };
 
   return ok([event]);
+}
+
+/** "10 minutes", "90 seconds", "250 ms": a run limit in words. */
+function describeDuration(ms: number): string {
+  if (ms >= 60_000 && ms % 60_000 === 0) return ms === 60_000 ? '1 minute' : `${ms / 60_000} minutes`;
+  if (ms >= 1000 && ms % 1000 === 0) return ms === 1000 ? '1 second' : `${ms / 1000} seconds`;
+  return `${ms} ms`;
 }
 
 /**
@@ -136,6 +253,11 @@ export function completeRun(
  * - job not done (JOB_DONE)
  * - criterion exists (CRITERION_NOT_FOUND)
  * - criterion wording matches what was given (WORDING_MISMATCH)
+ * - the evidence is of the kind the criterion's rule names, when it has one
+ *   (EVIDENCE_KIND_NOT_ALLOWED)
+ * - criterion is not already satisfied (CRITERION_SATISFIED)
+ * - the criterion's latest live claim is not still waiting for its checks or its review
+ *   (CLAIM_PENDING); a claim can follow one that was rejected by a check, returned or retired
  * - evidence kind is registered in appDef (UNKNOWN_EVIDENCE_KIND)
  */
 export function submitClaim(
@@ -163,6 +285,31 @@ export function submitClaim(
     return err({
       code: 'WORDING_MISMATCH',
       message: `criterion wording does not match: expected "${criterion.wording}", got "${input.criterionWording}"`,
+    });
+  }
+
+  // The person who wrote the criterion chose what proves it; the agent may not offer other proof.
+  if (criterion.rule !== null && input.evidence.evidenceKind !== criterion.rule.evidenceKind) {
+    return err({
+      code: 'EVIDENCE_KIND_NOT_ALLOWED',
+      message: `criterion ${criterion.id} takes evidence of kind "${criterion.rule.evidenceKind}" only; this claim gives "${input.evidence.evidenceKind}"`,
+    });
+  }
+
+  // One claim at a time per criterion, and none once it is accepted: otherwise a job could turn
+  // done with a claim still waiting for a verdict that can no longer be recorded.
+  if (criterion.satisfied) {
+    return err({
+      code: 'CRITERION_SATISFIED',
+      message: `criterion ${criterion.id} already has an accepted claim, so it needs no more evidence`,
+    });
+  }
+  if (!criterionNeedsClaim(criterion)) {
+    const pending = criterion.claims.filter((c) => c.status !== 'retired').at(-1);
+    const waitingFor = pending?.status === 'submitted' ? 'its checks' : 'review';
+    return err({
+      code: 'CLAIM_PENDING',
+      message: `criterion ${criterion.id} already has claim ${pending?.id ?? ''} waiting for ${waitingFor}`,
     });
   }
 
@@ -244,7 +391,7 @@ export function recordCheckResult(
   }
 
   // A retired claim cannot receive further check results.
-  if (found.claim.criterionWording !== found.criterionWording) {
+  if (isRetired(found.claim, found.criterionWording)) {
     return err({
       code: 'CRITERION_RETIRED',
       message: `claim ${claimId} is retired; check results are not accepted for retired claims`,
@@ -290,19 +437,28 @@ export function recordCheckResult(
 }
 
 /**
- * Produce the event that changes the wording of a criterion.
+ * Produce the event that changes the wording of a criterion, changed by `author`.
  *
- * Validations:
+ * Validations, in order:
+ * - `author` may write the done contract (see `checkContractAuthor`): IDENTITY_MISSING,
+ *   AGENT_IDENTITY_NOT_PERMITTED or ROLE_NOT_PERMITTED
  * - job not done (JOB_DONE)
  * - criterion exists (CRITERION_NOT_FOUND)
+ *
+ * The event records `author.identity` as `changedBy`.
  */
 export function changeCriterion(
   state: JobState,
+  appDef: AppDefinition,
   criterionId: Id,
   newWording: string,
+  author: ActingIdentity,
   id: Id,
   now: IsoTimestamp,
 ): Result<[CriterionChangedEvent], AppError> {
+  const refused = checkContractAuthor(appDef, author);
+  if (refused !== null) return err(refused);
+
   if (state.status === 'done') {
     return err({ code: 'JOB_DONE', message: 'job is already done' });
   }
@@ -323,6 +479,7 @@ export function changeCriterion(
     criterionId,
     previousWording: criterion.wording,
     newWording,
+    changedBy: author.identity,
   };
 
   return ok([event]);
@@ -337,9 +494,12 @@ export function changeCriterion(
  * 3. Claim has no verdict yet: accepted or returned (CLAIM_ALREADY_DECIDED)
  * 4. Claim status is 'awaiting_review'; submitted, rejected by a check or retired (CLAIM_NOT_AWAITING_REVIEW)
  * 5. actingIdentity.identity is non-empty (IDENTITY_MISSING)
+ * 5a. actingIdentity.identity is not the app's agent identity, compared trimmed and
+ *     case-insensitively, whatever the role (AGENT_IDENTITY_NOT_PERMITTED)
  * 6. actingIdentity.role is in appDef.gatePolicy.allowedRoles (ROLE_NOT_PERMITTED)
  * 7. Self-review forbidden when allowSelfReview is false (SELF_REVIEW_FORBIDDEN)
- * 8. Reason length rules: return requires 1–1000 chars; accept allows null or ≤ 1000 chars (VERDICT_REASON_INVALID)
+ * 8. Reason length rules, after trimming: return requires 1–1000 chars; accept allows null or ≤ 1000 chars
+ *    (VERDICT_REASON_INVALID). The reason is recorded trimmed; a blank accept reason is recorded as null.
  */
 export function recordVerdict(
   state: JobState,
@@ -402,6 +562,14 @@ export function recordVerdict(
     });
   }
 
+  // 5a. The agent never opens the gate, whatever role it names: a person decides every claim.
+  if (isAgentIdentity(appDef.agentIdentity, actingIdentity.identity)) {
+    return err({
+      code: 'AGENT_IDENTITY_NOT_PERMITTED',
+      message: `"${actingIdentity.identity.trim()}" is the agent identity; the agent may submit claims but never records a verdict`,
+    });
+  }
+
   // 6. Role must be allowed
   if (!appDef.gatePolicy.allowedRoles.includes(actingIdentity.role)) {
     return err({
@@ -421,9 +589,11 @@ export function recordVerdict(
     });
   }
 
-  // 8. Reason validation
+  // 8. Reason validation, on the reason without its surrounding spaces: a reason of spaces only
+  //    is no reason.
+  const trimmed = reason === null ? null : reason.trim();
   if (decision === 'return') {
-    if (reason === null || reason.length < 1 || reason.length > 1000) {
+    if (trimmed === null || trimmed.length < 1 || trimmed.length > 1000) {
       return err({
         code: 'VERDICT_REASON_INVALID',
         message: 'a reason between 1 and 1000 characters is required when returning a claim',
@@ -431,13 +601,14 @@ export function recordVerdict(
     }
   } else {
     // accept
-    if (reason !== null && reason.length > 1000) {
+    if (trimmed !== null && trimmed.length > 1000) {
       return err({
         code: 'VERDICT_REASON_INVALID',
         message: 'reason must be 1000 characters or fewer',
       });
     }
   }
+  const recordedReason = trimmed === '' ? null : trimmed;
 
   const selfReviewed = actingIdentity.identity === foundClaim.submitterIdentity;
 
@@ -450,7 +621,7 @@ export function recordVerdict(
     verdict: {
       decision,
       reviewerIdentity: actingIdentity.identity,
-      reason,
+      reason: recordedReason,
       selfReviewed,
       recordedAt: now,
     },
