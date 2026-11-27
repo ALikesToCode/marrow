@@ -6,11 +6,12 @@ import {
   ACTING_IDENTITY_HEADER,
   ACTING_ROLE_HEADER,
   HTTP_STATUS,
+  MAX_WRITE_ATTEMPTS,
   createApp,
   makeHeaderIdentityProvider,
 } from '@marrow/server';
 import type { ServerErrorCode } from '@marrow/server';
-import { createDoneCheckerApp } from './app.ts';
+import { createDoneCheckerApp, demoRunWorstCaseMs } from './app.ts';
 import { AGENT_IDENTITY, AGENT_ROLE, EVIDENCE_KINDS, REVIEWER_ROLE } from './evidence.ts';
 import { DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT_MS } from './executor.ts';
 import type { CommandExecutor } from './executor.ts';
@@ -67,7 +68,11 @@ export async function createDoneCheckerApi(options: DoneCheckerApiOptions): Prom
     sampleRepoRoot: options.sampleRepoRoot,
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
   });
-  const marrow = await createApp(options.storage, appDef, makeHeaderIdentityProvider(), { demo: options.demo });
+  const staleRunAfterMs = staleRunLimitMs(options.mode, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+  const marrow = await createApp(options.storage, appDef, makeHeaderIdentityProvider(), {
+    demo: options.demo,
+    ...(staleRunAfterMs === undefined ? {} : { staleRunAfterMs }),
+  });
 
   const app = new Hono();
   app.get('/api/about', (c) =>
@@ -164,6 +169,28 @@ export async function createDoneCheckerApi(options: DoneCheckerApiOptions): Prom
 
   app.route('/api', marrow);
   return app;
+}
+
+/**
+ * How long a demo agent run may stay running before a new run may replace it, or undefined for the
+ * skeleton's default of 10 minutes.
+ *
+ * Locally, a run waits on real checks. demoRunWorstCaseMs is the longest one pass of the run can
+ * take with every phase of every check at its timeout: 14 timeouts, 28 minutes at 120 seconds. A
+ * claim whose append meets another write to the task runs its checks again, up to
+ * MAX_WRITE_ATTEMPTS (4) times, so the true worst case is four times that, 112 minutes. A quarter
+ * more covers the second each stopped command may take to close its output, process start-up and
+ * storage, and the result is rounded up to whole minutes: 140 minutes at the default timeout. The
+ * cost is that a run whose server died blocks the demo agent on that task for that long (a demo
+ * reset clears it); claims through the CLI and the MCP server are not held up. A shorter limit
+ * would let a second run start beside one still running.
+ *
+ * The hosted demo replays recordings, so its checks take milliseconds and the default is ample.
+ */
+export function staleRunLimitMs(mode: ExecutionMode, timeoutMs: number): number | undefined {
+  if (mode === 'recorded') return undefined;
+  const worst = demoRunWorstCaseMs(timeoutMs) * MAX_WRITE_ATTEMPTS;
+  return Math.ceil((worst * 1.25) / 60_000) * 60_000;
 }
 
 function parseJson(text: string): unknown {

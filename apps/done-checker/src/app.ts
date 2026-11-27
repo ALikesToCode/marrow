@@ -422,6 +422,33 @@ function demoScript(): Record<string, Record<string, Evidence>> {
   );
 }
 
+// ── How long the checks can take ──────────────────────────────────────────────────────────────
+
+/**
+ * The most timeouts one claim's checks can wait through, by evidence kind. Each phase of a check is
+ * bounded by one timeout: copying the commit (LocalExecutor.clone, whose git commands share one),
+ * checking it against the base and for symlinks (verifyClaimedCommit, likewise), then the setup
+ * command and the test or build command, or reading the diff. The checks of a kind run one after
+ * another; files-changed has two, each with its own copy.
+ */
+export const TIMEOUTS_PER_CLAIM: Readonly<Record<EvidenceKind, number>> = {
+  'tests-pass': 4,
+  'build-passes': 4,
+  'files-changed': 6,
+};
+
+/**
+ * The longest one run of the demo agent can wait on its checks, if every phase runs to its timeout
+ * and nothing is written to the task meanwhile: it claims each criterion of a sample task at most
+ * once (it knows no other task), so the worst is the sample task whose criteria take the most
+ * timeouts in all. For truncate-helper, tests, build and files: 4 + 4 + 6 = 14 timeouts, 28 minutes
+ * at the default 120 seconds.
+ */
+export function demoRunWorstCaseMs(timeoutMs = DEFAULT_TIMEOUT_MS): number {
+  const perTask = SAMPLE_TASKS.map((task) => task.criteria.reduce((sum, criterion) => sum + TIMEOUTS_PER_CLAIM[criterion.evidenceKind], 0));
+  return Math.max(0, ...perTask) * timeoutMs;
+}
+
 // ── The definition ────────────────────────────────────────────────────────────────────────────
 
 export interface DoneCheckerOptions {

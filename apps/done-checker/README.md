@@ -105,7 +105,11 @@ reach it can write a task with any command and have the server run it on your ma
 - Each command runs in a fresh clone of the claimed commit (see above), with a timeout (120
   seconds each for copying the commit, for checking it against the base, for the setup command
   and for the test or build command; the git commands of each of the first two share their 120
-  seconds) and an output cap (64 KiB, keeping the tail). Each command runs in its own process group, and at the timeout the
+  seconds) and an output cap (64 KiB, keeping the tail). A claim's checks thus wait through at most
+  4 timeouts (6 for `files-changed`, which has two checks), and a run of the demo agent through at
+  most 14. The local server lets a new run replace one still marked running only after 140 minutes,
+  above that worst case even if every claim's checks run again on each of the 4 write attempts
+  (`staleRunLimitMs` in `src/api.ts`). Each command runs in its own process group, and at the timeout the
   whole group is killed. The check then answers within about a second, even if something still holds
   the command's output open.
 - A process that leaves the group (started with `setsid`, or a daemon that detaches itself) is out
