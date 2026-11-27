@@ -135,7 +135,7 @@ function JobBody({
       </dl>
 
       {fields.length > 0 && (
-        <section className="marrow-job-detail__section">
+        <section className="marrow-job-detail__section marrow-job-detail__spec">
           <Heading level={3}>{labels.specHeading}</Heading>
           <dl className="marrow-fields">
             {fields.map(([name, value]) => (
@@ -150,7 +150,7 @@ function JobBody({
 
       <RunPanel job={job} client={client} refetch={refetch} />
 
-      <section className="marrow-job-detail__section">
+      <section className="marrow-job-detail__section marrow-job-detail__criteria">
         <Heading level={3}>{labels.criteriaHeading}</Heading>
         {job.criteria.length === 0 ? (
           <p className="marrow-empty">{labels.noCriteria}</p>
@@ -191,21 +191,23 @@ function CriterionBlock({
       <p className="marrow-criterion__status">
         {labels.statusLabel}: <StatusBadge status={criterionStatus(criterion)} />
       </p>
-      <p className="marrow-criterion__rule">
-        {labels.ruleEvidenceKindLabel}:{' '}
-        {criterion.rule
-          ? labelFor(labels, 'evidenceKind', criterion.rule.evidenceKind)
-          : labels.ruleAnyEvidenceKind}
-      </p>
-      {criterion.rule && Object.keys(criterion.rule.params).length > 0 && (
-        <ul className="marrow-criterion__params" aria-label={labels.ruleParamsLabel}>
-          {Object.entries(criterion.rule.params).map(([name, value]) => (
-            <li key={name}>
-              <code>{name}</code>: {String(value)}
-            </li>
-          ))}
-        </ul>
-      )}
+      <div className="marrow-criterion__rule-box">
+        <p className="marrow-criterion__rule">
+          {labels.ruleEvidenceKindLabel}:{' '}
+          {criterion.rule
+            ? labelFor(labels, 'evidenceKind', criterion.rule.evidenceKind)
+            : labels.ruleAnyEvidenceKind}
+        </p>
+        {criterion.rule && Object.keys(criterion.rule.params).length > 0 && (
+          <ul className="marrow-criterion__params" aria-label={labels.ruleParamsLabel}>
+            {Object.entries(criterion.rule.params).map(([name, value]) => (
+              <li key={name}>
+                <code>{name}</code>: {String(value)}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       {typeof criterion.changedBy === 'string' && (
         <p className="marrow-criterion__changed-by">
           {labels.criterionChangedByLabel} {criterion.changedBy}
@@ -297,7 +299,13 @@ function RunPanel({
         </p>
       )}
       {canStart && (
-        <button type="button" className="marrow-button" onClick={() => void start()}>
+        <button
+          type="button"
+          className={
+            job.status === 'draft' ? 'marrow-button marrow-button--primary' : 'marrow-button'
+          }
+          onClick={() => void start()}
+        >
           {labels.startRunButton}
         </button>
       )}

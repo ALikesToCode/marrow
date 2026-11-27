@@ -1,14 +1,36 @@
 /*
- * Plain default styles for @marrow/ui. Import once:
+ * Default styles for @marrow/ui. Import once:
  *   import '@marrow/ui/styles.css';
- * Every colour and size is a custom property. Apps override them on :root or
- * on any ancestor; the defaults use :where() so any app rule wins.
+ *
+ * Every colour, font and size the screens use is a custom property. An app
+ * themes the screens by setting these on :root (or any ancestor) and never
+ * needs a selector into the .marrow-* classes. The defaults sit in :where()
+ * so any app rule wins. Newer tokens default to an older one, so an app that
+ * sets only the first group still gets a consistent look.
+ *
  * Colours only repeat what text already says; text pairs meet WCAG 2.2 AA.
  */
 
 :where(:root) {
+  /* Type */
   --marrow-font: system-ui, -apple-system, 'Segoe UI', sans-serif;
   --marrow-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  /* Screen and section titles. */
+  --marrow-heading-font: var(--marrow-font);
+  --marrow-heading-weight: 650;
+  --marrow-heading-tracking: -0.01em;
+  /* Long text a person reads closely: criterion wording and quoted passages. */
+  --marrow-reading-font: var(--marrow-font);
+  /* Small labels above sections, such as "Evidence" and "Checks". */
+  --marrow-label-font: var(--marrow-font);
+  --marrow-label-size: 0.75rem;
+  --marrow-label-transform: uppercase;
+  --marrow-label-tracking: 0.06em;
+  --marrow-font-size: 1rem;
+  --marrow-line-height: 1.5;
+  --marrow-title-size: 1.75rem;
+
+  /* Colour */
   --marrow-text: #1f2328;
   --marrow-muted: #57606a;
   --marrow-bg: #ffffff;
@@ -17,6 +39,7 @@
   --marrow-control-border: #6e7781;
   --marrow-accent: #0b57d0;
   --marrow-accent-text: #ffffff;
+  --marrow-link: var(--marrow-accent);
   --marrow-danger: #a40e26;
   --marrow-danger-bg: #ffebe9;
   --marrow-success: #116329;
@@ -25,16 +48,41 @@
   --marrow-attention-bg: #fff8c5;
   --marrow-neutral: #424a53;
   --marrow-neutral-bg: #f6f8fa;
+  /* Cards: criteria, claims, panels. */
+  --marrow-card-bg: var(--marrow-bg);
+  --marrow-card-shadow: none;
+  /* Raw data and code blocks. */
+  --marrow-code-bg: var(--marrow-surface);
+  --marrow-code-text: var(--marrow-text);
+  /* A check's reason, under its name. Apps with command output make it a code block. */
+  --marrow-check-reason-font: inherit;
+  --marrow-check-reason-size: 0.9375em;
+  --marrow-check-reason-space: normal;
+  --marrow-check-reason-bg: transparent;
+  --marrow-check-reason-text: inherit;
+  --marrow-check-reason-pad: 0;
+  /* Demo-only controls, such as the acting-as switcher: set apart from the product. */
+  --marrow-demo-bg: var(--marrow-surface);
+  --marrow-demo-border: var(--marrow-control-border);
+
+  /* Shape and rhythm */
   --marrow-radius: 6px;
   --marrow-gap: 1rem;
-  /* Named in the design. 3px at more than 3:1 against white. */
+  --marrow-screen-max: 72rem;
+  /* Named in the design. 3px at more than 3:1 against the page. */
   --focus-ring: 3px solid #0b57d0;
 }
 
 .marrow-ui {
   font-family: var(--marrow-font);
+  font-size: var(--marrow-font-size);
   color: var(--marrow-text);
-  line-height: 1.5;
+  line-height: var(--marrow-line-height);
+}
+
+.marrow-ui a {
+  color: var(--marrow-link);
+  text-underline-offset: 0.15em;
 }
 
 .marrow-ui :focus-visible,
@@ -43,10 +91,23 @@
   outline-offset: 2px;
 }
 
+.marrow-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
 .marrow-screen {
   display: grid;
-  gap: var(--marrow-gap);
-  max-width: 72rem;
+  gap: calc(var(--marrow-gap) * 1.25);
+  max-width: var(--marrow-screen-max);
+  min-width: 0;
 }
 
 .marrow-screen h2,
@@ -56,17 +117,44 @@
 .marrow-screen h6 {
   margin: 0;
   line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
-.marrow-screen h5 {
+.marrow-screen h2 {
+  font-family: var(--marrow-heading-font);
+  font-size: var(--marrow-title-size);
+  font-weight: var(--marrow-heading-weight);
+  letter-spacing: var(--marrow-heading-tracking);
+  line-height: 1.2;
+}
+
+.marrow-screen h3 {
+  font-family: var(--marrow-heading-font);
+  font-size: 1.1875rem;
+  font-weight: var(--marrow-heading-weight);
+  letter-spacing: var(--marrow-heading-tracking);
+}
+
+.marrow-screen h4 {
+  font-size: 1.0625rem;
+}
+
+.marrow-screen h5,
+.marrow-screen h6 {
   font-size: 1rem;
 }
 
-.marrow-screen h6 {
-  font-size: 0.9375rem;
+.marrow-kicker,
+.marrow-claim__section > :is(h3, h4, h5, h6) {
+  margin: 0;
+  font-family: var(--marrow-label-font);
+  font-size: var(--marrow-label-size);
+  font-weight: 700;
+  letter-spacing: var(--marrow-label-tracking);
+  text-transform: var(--marrow-label-transform);
+  color: var(--marrow-muted);
 }
 
-.marrow-kicker,
 .marrow-last-updated,
 .marrow-hint,
 .marrow-verdict__counter,
@@ -78,28 +166,45 @@
 
 .marrow-empty {
   margin: 0;
-  padding: var(--marrow-gap);
+  padding: 0.75rem var(--marrow-gap);
   border: 1px dashed var(--marrow-border);
   border-radius: var(--marrow-radius);
   color: var(--marrow-muted);
+}
+
+.marrow-ui code {
+  font-family: var(--marrow-mono);
+  font-size: 0.875em;
+  overflow-wrap: anywhere;
 }
 
 /* Controls */
 
 .marrow-button {
   font: inherit;
-  padding: 0.4rem 0.9rem;
+  font-weight: 600;
+  min-height: 2.5rem;
+  padding: 0.4rem 1rem;
   border: 1px solid var(--marrow-control-border);
   border-radius: var(--marrow-radius);
-  background: var(--marrow-bg);
+  background: var(--marrow-card-bg);
   color: var(--marrow-text);
   cursor: pointer;
 }
 
-.marrow-button--primary {
+.marrow-button:hover:not(:disabled) {
+  background: var(--marrow-surface);
+}
+
+.marrow-button--primary,
+.marrow-button--primary:hover:not(:disabled) {
   background: var(--marrow-accent);
   border-color: var(--marrow-accent);
   color: var(--marrow-accent-text);
+}
+
+.marrow-button--primary:hover:not(:disabled) {
+  filter: brightness(1.08);
 }
 
 .marrow-button:disabled {
@@ -107,11 +212,12 @@
   opacity: 0.6;
 }
 
-.marrow-button[aria-pressed='true'] {
+/* A pressed choice is filled, an unpressed one outlined: the state is not colour alone. */
+.marrow-button[aria-pressed='true'],
+.marrow-button[aria-pressed='true']:hover {
   background: var(--marrow-text);
   border-color: var(--marrow-text);
   color: var(--marrow-bg);
-  font-weight: 600;
 }
 
 .marrow-field {
@@ -127,15 +233,17 @@
 .marrow-ui select,
 .marrow-ui textarea {
   font: inherit;
-  padding: 0.35rem 0.5rem;
+  min-height: 2.5rem;
+  padding: 0.35rem 0.6rem;
   border: 1px solid var(--marrow-control-border);
   border-radius: var(--marrow-radius);
-  background: var(--marrow-bg);
+  background: var(--marrow-card-bg);
   color: var(--marrow-text);
+  max-width: 100%;
 }
 
 .marrow-ui textarea {
-  min-height: 4.5rem;
+  min-height: 5rem;
   resize: vertical;
 }
 
@@ -144,15 +252,24 @@
 .marrow-badge {
   display: inline-flex;
   align-items: center;
-  gap: 0.35em;
-  padding: 0.05em 0.55em;
+  gap: 0.4em;
+  padding: 0.1em 0.65em;
   border: 1px solid currentColor;
   border-radius: 999px;
+  font-family: var(--marrow-font);
   font-size: 0.875rem;
-  font-weight: 600;
+  font-weight: 650;
+  line-height: 1.45;
+  letter-spacing: 0;
+  text-transform: none;
   white-space: nowrap;
+  vertical-align: middle;
   color: var(--marrow-badge-fg, var(--marrow-neutral));
   background: var(--marrow-badge-bg, var(--marrow-neutral-bg));
+}
+
+.marrow-badge__icon {
+  font-weight: 700;
 }
 
 .marrow-badge--accepted,
@@ -223,21 +340,26 @@
   flex: 1 1 20rem;
 }
 
-/* Acting-as bar */
+/* Acting-as bar: a demo control, drawn apart from the product with a dashed edge. */
 
 .marrow-acting-as {
-  display: grid;
-  gap: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  min-width: 0;
   margin: 0;
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--marrow-border);
+  padding: 0.375rem 0.75rem;
+  border: 1px dashed var(--marrow-demo-border);
   border-radius: var(--marrow-radius);
-  background: var(--marrow-surface);
+  background: var(--marrow-demo-bg);
+  font-size: 0.875rem;
 }
 
 .marrow-acting-as legend {
-  padding: 0 0.25rem;
-  font-weight: 600;
+  float: left;
+  padding: 0;
+  font-weight: 700;
 }
 
 .marrow-acting-as__current,
@@ -247,38 +369,94 @@
 
 .marrow-acting-as__note {
   color: var(--marrow-muted);
-  font-size: 0.875rem;
 }
 
 .marrow-acting-as__fields {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.75rem;
+  gap: 0.5rem 1rem;
+}
+
+.marrow-acting-as .marrow-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+}
+
+.marrow-acting-as input[type='text'],
+.marrow-acting-as select {
+  min-height: 2rem;
+  padding-block: 0.1rem;
+}
+
+.marrow-acting-as input[type='text'] {
+  width: 11rem;
 }
 
 /* Job list */
 
 .marrow-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--marrow-border);
+  border-radius: var(--marrow-radius);
+  background: var(--marrow-card-bg);
+  box-shadow: var(--marrow-card-shadow);
 }
 
 .marrow-table th,
 .marrow-table td {
-  padding: 0.5rem 0.75rem;
+  padding: 0.75rem 1rem;
   border-bottom: 1px solid var(--marrow-border);
   text-align: left;
-  vertical-align: top;
+  vertical-align: middle;
 }
 
-.marrow-table th {
-  font-size: 0.875rem;
+.marrow-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.marrow-table thead th {
+  font-family: var(--marrow-label-font);
+  font-size: var(--marrow-label-size);
+  letter-spacing: var(--marrow-label-tracking);
+  text-transform: var(--marrow-label-transform);
   color: var(--marrow-muted);
+  background: var(--marrow-surface);
+}
+
+.marrow-table thead th:first-child {
+  border-top-left-radius: var(--marrow-radius);
+}
+
+.marrow-table thead th:last-child {
+  border-top-right-radius: var(--marrow-radius);
+}
+
+.marrow-table td:first-child code {
+  color: var(--marrow-muted);
+  white-space: nowrap;
+}
+
+.marrow-table td a {
+  font-family: var(--marrow-heading-font);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+}
+
+.marrow-table td a:hover {
+  text-decoration-color: currentColor;
 }
 
 .marrow-sort {
   font: inherit;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  min-height: 1.5rem;
   padding: 0;
   border: 0;
   background: none;
@@ -286,19 +464,38 @@
   cursor: pointer;
 }
 
-.marrow-ui code {
-  font-family: var(--marrow-mono);
-  font-size: 0.875em;
+/* On a narrow screen the id column gives its room to the title; each job's page shows its id.
+   A row that could not be read keeps it, as the id is all it has. */
+@media (max-width: 40rem) {
+  .marrow-table:not(:has(tr[data-status='unreadable'])) :is(th, td):first-child {
+    display: none;
+  }
+
+  .marrow-table th,
+  .marrow-table td {
+    padding: 0.625rem 0.75rem;
+  }
+
+  .marrow-table .marrow-badge {
+    white-space: normal;
+  }
 }
 
 /* Key and value lists */
 
-.marrow-meta,
-.marrow-fields {
+.marrow-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem 1.5rem;
   margin: 0;
+}
+
+.marrow-meta > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.4rem;
+  min-width: 0;
 }
 
 .marrow-meta dt,
@@ -310,16 +507,94 @@
 .marrow-meta dd,
 .marrow-fields dd {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.marrow-fields {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.marrow-fields > div {
+  display: grid;
+  grid-template-columns: minmax(7rem, 11rem) minmax(0, 1fr);
+  gap: 0.75rem;
+  align-items: baseline;
+}
+
+.marrow-fields dd {
+  font-family: var(--marrow-field-font, inherit);
+  font-size: var(--marrow-field-size, 1em);
+}
+
+@media (max-width: 40rem) {
+  .marrow-fields > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
 }
 
 /* Job detail */
 
-.marrow-job-detail__header,
-.marrow-job-detail__body,
+.marrow-job-detail__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 1rem;
+}
+
+.marrow-job-detail__header > .marrow-kicker,
+.marrow-job-detail__header > h2,
+.marrow-job-detail__header > .marrow-acting-as {
+  flex-basis: 100%;
+}
+
+.marrow-job-detail__header > .marrow-acting-as {
+  margin-top: 0.25rem;
+}
+
+.marrow-job-detail__body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--marrow-gap);
+}
+
+/* Wide screens: the spec and the agent run side by side. */
+@media (min-width: 60rem) {
+  .marrow-job-detail__body {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+
+  .marrow-job-detail__body > * {
+    grid-column: 1 / -1;
+  }
+
+  .marrow-job-detail__body > .marrow-job-detail__spec {
+    grid-column: 1;
+  }
+
+  .marrow-job-detail__body > .marrow-job-detail__spec + .marrow-run {
+    grid-column: 2;
+  }
+}
+
 .marrow-job-detail__section,
 .marrow-run {
   display: grid;
+  align-content: start;
   gap: 0.75rem;
+  min-width: 0;
+}
+
+.marrow-job-detail__spec,
+.marrow-run {
+  padding: 1rem 1.125rem;
+  border: 1px solid var(--marrow-border);
+  border-radius: var(--marrow-radius);
+  background: var(--marrow-card-bg);
+  box-shadow: var(--marrow-card-shadow);
 }
 
 .marrow-job-detail__status,
@@ -330,6 +605,7 @@
 
 .marrow-run__error {
   color: var(--marrow-danger);
+  overflow-wrap: anywhere;
 }
 
 .marrow-run__status:empty,
@@ -340,6 +616,8 @@
 .marrow-run > .marrow-button {
   justify-self: start;
 }
+
+/* Criteria */
 
 .marrow-criteria,
 .marrow-claims,
@@ -354,35 +632,109 @@
 
 .marrow-criterion {
   display: grid;
-  gap: 0.75rem;
-  padding: var(--marrow-gap);
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.75rem 1rem;
+  padding: 1rem 1.125rem 1.125rem;
   border: 1px solid var(--marrow-border);
   border-radius: var(--marrow-radius);
+  background: var(--marrow-card-bg);
+  box-shadow: var(--marrow-card-shadow);
+  scroll-margin-top: 1rem;
+}
+
+.marrow-criterion > :not(.marrow-criterion__wording, .marrow-criterion__status) {
+  grid-column: 1 / -1;
+}
+
+.marrow-criterion__wording,
+.marrow-queue__claim > .marrow-criterion__wording {
+  font-family: var(--marrow-reading-font);
+  font-size: 1.125rem;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.marrow-criterion__status {
+  font-size: 0.875rem;
+  color: var(--marrow-muted);
+  white-space: nowrap;
+}
+
+@media (max-width: 40rem) {
+  .marrow-criterion {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0.875rem;
+  }
+
+  .marrow-criterion__status {
+    white-space: normal;
+  }
+}
+
+/* The rule a criterion takes: the evidence kind and its parameters. */
+.marrow-criterion__rule-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.375rem 1rem;
+  padding: 0.5rem 0.75rem;
+  border-left: 3px solid var(--marrow-control-border);
+  border-radius: 0 var(--marrow-radius) var(--marrow-radius) 0;
+  background: var(--marrow-surface);
+  font-size: 0.9375rem;
+}
+
+.marrow-criterion__rule {
+  margin: 0;
+  font-weight: 600;
+}
+
+.marrow-criterion__params {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.marrow-criterion__params code {
+  color: var(--marrow-muted);
+}
+
+.marrow-criterion__changed-by {
+  margin: 0;
+  color: var(--marrow-muted);
+  font-size: 0.875rem;
 }
 
 /* Claim row */
 
 .marrow-claim {
+  --marrow-claim-edge: var(--marrow-border);
   display: grid;
-  gap: 0.75rem;
-  padding: 0.75rem 1rem;
+  gap: 0.875rem;
+  min-width: 0;
+  padding: 0.875rem 1rem 1rem;
   border: 1px solid var(--marrow-border);
-  border-left: 4px solid var(--marrow-border);
+  border-left: 4px solid var(--marrow-claim-edge);
   border-radius: var(--marrow-radius);
-  background: var(--marrow-bg);
+  background: var(--marrow-card-bg);
+  scroll-margin-top: 1rem;
 }
 
 .marrow-claim[data-status='accepted'] {
-  border-left-color: var(--marrow-success);
+  --marrow-claim-edge: var(--marrow-success);
 }
 
 .marrow-claim[data-status='rejected_by_check'],
 .marrow-claim[data-status='returned'] {
-  border-left-color: var(--marrow-danger);
+  --marrow-claim-edge: var(--marrow-danger);
 }
 
 .marrow-claim[data-status='awaiting_review'] {
-  border-left-color: var(--marrow-attention);
+  --marrow-claim-edge: var(--marrow-attention);
 }
 
 .marrow-claim[data-status='retired'] {
@@ -397,9 +749,19 @@
   gap: 0.5rem 0.75rem;
 }
 
+.marrow-claim__title {
+  font-family: var(--marrow-font);
+}
+
+.marrow-claim > .marrow-meta {
+  font-size: 0.875rem;
+  margin-top: -0.375rem;
+}
+
 .marrow-claim__section {
   display: grid;
-  gap: 0.35rem;
+  gap: 0.5rem;
+  min-width: 0;
 }
 
 .marrow-claim__retired p {
@@ -410,6 +772,7 @@
   margin: 0.25rem 0 0;
   padding-left: 0.75rem;
   border-left: 3px solid var(--marrow-border);
+  font-family: var(--marrow-reading-font);
 }
 
 .marrow-claim__reason {
@@ -418,14 +781,16 @@
 
 .marrow-evidence {
   display: grid;
-  gap: 0.35rem;
+  gap: 0.5rem;
+  min-width: 0;
 }
 
 .marrow-evidence__raw {
   margin: 0;
-  padding: 0.5rem 0.75rem;
+  padding: 0.625rem 0.75rem;
   border-radius: var(--marrow-radius);
-  background: var(--marrow-surface);
+  background: var(--marrow-code-bg);
+  color: var(--marrow-code-text);
   font-family: var(--marrow-mono);
   font-size: 0.875rem;
   white-space: pre-wrap;
@@ -438,23 +803,58 @@
   color: var(--marrow-muted);
 }
 
+/* Check results: each reads as a finding, a failed one set apart by its mark, word and edge. */
+
 .marrow-checks {
   display: grid;
-  gap: 0.25rem;
+  gap: 0.375rem;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+.marrow-check {
+  position: relative;
+  min-width: 0;
+  padding: 0.375rem 0.625rem 0.375rem 2.125rem;
+  border-left: 3px solid transparent;
+  border-radius: 0 var(--marrow-radius) var(--marrow-radius) 0;
+}
+
 .marrow-check__icon {
-  display: inline-block;
+  position: absolute;
+  left: 0.5rem;
+  top: 0.375rem;
   width: 1.25em;
   font-weight: 700;
   text-align: center;
 }
 
-.marrow-check--passed .marrow-check__icon {
+.marrow-check__name {
+  font-weight: 600;
+}
+
+.marrow-check__reason {
+  display: block;
+  margin-top: 0.25rem;
+  padding: var(--marrow-check-reason-pad);
+  border-radius: var(--marrow-radius);
+  background: var(--marrow-check-reason-bg);
+  color: var(--marrow-check-reason-text);
+  font-family: var(--marrow-check-reason-font);
+  font-size: var(--marrow-check-reason-size);
+  white-space: var(--marrow-check-reason-space);
+  overflow-wrap: anywhere;
+}
+
+.marrow-check--passed .marrow-check__icon,
+.marrow-check--passed .marrow-check__result {
   color: var(--marrow-success);
+}
+
+.marrow-check--failed {
+  border-left-color: var(--marrow-danger);
+  background: var(--marrow-danger-bg);
 }
 
 .marrow-check--failed .marrow-check__icon,
@@ -479,25 +879,37 @@
   color: var(--marrow-attention);
 }
 
-/* Verdict form */
+/* Verdict form: the decision the person makes, in a panel of its own. */
 
 .marrow-verdict__fieldset {
   display: grid;
   gap: 0.75rem;
+  min-width: 0;
   margin: 0;
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--marrow-control-border);
+  padding: 0.75rem 1rem 1rem;
+  border: 1px solid var(--marrow-attention);
   border-radius: var(--marrow-radius);
+  background: var(--marrow-surface);
 }
 
 .marrow-verdict__fieldset legend {
-  padding: 0 0.25rem;
-  font-weight: 600;
+  padding: 0 0.375rem;
+  font-weight: 700;
 }
 
 .marrow-verdict__choices {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
+}
+
+.marrow-verdict__choice {
+  min-width: 6.5rem;
+}
+
+.marrow-verdict__reason textarea {
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .marrow-verdict__fieldset > .marrow-button--primary {
@@ -516,17 +928,33 @@
 
 /* Review queue */
 
+.marrow-review-queue > h2:focus {
+  outline: none;
+}
+
+.marrow-review-queue > h2:focus-visible {
+  outline: var(--focus-ring);
+}
+
 .marrow-queue__job > section {
   display: grid;
-  gap: 0.75rem;
-  padding: var(--marrow-gap);
+  gap: 1rem;
+  padding: 1rem 1.125rem 1.125rem;
   border: 1px solid var(--marrow-border);
   border-radius: var(--marrow-radius);
+  background: var(--marrow-card-bg);
+  box-shadow: var(--marrow-card-shadow);
 }
 
 .marrow-queue__header {
-  display: grid;
-  gap: 0.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+}
+
+.marrow-queue__header > h3 {
+  flex-basis: 100%;
 }
 
 .marrow-queue__meta,
@@ -535,11 +963,40 @@
   margin: 0;
 }
 
+.marrow-queue__meta {
+  color: var(--marrow-muted);
+  font-size: 0.875rem;
+}
+
 .marrow-queue__count {
-  font-weight: 600;
+  font-family: var(--marrow-label-font);
+  font-size: var(--marrow-label-size);
+  font-weight: 700;
+  letter-spacing: var(--marrow-label-tracking);
+  text-transform: var(--marrow-label-transform);
+  color: var(--marrow-attention);
 }
 
 .marrow-queue__claim {
   display: grid;
-  gap: 0.5rem;
+  gap: 0.625rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--marrow-border);
+}
+
+.marrow-queue__link {
+  font-size: 0.9375rem;
+}
+
+@media (max-width: 40rem) {
+  .marrow-claim,
+  .marrow-queue__job > section,
+  .marrow-job-detail__spec,
+  .marrow-run {
+    padding-inline: 0.75rem;
+  }
+
+  .marrow-check {
+    padding-right: 0.5rem;
+  }
 }

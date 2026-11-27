@@ -74,7 +74,7 @@ export function VerdictForm({ onSubmit }: VerdictFormProps) {
         <div className="marrow-verdict__choices">
           <button
             type="button"
-            className="marrow-button marrow-verdict__choice"
+            className="marrow-button marrow-verdict__choice marrow-verdict__choice--accept"
             aria-pressed={decision === 'accept'}
             onClick={() => setDecision('accept')}
           >
@@ -82,7 +82,7 @@ export function VerdictForm({ onSubmit }: VerdictFormProps) {
           </button>
           <button
             type="button"
-            className="marrow-button marrow-verdict__choice"
+            className="marrow-button marrow-verdict__choice marrow-verdict__choice--return"
             aria-pressed={decision === 'return'}
             onClick={() => setDecision('return')}
           >
