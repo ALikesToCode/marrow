@@ -4,8 +4,8 @@ A desk where a programme officer vets deliverables, such as training modules, mo
 visit summaries, against a checklist. It is the first of two apps built on the Marrow skeleton.
 
 An agent reads each deliverable and claims each checklist item, quoting the deliverable as
-evidence. The server then checks every claim. A claim is turned away when its quote is not in the
-document, when its figures do not add up to the stated total, or when its date is after the due
+evidence. The server then checks every claim. It turns a claim away when the quote is not in the
+document, when the figures do not add up to the stated total, or when the date is after the due
 date. The checks can only turn a claim away; they never accept one. The officer reads each claim
 that is left and accepts it or returns it with a reason. A deliverable is signed off only when the
 officer has accepted a claim for every item.
@@ -15,7 +15,7 @@ See [`sample/README.md`](sample/README.md).
 
 ## Run it locally
 
-Needs Node 22.5 or later (for `node:sqlite`) and pnpm. From the repository root:
+It needs pnpm and Node 22.5 or later, which has `node:sqlite`. From the repository root:
 
 ```sh
 pnpm install
@@ -24,7 +24,7 @@ pnpm --filter @marrow/vetting-desk dev
 
 Then open <http://127.0.0.1:5741>. The command starts two servers, both on 127.0.0.1 only:
 
-- the API on Node at port 8741, stored in `data/vetting-desk.sqlite` (gitignored);
+- the API on Node at port 8741, which stores its data in `data/vetting-desk.sqlite`, a gitignored file;
 - the Vite dev server at port 5741, which proxies `/api` to the API.
 
 Set `VETTING_DESK_API_PORT`, `VETTING_DESK_WEB_PORT` or `VETTING_DESK_DB` to change them.
@@ -32,14 +32,14 @@ Ctrl+C stops both.
 
 ### The demo
 
-1. Open the October report and press **Run the agent**. Two claims are turned away: the district
+1. Open the October report and press **Run the agent**. The checks turn two claims away. The district
    figures add up to 355, not the stated 365, and a quoted sentence about spending is not in the
    report. Three claims wait for the officer.
-2. Accept the honest claims. Return "Each issue listed has a dated action" with a reason: the
-   second issue has no dated action.
+2. Accept the honest claims. Return "Each issue listed has a dated action", giving the reason that
+   the second issue has no dated action.
 3. Switch **Act as** to the agent and try to accept a claim. The server refuses.
-4. Module 3 starts with one earlier attempt already turned away (it misquotes the field trial).
-   Running the agent again claims every item, and accepting them all signs it off.
+4. Module 3 starts with one earlier attempt that a check already turned away, because it misquotes
+   the field trial. Running the agent again claims every item, and accepting them all signs it off.
 5. **Reset the demo** puts the three deliverables back as they were.
 
 The visit summary has one item, "the recommendations follow from what was observed", that the
@@ -107,10 +107,10 @@ After changing anything in `sample/`, run `pnpm --filter @marrow/vetting-desk sa
 
 `wrangler.jsonc` configures the hosted build:
 
-- `src/worker.ts` is the Worker. It serves `dist/` (the Vite build) as static assets, and the API
+- `src/worker.ts` is the Worker. It serves the Vite build in `dist/` as static assets, and the API
   under `/api` on Cloudflare D1. Only `/api/*` runs the Worker first; other unknown paths fall
   back to `index.html`.
-- D1 is bound as `DB`. The `database_id` is a placeholder until a database is created.
+- The D1 binding is `DB`. Its `database_id` is a placeholder until someone creates the database.
 - `DEMO_MODE` is `"true"`, which turns on `POST /api/reset`.
 
 Check it locally, with no Cloudflare account:
@@ -122,4 +122,4 @@ pnpm --filter @marrow/vetting-desk worker:dev       # web build, then wrangler d
 
 To deploy later: `pnpm exec wrangler d1 create marrow-vetting-desk`, put the id it prints into
 `wrangler.jsonc`, then `pnpm --filter @marrow/vetting-desk build` and `pnpm exec wrangler deploy`
-from this folder. The tables are created on first use.
+from this folder. The adapter creates its tables on first use.
