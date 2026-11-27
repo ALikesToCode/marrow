@@ -157,13 +157,13 @@ Implementation of the Marrow skeleton across three packages: `@marrow/core` (pur
   - [x] 16.1 — Write `D1Adapter` class with all four methods; use `db.batch` in `appendBatch`
   - _Requirements: 11_
 
-- [ ] 17. Server — ids, identity, and check-runner
+- [x] 17. Server — ids, identity, and check-runner
   - **Files:** `skeleton/server/src/ids.ts`, `skeleton/server/src/identity.ts`, `skeleton/server/src/check-runner.ts`, `skeleton/server/test/check-runner.test.ts`
   - `ids.ts`: `newId()` using `crypto.randomUUID()` and `nowIso()` using `new Date().toISOString()`. `identity.ts`: `makeHeaderIdentityProvider(defaultIdentity, defaultRole)` reading `X-Acting-Identity` / `X-Acting-Role` headers; re-exports `makeStaticIdentityProvider` from core. `check-runner.ts`: `runChecks(checks: Check[], evidence, snapshot)` — iterates, calls `check.run(evidence, snapshot)`, catches throws, produces `CheckResult[]` using `check.name`.
-  - [~] 17.1 — Write `ids.ts`: `newId()` and `nowIso()`
-  - [~] 17.2 — Write `identity.ts`: `makeHeaderIdentityProvider`; re-export `makeStaticIdentityProvider`
-  - [~] 17.3 — Write `check-runner.ts` using `Check` objects (not bare functions); name comes from `check.name`
-  - [~] 17.4 — Write `check-runner.test.ts`: sync pass, sync fail, async pass, async fail, throwing check
+  - [x] 17.1 — Write `ids.ts`: `newId()` and `nowIso()`
+  - [x] 17.2 — Write `identity.ts`: `makeHeaderIdentityProvider`; re-export `makeStaticIdentityProvider`
+  - [x] 17.3 — Write `check-runner.ts` using `Check` objects (not bare functions); name comes from `check.name`
+  - [x] 17.4 — Write `check-runner.test.ts`: sync pass, sync fail, async pass, async fail, throwing check
   - _Requirements: 19, 8, 3_
 
 - [ ] 18. Server — seed loader and start-up validation
