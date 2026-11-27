@@ -27,8 +27,15 @@ A claim names a criterion and one kind of evidence. The checks for that kind run
 | `files-changed` | `claimed-files-match-diff` | the agent's list of changed files differs from the change                      |
 
 "The change" is every file that differs from the task's base commit: commits since the base
-(`git diff --name-only <base>...HEAD`), uncommitted changes, and new untracked files. Without a base
-commit, the change is the uncommitted and untracked files only.
+(`git diff --name-only <base>...HEAD`), uncommitted changes, and new untracked files.
+
+The base is pinned when the task is written. Whatever branch, tag or commit the developer names is
+resolved once, then, and the task stores the full commit hash. With no base named, the base is the
+repository's HEAD at that moment, so the change is what the agent does after the task was written.
+Moving a tag or branch later changes nothing. The repository must be the top folder of a git
+repository (the folder that holds `.git`); a subfolder is refused when the task is written. Git
+runs there with the system and global config, replace refs, `core.fsmonitor` and hooks switched
+off, and the server's own `GIT_*` variables are not passed on to any command.
 
 The agent may attach the exit code and output it saw, and a note. The developer sees them, but the
 checks never use them. They run the command from the task instead.
@@ -110,9 +117,11 @@ To run the API alone: `pnpm --filter @marrow/done-checker server` (add `--demo` 
 
 ### Your own tasks
 
-Acting as the developer, open "Write a task". Give the repository's full path on this machine, an
-optional base commit, the test and build commands, the files the change must touch, and the done
-criteria, one per line. Only the developer role can write a task. The form appears only in the
+Acting as the developer, open "Write a task". Give the full path of the repository's top folder on
+this machine, an optional base commit, the test and build commands, the files the change must
+touch, and the done criteria, one per line. Saving the task stores the base as a full commit hash,
+or the repository's current HEAD when you name none; a base or repository that cannot be resolved
+is refused with the reason. Only the developer role can write a task. The form appears only in the
 local version, since the hosted demo cannot run a new task's commands; the hosted API refuses new
 tasks and criterion changes too.
 
@@ -266,6 +275,10 @@ the changes and the claims. There are no real projects, people or personal data.
 - `sample/recorded-results.json`: real runs of the local executor on the sample repositories.
   Paths are shortened: `/sample-repos` stands for the temporary folder and `~` for the home folder.
 
+The sample repositories are built the same way every time (fixed author, dates and hash format), so
+their base commit always has the same hash, and `sample/tasks.json` stores that hash as each task's
+base. A build that makes a different base commit stops with an error that gives the new hash.
+
 ```sh
 pnpm --filter @marrow/done-checker sample   # build the sample repositories and print their paths
 pnpm --filter @marrow/done-checker record   # re-run every sample command and rewrite the recordings
@@ -284,6 +297,8 @@ pnpm --filter @marrow/done-checker build       # Vite build of the screens
 The tests cover:
 
 - each check, with a fake executor and with real temporary git repositories;
+- pinning the base when a task is written, and moving the base tag afterwards
+  (`test/agent-tricks.test.ts`);
 - the local and recorded executors (timeouts, output caps, missing recordings);
 - one end-to-end run through the real server for each sample task, live and recorded;
 - the rule that the agent cannot record a verdict, whatever role it sends;
@@ -300,6 +315,7 @@ The tests cover:
 | `src/executor.ts`            | The `CommandExecutor` interface and limits.                        |
 | `src/local-executor.ts`      | Runs commands with `child_process`, a timeout and an output cap.   |
 | `src/recorded-executor.ts`   | Replays recorded results for the hosted demo.                      |
+| `src/git.ts`                 | The hardened git settings, and pinning a task's base to a hash.    |
 | `src/changed-files.ts`       | Reads the change with git.                                         |
 | `src/api.ts`                 | The marrow server plus the agent and developer guards, under `/api`. |
 | `src/local-guard.ts`         | Refuses requests not addressed to the app's own local ports.         |

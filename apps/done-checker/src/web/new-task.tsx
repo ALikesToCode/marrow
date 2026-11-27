@@ -19,8 +19,17 @@ interface Field {
 
 const FIELDS: Field[] = [
   { name: 'change', label: 'What to change', hint: 'What the agent must do, in a sentence or two.', required: true, multiline: true },
-  { name: 'repository', label: 'Repository folder', hint: 'The full path of the repository on this machine. The commands run here.', required: true },
-  { name: 'baseRef', label: 'Base commit (optional)', hint: 'A branch, tag or commit. Commits after it count as the change, with uncommitted and new files.' },
+  {
+    name: 'repository',
+    label: 'Repository folder',
+    hint: "The full path of the repository's top folder (the one that holds .git) on this machine. The commands run here.",
+    required: true,
+  },
+  {
+    name: 'baseRef',
+    label: 'Base commit (optional)',
+    hint: "A branch, tag or commit. Saving stores its commit hash, so it cannot move later. Left empty, the base is the repository's HEAD now. Commits after it count as the change, with uncommitted and new files.",
+  },
   { name: 'testCommand', label: 'Test command (optional)', hint: 'Run by the checks for a "tests pass" claim, for example: pnpm test' },
   { name: 'buildCommand', label: 'Build command (optional)', hint: 'Run by the checks for a "build passes" claim.' },
   { name: 'expectedFiles', label: 'Files the change must touch (optional)', hint: 'Paths relative to the repository, separated by commas or new lines.', multiline: true },

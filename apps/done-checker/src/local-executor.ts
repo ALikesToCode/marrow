@@ -45,7 +45,7 @@ export class LocalExecutor implements CommandExecutor {
         const options = {
           cwd: request.cwd,
           detached: true,
-          env: commandEnv(),
+          env: commandEnv(request.env),
           stdio: ['ignore', 'pipe', 'pipe'] as ['ignore', 'pipe', 'pipe'],
         };
         child =
@@ -121,13 +121,20 @@ function notRun(error: string, started: number): CommandResult {
   };
 }
 
-/** The server's environment, with colour turned off so output tails stay readable. */
-function commandEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, NO_COLOR: '1' };
+/**
+ * The server's environment, with colour turned off so output tails stay readable, and without any
+ * inherited GIT_* variable (GIT_DIR, say, would point every git command at another repository).
+ * Then the request's own variables.
+ */
+function commandEnv(extra: Readonly<Record<string, string>> | undefined): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { NO_COLOR: '1' };
+  for (const [name, value] of Object.entries(process.env)) {
+    if (!name.startsWith('GIT_') && name !== 'NO_COLOR') env[name] = value;
+  }
   // A command started from inside a node:test run would otherwise report to that run.
   delete env['NODE_TEST_CONTEXT'];
   delete env['FORCE_COLOR'];
-  return env;
+  return { ...env, ...extra };
 }
 
 function stopGroup(child: ChildProcess): void {

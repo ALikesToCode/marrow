@@ -14,6 +14,11 @@ export interface CommandRequest {
   timeoutMs: number;
   /** Output beyond this many bytes is dropped from the start; the end is kept. */
   maxOutputBytes: number;
+  /**
+   * Extra environment variables, set after the local executor has dropped every inherited `GIT_*`
+   * variable. The git commands use them to switch off what a repository's own settings can run.
+   */
+  env?: Readonly<Record<string, string>>;
 }
 
 export type ResultSource =

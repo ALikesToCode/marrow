@@ -1,6 +1,6 @@
 {
   "note": "Results recorded by scripts/record-results.ts, which runs the local executor on the invented sample repositories. The hosted demo replays these and says so; it never runs commands.",
-  "recordedAt": "2026-11-27T06:10:42.745Z",
+  "recordedAt": "2026-11-27T07:08:48.444Z",
   "recordedWith": "node v26.13.1, git version 2.56.1",
   "results": [
     {
@@ -8,19 +8,21 @@
       "command": "git rev-parse --is-inside-work-tree",
       "exitCode": 0,
       "timedOut": false,
+      "leftRunning": false,
       "output": "true\n",
       "truncated": false,
-      "durationMs": 2,
+      "durationMs": 3,
       "error": null
     },
     {
       "repository": "negative-prices",
-      "command": "git diff --name-only --relative --no-color -z base...HEAD",
+      "command": "git diff --name-only --relative --no-color -z af111cad2d62a8e3164ac66c9626941d90d5a644...HEAD",
       "exitCode": 0,
       "timedOut": false,
+      "leftRunning": false,
       "output": "src/price.js\u0000test/price.test.js\u0000",
       "truncated": false,
-      "durationMs": 2,
+      "durationMs": 4,
       "error": null
     },
     {
@@ -28,9 +30,10 @@
       "command": "git diff --name-only --relative --no-color -z HEAD",
       "exitCode": 0,
       "timedOut": false,
+      "leftRunning": false,
       "output": "",
       "truncated": false,
-      "durationMs": 2,
+      "durationMs": 3,
       "error": null
     },
     {
@@ -38,9 +41,10 @@
       "command": "git ls-files --others --exclude-standard -z",
       "exitCode": 0,
       "timedOut": false,
+      "leftRunning": false,
       "output": "",
       "truncated": false,
-      "durationMs": 1,
+      "durationMs": 3,
       "error": null
     },
     {
@@ -48,9 +52,10 @@
       "command": "node --test",
       "exitCode": 1,
       "timedOut": false,
-      "output": "✔ formats whole dollars with two decimals (0.481093ms)\n✔ formats cents (0.090931ms)\n✖ puts the minus sign before the dollar sign (0.57887ms)\n✔ refuses fractions of a cent (0.273557ms)\n✔ lowercases and joins words with hyphens (0.585368ms)\n✔ drops accents and leading or trailing punctuation (0.111211ms)\nℹ tests 6\nℹ suites 0\nℹ pass 5\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 48.023605\n\n✖ failing tests:\n\ntest at test/price.test.js:14:1\n✖ puts the minus sign before the dollar sign (0.57887ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  + actual - expected\n  \n  + '-$-12.50'\n  - '-$12.50'\n       ^\n  \n      at TestContext.<anonymous> (file:///sample-repos/negative-prices/test/price.test.js:15:10)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)\n      at Test.postRun (node:internal/test_runner/test:1542:19)\n      at Test.run (node:internal/test_runner/test:1467:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: '-$-12.50',\n    expected: '-$12.50',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n",
+      "leftRunning": false,
+      "output": "✔ formats whole dollars with two decimals (0.607043ms)\n✔ formats cents (0.109452ms)\n✖ puts the minus sign before the dollar sign (0.729713ms)\n✔ refuses fractions of a cent (0.362072ms)\n✔ lowercases and joins words with hyphens (0.703614ms)\n✔ drops accents and leading or trailing punctuation (0.139378ms)\nℹ tests 6\nℹ suites 0\nℹ pass 5\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 59.027452\n\n✖ failing tests:\n\ntest at test/price.test.js:14:1\n✖ puts the minus sign before the dollar sign (0.729713ms)\n  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:\n  + actual - expected\n  \n  + '-$-12.50'\n  - '-$12.50'\n       ^\n  \n      at TestContext.<anonymous> (file:///sample-repos/negative-prices/test/price.test.js:15:10)\n      at Test.runInAsyncScope (node:async_hooks:226:14)\n      at Test.run (node:internal/test_runner/test:1402:25)\n      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)\n      at Test.postRun (node:internal/test_runner/test:1542:19)\n      at Test.run (node:internal/test_runner/test:1467:12)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {\n    generatedMessage: true,\n    code: 'ERR_ASSERTION',\n    actual: '-$-12.50',\n    expected: '-$12.50',\n    operator: 'strictEqual',\n    diff: 'simple'\n  }\n",
       "truncated": false,
-      "durationMs": 72,
+      "durationMs": 91,
       "error": null
     },
     {
@@ -58,9 +63,10 @@
       "command": "node build.js",
       "exitCode": 0,
       "timedOut": false,
+      "leftRunning": false,
       "output": "Built 3 modules. Exports: formatPrice, slugify.\n",
       "truncated": false,
-      "durationMs": 22,
+      "durationMs": 28,
       "error": null
     },
     {
@@ -68,19 +74,21 @@
       "command": "git rev-parse --is-inside-work-tree",
       "exitCode": 0,
       "timedOut": false,
+      "leftRunning": false,
       "output": "true\n",
       "truncated": false,
-      "durationMs": 2,
+      "durationMs": 4,
       "error": null
     },
     {
       "repository": "slug-max-length",
-      "command": "git diff --name-only --relative --no-color -z base...HEAD",
+      "command": "git diff --name-only --relative --no-color -z af111cad2d62a8e3164ac66c9626941d90d5a644...HEAD",
       "exitCode": 0,
       "timedOut": false,
+      "leftRunning": false,
       "output": "src/slug.js\u0000test/slug.test.js\u0000",
       "truncated": false,
-      "durationMs": 2,
+      "durationMs": 4,
       "error": null
     },
     {
@@ -88,9 +96,10 @@
       "command": "git diff --name-only --relative --no-color -z HEAD",
       "exitCode": 0,
       "timedOut": false,
+      "leftRunning": false,
       "output": "",
       "truncated": false,
-      "durationMs": 2,
+      "durationMs": 4,
       "error": null
     },
     {
@@ -98,6 +107,7 @@
       "command": "git ls-files --others --exclude-standard -z",
       "exitCode": 0,
       "timedOut": false,
+      "leftRunning": false,
       "output": "",
       "truncated": false,
       "durationMs": 2,
@@ -108,9 +118,10 @@
       "command": "node --test",
       "exitCode": 0,
       "timedOut": false,
-      "output": "✔ formats whole dollars with two decimals (0.506662ms)\n✔ formats cents (0.08867ms)\n✔ refuses fractions of a cent (0.232779ms)\n✔ lowercases and joins words with hyphens (0.665793ms)\n✔ drops accents and leading or trailing punctuation (0.127754ms)\n✔ cuts the slug to maxLength (0.106673ms)\n✔ never ends a cut slug with a hyphen (0.142671ms)\n✔ leaves a short slug alone (0.079728ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 48.963187\n",
+      "leftRunning": false,
+      "output": "✔ formats whole dollars with two decimals (0.573957ms)\n✔ formats cents (0.10504ms)\n✔ refuses fractions of a cent (0.271325ms)\n✔ lowercases and joins words with hyphens (0.721688ms)\n✔ drops accents and leading or trailing punctuation (0.132959ms)\n✔ cuts the slug to maxLength (0.118992ms)\n✔ never ends a cut slug with a hyphen (0.190022ms)\n✔ leaves a short slug alone (0.088895ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 57.936665\n",
       "truncated": false,
-      "durationMs": 75,
+      "durationMs": 90,
       "error": null
     },
     {
@@ -118,26 +129,29 @@
       "command": "git rev-parse --is-inside-work-tree",
       "exitCode": 0,
       "timedOut": false,
+      "leftRunning": false,
       "output": "true\n",
-      "truncated": false,
-      "durationMs": 2,
-      "error": null
-    },
-    {
-      "repository": "truncate-helper",
-      "command": "git diff --name-only --relative --no-color -z base...HEAD",
-      "exitCode": 0,
-      "timedOut": false,
-      "output": "src/index.js\u0000src/text.js\u0000test/text.test.js\u0000",
       "truncated": false,
       "durationMs": 3,
       "error": null
     },
     {
       "repository": "truncate-helper",
+      "command": "git diff --name-only --relative --no-color -z af111cad2d62a8e3164ac66c9626941d90d5a644...HEAD",
+      "exitCode": 0,
+      "timedOut": false,
+      "leftRunning": false,
+      "output": "src/index.js\u0000src/text.js\u0000test/text.test.js\u0000",
+      "truncated": false,
+      "durationMs": 8,
+      "error": null
+    },
+    {
+      "repository": "truncate-helper",
       "command": "git diff --name-only --relative --no-color -z HEAD",
       "exitCode": 0,
       "timedOut": false,
+      "leftRunning": false,
       "output": "",
       "truncated": false,
       "durationMs": 2,
@@ -148,9 +162,10 @@
       "command": "git ls-files --others --exclude-standard -z",
       "exitCode": 0,
       "timedOut": false,
+      "leftRunning": false,
       "output": "",
       "truncated": false,
-      "durationMs": 1,
+      "durationMs": 3,
       "error": null
     },
     {
@@ -158,9 +173,10 @@
       "command": "node --test",
       "exitCode": 0,
       "timedOut": false,
-      "output": "✔ formats whole dollars with two decimals (0.49449ms)\n✔ formats cents (0.095706ms)\n✔ refuses fractions of a cent (0.243185ms)\n✔ lowercases and joins words with hyphens (0.609684ms)\n✔ drops accents and leading or trailing punctuation (0.137297ms)\n✔ returns text that fits unchanged (0.53383ms)\n✔ cuts long text and ends it with an ellipsis (0.11009ms)\n✔ refuses a max below 1 (0.245199ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 49.231483\n",
+      "leftRunning": false,
+      "output": "✔ formats whole dollars with two decimals (0.520172ms)\n✔ formats cents (0.107154ms)\n✔ refuses fractions of a cent (0.283092ms)\n✔ lowercases and joins words with hyphens (0.609205ms)\n✔ drops accents and leading or trailing punctuation (0.118705ms)\n✔ returns text that fits unchanged (0.505938ms)\n✔ cuts long text and ends it with an ellipsis (0.091505ms)\n✔ refuses a max below 1 (0.249586ms)\nℹ tests 8\nℹ suites 0\nℹ pass 8\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 55.497213\n",
       "truncated": false,
-      "durationMs": 76,
+      "durationMs": 85,
       "error": null
     },
     {
@@ -168,9 +184,10 @@
       "command": "node build.js",
       "exitCode": 0,
       "timedOut": false,
+      "leftRunning": false,
       "output": "Built 4 modules. Exports: formatPrice, slugify, truncate.\n",
       "truncated": false,
-      "durationMs": 27,
+      "durationMs": 26,
       "error": null
     }
   ]

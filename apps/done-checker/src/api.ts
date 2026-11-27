@@ -9,7 +9,9 @@ import {
 } from '@marrow/server';
 import { createDoneCheckerApp } from './app.ts';
 import { AGENT_IDENTITY, AGENT_ROLE, REVIEWER_ROLE } from './evidence.ts';
+import { DEFAULT_MAX_OUTPUT_BYTES, DEFAULT_TIMEOUT_MS } from './executor.ts';
 import type { CommandExecutor } from './executor.ts';
+import { pinBase } from './git.ts';
 
 /** `local`: the checks run commands on this machine. `recorded`: they replay recorded results. */
 export type ExecutionMode = 'local' | 'recorded';
@@ -108,6 +110,26 @@ export async function createDoneCheckerApi(options: DoneCheckerApiOptions): Prom
   app.use('/api/jobs', developerOnly);
   app.use('/api/jobs/:jobId/criteria/:criterionId', developerOnly);
 
+  // Locally, a new task's base is resolved once, here, to a full commit hash, and the hash is what
+  // the task stores. Hono cannot hand a rewritten body to next(), so this sends the rewritten
+  // request to the Marrow app itself.
+  if (options.mode === 'local') {
+    const limits = { timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS, maxOutputBytes: DEFAULT_MAX_OUTPUT_BYTES };
+    app.post('/api/jobs', async (c) => {
+      const text = await c.req.text();
+      const body = parseJson(text);
+      const fields = taskFields(body);
+      // Anything that is not a task with a repository goes on as it came; Marrow says what is wrong.
+      if (fields === null) return forward(c, marrow, '/jobs', text);
+      const pinned = await pinBase(options.executor, fields['repository'] as string, stringOrUndefined(fields['baseRef']), limits);
+      if (!pinned.ok) {
+        return c.json({ error: { code: 'SPEC_SHAPE_INVALID', message: `${pinned.reason} Correct the task and save it again.` } }, 400);
+      }
+      fields['baseRef'] = pinned.commit;
+      return forward(c, marrow, '/jobs', JSON.stringify(body));
+    });
+  }
+
   // A reset removes every task, so only a developer may reset, and never under the agent's
   // identity. The refusal comes before beforeReset, so a refused reset changes nothing.
   if (options.demo) {
@@ -127,6 +149,42 @@ export async function createDoneCheckerApi(options: DoneCheckerApiOptions): Prom
 
   app.route('/api', marrow);
   return app;
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The spec fields of a create-task body, when it has a repository to pin a base in. */
+function taskFields(body: unknown): Record<string, unknown> | null {
+  if (!isRecord(body) || !isRecord(body['spec']) || !isRecord(body['spec']['fields'])) return null;
+  const fields = body['spec']['fields'];
+  return typeof fields['repository'] === 'string' ? fields : null;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function stringOrUndefined(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+interface FetchTarget {
+  fetch(request: Request, env?: unknown): Response | Promise<Response>;
+}
+
+/** Sends the request on to `target` at `path` with a new body, keeping its headers (the acting identity). */
+async function forward(c: Context, target: FetchTarget, path: string, body: string): Promise<Response> {
+  const url = new URL(c.req.url);
+  url.pathname = path;
+  const headers = new Headers(c.req.raw.headers);
+  headers.delete('content-length');
+  return target.fetch(new Request(url, { method: c.req.method, headers, body }), c.env);
 }
 
 function header(c: Context, name: string): string {

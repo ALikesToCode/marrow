@@ -30,6 +30,11 @@ export class TempRepo {
     this.dir = dir;
   }
 
+  /** An existing repository, such as a sample repository. */
+  static open(dir: string): TempRepo {
+    return new TempRepo(dir);
+  }
+
   /** Creates the repository with `files` as its first commit, tagged `base`. */
   static async create(files: Record<string, string>): Promise<TempRepo> {
     const repo = new TempRepo(await tempDir('done-checker-repo-'));
@@ -57,7 +62,7 @@ export class TempRepo {
     const { stdout } = await run('git', ['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args], {
       cwd: this.dir,
       env: {
-        ...process.env,
+        ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_'))),
         GIT_CONFIG_GLOBAL: '/dev/null',
         GIT_CONFIG_NOSYSTEM: '1',
         GIT_CEILING_DIRECTORIES: dirname(this.dir),

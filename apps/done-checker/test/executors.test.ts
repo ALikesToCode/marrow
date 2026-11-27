@@ -93,6 +93,18 @@ describe('LocalExecutor', () => {
     expect(result.output).toBe('');
   });
 
+  it('drops inherited GIT_ variables, such as a GIT_DIR pointing at another repository', async () => {
+    const saved = process.env['GIT_DIR'];
+    process.env['GIT_DIR'] = '/somewhere/else/.git';
+    try {
+      const result = await executor.run({ command: 'echo "[$GIT_DIR]"', cwd: await tempDir(), ...limits });
+      expect(result.output.trim()).toBe('[]');
+    } finally {
+      if (saved === undefined) delete process.env['GIT_DIR'];
+      else process.env['GIT_DIR'] = saved;
+    }
+  });
+
   it('passes args to a program directly, without a shell', async () => {
     const result = await executor.run({ command: 'echo', args: ['$HOME; echo injected'], cwd: await tempDir(), ...limits });
     expect(result.output.trim()).toBe('$HOME; echo injected');

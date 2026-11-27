@@ -35,6 +35,7 @@ import type { CommandExecutor, CommandResult, ResultSource } from './executor.ts
 export const SPEC_SHAPE: FieldDescriptor[] = [
   { name: 'change', type: 'string', required: true },
   { name: 'repository', type: 'string', required: true },
+  // Pinned to a full commit hash when the task is written (src/api.ts), so the agent cannot move it.
   { name: 'baseRef', type: 'string', required: false },
   { name: 'testCommand', type: 'string', required: false },
   { name: 'buildCommand', type: 'string', required: false },
@@ -261,6 +262,7 @@ export interface SampleTask {
   testCommand?: string;
   buildCommand?: string;
   expectedFiles?: string;
+  /** A full commit hash: the sample repositories are built the same way every time. */
   baseRef?: string;
   criteria: Array<{ id: string; wording: string }>;
   claims: SampleClaim[];

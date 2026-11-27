@@ -12,7 +12,11 @@ what the demo agent claims. No real project, person or personal data is used.
 
 `scripts/build-sample.ts` builds one throwaway git repository per task: the project as the base
 commit, tagged `base`, then the agent's change. The local server builds them in
-`.data/sample-repos/` (gitignored) when they are missing, and again on a demo reset.
+`.data/sample-repos/` (gitignored) when they are missing, and again on a demo reset. The builds use a
+fixed author, dates and hash format, so the base commit's hash never changes, and `tasks.json`
+stores that hash as each task's base, as the done-checker does when a developer writes a task. A
+build that makes a different base commit stops and prints the new hash. After changing `project/`
+on purpose, put the new hash in `tasks.json`.
 
 ## The three tasks
 
