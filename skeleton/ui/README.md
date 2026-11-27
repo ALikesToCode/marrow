@@ -67,7 +67,7 @@ done-checker each set their own in `src/web/styles.css`.
 
 | Group | Custom properties |
 | --- | --- |
-| Type | `--marrow-font`, `--marrow-mono`, `--marrow-heading-font`, `--marrow-heading-weight`, `--marrow-heading-tracking`, `--marrow-reading-font` (criterion wording and quotes), `--marrow-label-font`, `--marrow-label-size`, `--marrow-label-transform`, `--marrow-label-tracking`, `--marrow-font-size`, `--marrow-line-height`, `--marrow-title-size` |
+| Type | `--marrow-font`, `--marrow-mono`, `--marrow-heading-font`, `--marrow-heading-weight`, `--marrow-heading-tracking`, `--marrow-reading-font` for criterion wording and quotes, `--marrow-label-font`, `--marrow-label-size`, `--marrow-label-transform`, `--marrow-label-tracking`, `--marrow-font-size`, `--marrow-line-height`, `--marrow-title-size` |
 | Colour | `--marrow-text`, `--marrow-muted`, `--marrow-bg`, `--marrow-surface`, `--marrow-border`, `--marrow-control-border`, `--marrow-accent`, `--marrow-accent-text`, `--marrow-link`, and a text and background pair for each status: `--marrow-danger`, `--marrow-success`, `--marrow-attention` and `--marrow-neutral`, each with a `-bg` partner |
 | Cards and code | `--marrow-card-bg`, `--marrow-card-shadow`, `--marrow-code-bg`, `--marrow-code-text` |
 | Check reasons | `--marrow-check-reason-font`, `-size`, `-space`, `-bg`, `-text` and `-pad`, for the reason under each check's name. The done-checker sets them to show reasons as code blocks |

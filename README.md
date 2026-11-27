@@ -94,7 +94,7 @@ An app supplies one `AppDefinition`, kept in its `src/app.ts`:
 - the shape of its task spec;
 - an agent runner and the agent's identity;
 - its evidence kinds, each with its checks;
-- optionally, the params each evidence kind's rule takes (`ruleParams`). A kind left out takes any
+- optionally, `ruleParams`, the params each evidence kind's rule takes. A kind left out takes any
   string, number or true-or-false params, and its checks must refuse the ones they cannot use;
 - its gate policy: which roles may review, and whether self-review is allowed;
 - its wording and its sample jobs.
@@ -112,7 +112,7 @@ Both apps run on the same skeleton and differ in everything an app supplies. Ope
 | Who decides | A programme officer | A developer |
 | The work | A deliverable: a training module, a monthly report or a visit summary | A code change committed in a git repository |
 | Evidence kinds | `quoted-passage`, `figure-sum`, `date-not-after` | `tests-pass`, `build-passes`, `files-changed` |
-| What the checks do | Read the deliverable: the quote is in the section the rule names and holds no table markup, the figures are the named column and add up to the stated total, the date after the named label is on or before the due date | Clone the commit the claim names into a fresh folder, re-run the task's own test and build commands there, and compare the git diff from a pinned base commit with the files the task names and the agent lists. Every live claim of a task (checks running, waiting for review or accepted) must name the same commit. A claim on a commit holding a symlink that points outside the clone is rejected. |
+| What the checks do | Read the deliverable: the quote is in the section the rule names and holds no table markup, the figures are the named column and add up to the stated total, the date after the named label is on or before the due date | Clone the commit the claim names into a fresh folder, re-run the task's own test and build commands there, and compare the git diff from a pinned base commit with the files the task names and the agent lists. Every claim of a task that is still live, with its checks running, waiting for review or accepted, must name the same commit. A claim on a commit holding a symlink that points outside the clone is rejected. |
 | The agent | A scripted demo agent | A scripted demo agent for the sample tasks. A real coding agent claims through the `marrow-done` CLI or an MCP server, which fill in the commit from the repository's HEAD or take one with `--commit` or `commit`. Neither has a verdict command. |
 | Sample data | Three invented deliverables | Three invented tasks on an invented library |
 
