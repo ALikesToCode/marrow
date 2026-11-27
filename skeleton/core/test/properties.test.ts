@@ -1496,21 +1496,28 @@ describe('Property 13 — A done job accepts no more changes', () => {
           }
 
           // Finish the job through the commands: accept a claim on every unsatisfied criterion.
+          // A criterion takes one claim at a time, so a claim still in progress is finished
+          // rather than followed by a new one.
           for (let i = 0; i < state.criteria.length; i++) {
             if (state.criteria[i]!.satisfied) continue;
-            const claimId = `p13-claim-${seq}`;
-            expect(step(submitOn(i))).toBe(true);
-            expect(
-              step(
-                recordCheckResult(
-                  state,
-                  claimId,
-                  { checkName: 'check-1', passed: true, reason: null },
-                  `p13-evt-${seq}`,
-                  LATER,
+            const live = state.criteria[i]!.claims.filter((c) => c.status !== 'retired');
+            const latest = live[live.length - 1];
+            const inProgress = latest?.status === 'submitted' || latest?.status === 'awaiting_review';
+            const claimId = inProgress ? latest!.id : `p13-claim-${seq}`;
+            if (!inProgress) expect(step(submitOn(i))).toBe(true);
+            if (state.criteria[i]!.claims.find((c) => c.id === claimId)?.status === 'submitted') {
+              expect(
+                step(
+                  recordCheckResult(
+                    state,
+                    claimId,
+                    { checkName: 'check-1', passed: true, reason: null },
+                    `p13-evt-${seq}`,
+                    LATER,
+                  ),
                 ),
-              ),
-            ).toBe(true);
+              ).toBe(true);
+            }
             expect(
               step(recordVerdict(state, appDef, claimId, reviewer, 'accept', null, `p13-evt-${seq}`, LATER)),
             ).toBe(true);

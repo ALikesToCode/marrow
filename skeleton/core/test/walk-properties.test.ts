@@ -242,3 +242,24 @@ describe('Property 18 — replay takes only the verdicts recordVerdict could hav
     );
   });
 });
+
+describe('Property 19 — a criterion has at most one claim in progress, and a done job none', () => {
+  it('no state holds two claims in progress on one criterion, or a claim in progress on a done job', () => {
+    const inProgress = (status: string) => status === 'submitted' || status === 'awaiting_review';
+    fc.assert(
+      fc.property(arbWalk, (steps) => {
+        walk(steps, ({ after }) => {
+          for (const criterion of after.criteria) {
+            const pending = criterion.claims.filter((claim) => inProgress(claim.status));
+            expect(pending.length).toBeLessThanOrEqual(1);
+            if (criterion.satisfied) expect(pending).toEqual([]);
+          }
+          if (after.status === 'done') {
+            expect(after.criteria.flatMap((c) => c.claims).filter((claim) => inProgress(claim.status))).toEqual([]);
+          }
+        });
+      }),
+      { numRuns: 400 },
+    );
+  });
+});

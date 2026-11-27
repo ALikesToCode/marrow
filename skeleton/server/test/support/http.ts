@@ -56,6 +56,7 @@ export async function makeServer<S extends StorageAdapter = MemoryAdapter>(
 
 export const WORDING_1 = 'The report has a summary section.';
 export const WORDING_2 = 'The report lists every session.';
+export const WORDING_3 = 'The report names its author.';
 
 /** Creates a job with two criteria and returns its state. */
 export async function newJob(app: Hono<ServerEnv>, criteria: string[] = [WORDING_1, WORDING_2]): Promise<JobState> {

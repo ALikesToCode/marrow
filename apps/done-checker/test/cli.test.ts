@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { EXIT_NEEDS_WORK, EXIT_OK, EXIT_SERVER, EXIT_USAGE, runCli } from '../src/cli.ts';
 import { LocalExecutor } from '../src/local-executor.ts';
 import { buildSampleRepos } from '../src/sample-repos.ts';
-import { listen, memoryApi } from './http-support.ts';
+import { listen, memoryApi, returnPendingClaim } from './http-support.ts';
 import { cleanUp, tempDir } from './support.ts';
 
 const BIN = fileURLToPath(new URL('../bin/marrow-done.js', import.meta.url));
@@ -55,6 +55,7 @@ describe('marrow-done', () => {
   });
 
   it('exits 0 when a claim passes every check, and says a developer decides', async () => {
+    await returnPendingClaim(app, 'truncate-helper', 'files');
     const result = await cli('claim', 'truncate-helper', '3', '--kind', 'files-changed', '--files', 'src/text.js,src/index.js', '--files', 'test/text.test.js');
     expect(result.code).toBe(EXIT_OK);
     expect(result.out).toContain('waiting for a developer');
@@ -118,6 +119,7 @@ describe('marrow-done', () => {
   it('attaches the end of an output file to the claim', async () => {
     const file = join(await tempDir(), 'out.txt');
     await writeFile(file, `${Array.from({ length: 40 }, (_, i) => `line ${i}`).join('\n')}\n`);
+    await returnPendingClaim(app, 'truncate-helper', 'tests');
     const result = await cli('claim', 'truncate-helper', 'tests', '--kind', 'tests-pass', '--output-file', file, '--json');
     const claim = JSON.parse(result.out) as { evidence: { payload: { outputTail: string } } };
     expect(claim.evidence.payload.outputTail.split('\n')).toHaveLength(20);

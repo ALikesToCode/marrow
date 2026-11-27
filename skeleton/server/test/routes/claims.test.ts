@@ -182,6 +182,27 @@ describe('POST /jobs/:jobId/claims', () => {
     expect(longest.status).toBe(201);
   });
 
+  it('responds 409 CLAIM_PENDING while the criterion has a claim awaiting review, and CRITERION_SATISFIED once one is accepted', async () => {
+    const { app } = await makeServer();
+    const job = await newJob(app);
+    const body = { criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, evidence: goodEvidence() };
+    const first = await call(app, 'POST', `/jobs/${job.id}/claims`, { as: agent, body });
+    expect(first.body.claimStatus).toBe('awaiting_review');
+
+    const pending = await call(app, 'POST', `/jobs/${job.id}/claims`, { as: agent, body });
+    expect([pending.status, pending.body.error.code]).toEqual([409, 'CLAIM_PENDING']);
+    expect(pending.body.error.message).toContain(first.body.claimId);
+    expect(pending.body.error.message).toMatch(/Wait for a person to accept or return that claim/);
+
+    await call(app, 'POST', `/jobs/${job.id}/claims/${first.body.claimId}/verdict`, { as: REVIEWER, body: { decision: 'accept' } });
+    const satisfied = await call(app, 'POST', `/jobs/${job.id}/claims`, { as: agent, body });
+    expect([satisfied.status, satisfied.body.error.code]).toEqual([409, 'CRITERION_SATISFIED']);
+
+    const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    expect(state.status).toBe('in_review');
+    expect(state.criteria[0].claims).toHaveLength(1);
+  });
+
   it('responds 409 JOB_DONE once every criterion is accepted', async () => {
     const { app } = await makeServer();
     const job = await newJob(app, [WORDING_1]);

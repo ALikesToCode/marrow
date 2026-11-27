@@ -33,7 +33,9 @@ export type ErrorCode =
   | 'CONFLICT'
   | 'AGENT_RUN_ERROR'
   | 'CHECK_NOT_EXPECTED'
-  | 'CHECK_ALREADY_RECORDED';
+  | 'CHECK_ALREADY_RECORDED'
+  | 'CRITERION_SATISFIED'
+  | 'CLAIM_PENDING';
 
 export interface AppError {
   code: ErrorCode;

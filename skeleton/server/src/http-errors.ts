@@ -31,6 +31,8 @@ export const HTTP_STATUS: Record<ServerErrorCode, ContentfulStatusCode> = {
   CHECK_ALREADY_RECORDED: 409,
   CLAIM_NOT_AWAITING_REVIEW: 409,
   CLAIM_ALREADY_DECIDED: 409,
+  CRITERION_SATISFIED: 409,
+  CLAIM_PENDING: 409,
   CONFLICT: 409,
   SELF_REVIEW_FORBIDDEN: 403,
   ROLE_NOT_PERMITTED: 403,
@@ -66,6 +68,8 @@ const NEXT_STEP: Partial<Record<ServerErrorCode, string>> = {
   CLAIM_NOT_AWAITING_REVIEW:
     'Only a claim that passed all its checks and has no verdict can be reviewed. Review a claim that is awaiting review.',
   CLAIM_ALREADY_DECIDED: 'Submit a new claim if more work is needed.',
+  CRITERION_SATISFIED: 'Claim a criterion that has no accepted claim yet.',
+  CLAIM_PENDING: 'Wait for a person to accept or return that claim. If it is returned, claim the criterion again.',
   CONFLICT: 'Reload the job and try again.',
   SELF_REVIEW_FORBIDDEN: 'Ask a different reviewer to record the verdict.',
   ROLE_NOT_PERMITTED: 'Act as a role that may review, or ask someone who has one.',

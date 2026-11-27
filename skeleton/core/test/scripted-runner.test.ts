@@ -140,21 +140,36 @@ function applyOk(state: JobState, r: Result<[JobEvent], AppError>): JobState {
   return applied.value;
 }
 
-/** Submits a claim on the criterion and drives it to the given outcome through the commands. */
+/**
+ * Submits a claim on the criterion and drives it to the given outcome through the commands.
+ *
+ * submitClaim refuses a claim on a satisfied criterion or one whose latest claim is still in
+ * progress. Logs written before that rule can hold such claims, and the runner must handle them
+ * too, so when the command refuses for that reason the claim event is written directly, as such a
+ * log holds it. Checks and verdicts still go through the commands.
+ */
 function addClaim(state: JobState, criterionId: string, outcome: Outcome): JobState {
   const criterion = state.criteria.find((c) => c.id === criterionId)!;
   const claimId = `claim-${++counter}`;
+  const input = { criterionId, criterionWording: criterion.wording, evidence: evidenceFor(counter) };
+  const submitted = submitClaim(state, appDef, input, 'agent@test', ['check-1'], { claimId, eventId: `evt-${counter}-s` }, NOW);
+  const legacy = !submitted.ok && (submitted.error.code === 'CRITERION_SATISFIED' || submitted.error.code === 'CLAIM_PENDING');
   let next = applyOk(
     state,
-    submitClaim(
-      state,
-      appDef,
-      { criterionId, criterionWording: criterion.wording, evidence: evidenceFor(counter) },
-      'agent@test',
-      ['check-1'],
-      { claimId, eventId: `evt-${counter}-s` },
-      NOW,
-    ),
+    legacy
+      ? ok([
+          {
+            kind: 'claim-submitted',
+            id: `evt-${counter}-s`,
+            occurredAt: NOW,
+            jobId: state.id,
+            claimId,
+            ...input,
+            submitterIdentity: 'agent@test',
+            expectedChecks: ['check-1'],
+          },
+        ])
+      : submitted,
   );
   if (outcome === 'submitted') return next;
   const passed = outcome !== 'rejected_by_check';

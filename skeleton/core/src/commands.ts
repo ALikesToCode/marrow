@@ -21,6 +21,7 @@ import type {
 import { ok, err } from './result';
 import type { Result } from './result';
 import { isRetired } from './replay';
+import { criterionNeedsClaim } from './agent-runner';
 
 /**
  * Produce the event that creates a new job.
@@ -137,6 +138,9 @@ export function completeRun(
  * - job not done (JOB_DONE)
  * - criterion exists (CRITERION_NOT_FOUND)
  * - criterion wording matches what was given (WORDING_MISMATCH)
+ * - criterion is not already satisfied (CRITERION_SATISFIED)
+ * - the criterion's latest live claim is not still waiting for its checks or its review
+ *   (CLAIM_PENDING); a claim can follow one that was rejected by a check, returned or retired
  * - evidence kind is registered in appDef (UNKNOWN_EVIDENCE_KIND)
  */
 export function submitClaim(
@@ -164,6 +168,23 @@ export function submitClaim(
     return err({
       code: 'WORDING_MISMATCH',
       message: `criterion wording does not match: expected "${criterion.wording}", got "${input.criterionWording}"`,
+    });
+  }
+
+  // One claim at a time per criterion, and none once it is accepted: otherwise a job could turn
+  // done with a claim still waiting for a verdict that can no longer be recorded.
+  if (criterion.satisfied) {
+    return err({
+      code: 'CRITERION_SATISFIED',
+      message: `criterion ${criterion.id} already has an accepted claim, so it needs no more evidence`,
+    });
+  }
+  if (!criterionNeedsClaim(criterion)) {
+    const pending = criterion.claims.filter((c) => c.status !== 'retired').at(-1);
+    const waitingFor = pending?.status === 'submitted' ? 'its checks' : 'review';
+    return err({
+      code: 'CLAIM_PENDING',
+      message: `criterion ${criterion.id} already has claim ${pending?.id ?? ''} waiting for ${waitingFor}`,
     });
   }
 

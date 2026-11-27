@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Hono } from 'hono';
 import type { ActingIdentity } from '@marrow/core';
 import type { ServerEnv } from '../../src/job-store';
-import { WORDING_1, WORDING_2, call, makeServer, newJob } from '../support/http';
+import { WORDING_1, WORDING_2, WORDING_3, call, makeServer, newJob } from '../support/http';
 import { AGENT_IDENTITY, OTHER_REVIEWER, REVIEWER, VIEWER, falseEvidence, goodEvidence, stubApp } from '../support/stub-app';
 
 const agent: ActingIdentity = { identity: AGENT_IDENTITY, role: 'agent' };
@@ -170,12 +170,12 @@ describe('POST /jobs/:jobId/claims/:claimId/verdict', () => {
 
   it('responds 409 CLAIM_ALREADY_DECIDED for a decided claim and CLAIM_NOT_AWAITING_REVIEW for a rejected or retired one', async () => {
     const { app } = await makeServer();
-    const job = await newJob(app);
+    const job = await newJob(app, [WORDING_1, WORDING_2, WORDING_3]);
     const decided = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1);
     await call(app, 'POST', `/jobs/${job.id}/claims/${decided}/verdict`, { as: REVIEWER, body: { decision: 'return', reason: 'Wrong page.' } });
     const accepted = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1);
     await call(app, 'POST', `/jobs/${job.id}/claims/${accepted}/verdict`, { as: REVIEWER, body: { decision: 'accept' } });
-    const rejected = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1, agent, falseEvidence());
+    const rejected = await claimOn(app, job.id, job.criteria[2]!.id, WORDING_3, agent, falseEvidence());
     const retired = await claimOn(app, job.id, job.criteria[1]!.id, WORDING_2);
     await call(app, 'POST', `/jobs/${job.id}/criteria/${job.criteria[1]!.id}`, { as: REVIEWER, body: { newWording: 'Reworded.' } });
 
@@ -202,10 +202,25 @@ describe('POST /jobs/:jobId/claims/:claimId/verdict', () => {
   });
 
   it('responds 409 JOB_DONE to a verdict on a done job, even for a claim still awaiting review', async () => {
-    const { app } = await makeServer();
+    const { app, storage } = await makeServer();
     const job = await newJob(app, [WORDING_1]);
     const first = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1);
-    const spare = await claimOn(app, job.id, job.criteria[0]!.id, WORDING_1);
+    // The server now refuses a second claim while the first awaits review, so the spare claim is
+    // written into the log directly, as a log stored before that rule can hold it.
+    const spare = 'spare-claim';
+    const read = await storage.readEvents(job.id);
+    if (!read.ok) throw new Error(read.error.message);
+    const at = '2026-11-01T00:00:00.000Z';
+    const appended = await storage.appendBatch(
+      job.id,
+      [
+        { kind: 'claim-submitted', id: 'spare-e1', occurredAt: at, jobId: job.id, claimId: spare, criterionId: job.criteria[0]!.id, criterionWording: WORDING_1, submitterIdentity: AGENT_IDENTITY, evidence: goodEvidence(), expectedChecks: ['quote-present', 'quote-not-flagged'] },
+        { kind: 'check-result-recorded', id: 'spare-e2', occurredAt: at, jobId: job.id, claimId: spare, checkResult: { checkName: 'quote-present', passed: true, reason: null } },
+        { kind: 'check-result-recorded', id: 'spare-e3', occurredAt: at, jobId: job.id, claimId: spare, checkResult: { checkName: 'quote-not-flagged', passed: true, reason: null } },
+      ],
+      read.value.length,
+    );
+    expect(appended.ok).toBe(true);
     const done = await call(app, 'POST', `/jobs/${job.id}/claims/${first}/verdict`, { as: REVIEWER, body: { decision: 'accept' } });
     expect(done.body.status).toBe('done');
     expect(done.body.criteria[0].claims[1].status).toBe('awaiting_review');

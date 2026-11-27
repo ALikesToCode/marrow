@@ -190,56 +190,49 @@ function makeAwaitingReviewState(): { state: JobState; claimId: string } {
 }
 
 /**
- * Build a done job that still holds a second claim awaiting review: two claims on the only
- * criterion pass their checks, then the first is accepted, which makes the job done.
+ * Build a done job that still holds a second claim awaiting review. submitClaim now refuses a
+ * second claim while one awaits review, so this is a log written before that rule: two claims on
+ * the only criterion pass their checks, then the first is accepted, which makes the job done.
  */
 function makeDoneWithWaitingClaimState(): { state: JobState; waitingClaimId: string } {
-  const appDef = makeAppDef();
   const { state: awaiting } = makeAwaitingReviewState();
-
-  const submitResult = submitClaim(
-    awaiting,
-    appDef,
+  const events: JobEvent[] = [
     {
+      kind: 'claim-submitted',
+      id: 'evt-claim-2',
+      occurredAt: LATER,
+      jobId: 'job-1',
+      claimId: 'claim-2',
       criterionId: 'c1',
       criterionWording: 'Criterion 1',
+      submitterIdentity: 'agent@test',
       evidence: { evidenceKind: 'test-evidence', payload: { data: 'more proof' } },
+      expectedChecks: ['check-1'],
     },
-    'agent@test',
-    ['check-1'],
-    { claimId: 'claim-2', eventId: 'evt-claim-2' },
-    LATER,
-  );
-  if (!submitResult.ok) throw new Error();
-  const afterClaim = applyEvent(awaiting, submitResult.value[0]);
-  if (!afterClaim.ok) throw new Error();
-
-  const checkResult = recordCheckResult(
-    afterClaim.value,
-    'claim-2',
-    { checkName: 'check-1', passed: true, reason: null },
-    'evt-check-2',
-    LATER,
-  );
-  if (!checkResult.ok) throw new Error();
-  const afterCheck = applyEvent(afterClaim.value, checkResult.value[0]);
-  if (!afterCheck.ok) throw new Error();
-
-  const verdictResult = recordVerdict(
-    afterCheck.value,
-    appDef,
-    'claim-1',
-    { identity: 'reviewer@test', role: 'reviewer' },
-    'accept',
-    null,
-    'evt-verdict-1',
-    EVEN_LATER,
-  );
-  if (!verdictResult.ok) throw new Error();
-  const afterVerdict = applyEvent(afterCheck.value, verdictResult.value[0]);
-  if (!afterVerdict.ok) throw new Error();
-
-  return { state: afterVerdict.value, waitingClaimId: 'claim-2' };
+    {
+      kind: 'check-result-recorded',
+      id: 'evt-check-2',
+      occurredAt: LATER,
+      jobId: 'job-1',
+      claimId: 'claim-2',
+      checkResult: { checkName: 'check-1', passed: true, reason: null },
+    },
+    {
+      kind: 'verdict-recorded',
+      id: 'evt-verdict-1',
+      occurredAt: EVEN_LATER,
+      jobId: 'job-1',
+      claimId: 'claim-1',
+      verdict: { decision: 'accept', reviewerIdentity: 'reviewer@test', reason: null, selfReviewed: false, recordedAt: EVEN_LATER },
+    },
+  ];
+  let state = awaiting;
+  for (const event of events) {
+    const applied = applyEvent(state, event);
+    if (!applied.ok) throw new Error(applied.error.message);
+    state = applied.value;
+  }
+  return { state, waitingClaimId: 'claim-2' };
 }
 
 // ── 11.3: createJob ───────────────────────────────────────────────────────
@@ -485,6 +478,85 @@ describe('submitClaim', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.code).toBe('JOB_DONE');
+  });
+});
+
+describe('submitClaim on a criterion that already has a claim', () => {
+  const appDef = makeAppDef();
+  const reviewer = { identity: 'reviewer@test', role: 'reviewer' };
+  const evidence = { evidenceKind: 'test-evidence', payload: {} };
+
+  function step(state: JobState, result: { ok: true; value: JobEvent[] } | { ok: false; error: { message: string } }): JobState {
+    if (!result.ok) throw new Error(result.error.message);
+    let next = state;
+    for (const event of result.value) {
+      const applied = applyEvent(next, event);
+      if (!applied.ok) throw new Error(applied.error.message);
+      next = applied.value;
+    }
+    return next;
+  }
+
+  function claim(state: JobState, criterionId: string, claimId: string) {
+    const criterion = state.criteria.find((c) => c.id === criterionId)!;
+    return submitClaim(
+      state,
+      appDef,
+      { criterionId, criterionWording: criterion.wording, evidence },
+      'agent@test',
+      ['check-1'],
+      { claimId, eventId: `evt-${claimId}` },
+      LATER,
+    );
+  }
+
+  function check(state: JobState, claimId: string, passed: boolean) {
+    return recordCheckResult(state, claimId, { checkName: 'check-1', passed, reason: passed ? null : 'no' }, `evt-check-${claimId}`, LATER);
+  }
+
+  function twoCriteria(): JobState {
+    const created = createJob(
+      appDef,
+      { title: 'Two', fields: { title: 'Two' } },
+      ['Criterion 1', 'Criterion 2'],
+      { jobId: 'job-2', criterionIds: ['c1', 'c2'], eventId: 'evt-create' },
+      NOW,
+    );
+    return step(EMPTY_STATE, created);
+  }
+
+  it('refuses a claim on a satisfied criterion → CRITERION_SATISFIED', () => {
+    let state = twoCriteria();
+    state = step(state, claim(state, 'c1', 'claim-1'));
+    state = step(state, check(state, 'claim-1', true));
+    state = step(state, recordVerdict(state, appDef, 'claim-1', reviewer, 'accept', null, 'evt-v', LATER));
+    expect(state.status).toBe('in_review');
+    const again = claim(state, 'c1', 'claim-2');
+    expect(!again.ok && again.error.code).toBe('CRITERION_SATISFIED');
+  });
+
+  it('refuses a claim while the latest one awaits its checks or review → CLAIM_PENDING', () => {
+    let state = twoCriteria();
+    state = step(state, claim(state, 'c1', 'claim-1'));
+    const whileSubmitted = claim(state, 'c1', 'claim-2');
+    expect(!whileSubmitted.ok && whileSubmitted.error.code).toBe('CLAIM_PENDING');
+    state = step(state, check(state, 'claim-1', true));
+    const whileAwaiting = claim(state, 'c1', 'claim-2');
+    expect(!whileAwaiting.ok && whileAwaiting.error.code).toBe('CLAIM_PENDING');
+    expect(!whileAwaiting.ok && whileAwaiting.error.message).toContain('claim-1');
+  });
+
+  it('accepts a new claim once the latest was rejected by a check, returned, or retired', () => {
+    let state = twoCriteria();
+    state = step(state, claim(state, 'c1', 'claim-1'));
+    state = step(state, check(state, 'claim-1', false));
+    state = step(state, claim(state, 'c1', 'claim-2'));
+    state = step(state, check(state, 'claim-2', true));
+    state = step(state, recordVerdict(state, appDef, 'claim-2', reviewer, 'return', 'Not yet.', 'evt-v', LATER));
+    state = step(state, claim(state, 'c1', 'claim-3'));
+    state = step(state, check(state, 'claim-3', true));
+    state = step(state, changeCriterion(state, 'c1', 'Reworded', 'evt-chg', LATER));
+    expect(claim(state, 'c1', 'claim-4').ok).toBe(true);
   });
 });
 
