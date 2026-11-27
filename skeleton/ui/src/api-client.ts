@@ -2,6 +2,7 @@ import type {
   ActingIdentity,
   ClaimInput,
   ClaimStatus,
+  CriterionInput,
   Decision,
   ErrorCode,
   JobSpec,
@@ -60,7 +61,8 @@ export interface RequestOptions {
 
 export interface CreateJobInput {
   spec: JobSpec;
-  criteria: string[];
+  /** Each criterion is a wording, or a wording with the rule that says which evidence it takes. */
+  criteria: Array<string | CriterionInput>;
 }
 
 export interface CreateJobResponse {

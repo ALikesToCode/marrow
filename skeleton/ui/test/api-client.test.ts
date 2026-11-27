@@ -22,7 +22,10 @@ describe('createApiClient', () => {
     expect(await client.listJobs()).toEqual([{ id: 'job-report', createdAt: state.createdAt }]);
     expect((await client.getJob('job-report')).id).toBe('job-report');
     expect(
-      await client.createJob({ spec: { title: 'New job', fields: {} }, criteria: ['One.'] }),
+      await client.createJob({
+        spec: { title: 'New job', fields: {} },
+        criteria: ['One.', { wording: 'Two.', rule: { evidenceKind: 'quoted-passage', params: { section: 'Summary' } } }],
+      }),
     ).toEqual({ jobId: 'job-new', status: 'draft' });
     expect((await client.startRun('job-report')).status).toBe('in_review');
     expect(
@@ -53,7 +56,7 @@ describe('createApiClient', () => {
     ]);
     expect(server.calls[2]?.body).toEqual({
       spec: { title: 'New job', fields: {} },
-      criteria: ['One.'],
+      criteria: ['One.', { wording: 'Two.', rule: { evidenceKind: 'quoted-passage', params: { section: 'Summary' } } }],
     });
     expect(server.calls[5]?.body).toEqual({ newWording: 'New wording.' });
     expect(server.calls[6]?.body).toEqual({ decision: 'accept', reason: null });

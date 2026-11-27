@@ -11,6 +11,8 @@ export type {
   ClaimInput,
   ClaimStatus,
   Criterion,
+  CriterionInput,
+  CriterionRule,
   ErrorCode,
   Evidence,
   GatePolicy,
