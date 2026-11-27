@@ -43,6 +43,9 @@ export const DEFAULT_LABELS = {
 
   // Job detail
   jobIdLabel: 'Job ID',
+  createdByLabel: 'Written by',
+  authorNotRecorded: 'Not recorded',
+  criterionChangedByLabel: 'Wording changed by',
   statusLabel: 'Status',
   specHeading: 'Task spec',
   criteriaHeading: 'Criteria',

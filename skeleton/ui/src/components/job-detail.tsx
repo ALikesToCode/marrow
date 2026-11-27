@@ -128,6 +128,10 @@ function JobBody({
             <code>{job.id}</code>
           </dd>
         </div>
+        <div>
+          <dt>{labels.createdByLabel}</dt>
+          <dd>{job.createdBy ?? labels.authorNotRecorded}</dd>
+        </div>
       </dl>
 
       {fields.length > 0 && (
@@ -187,6 +191,11 @@ function CriterionBlock({
       <p className="marrow-criterion__status">
         {labels.statusLabel}: <StatusBadge status={criterionStatus(criterion)} />
       </p>
+      {typeof criterion.changedBy === 'string' && (
+        <p className="marrow-criterion__changed-by">
+          {labels.criterionChangedByLabel} {criterion.changedBy}
+        </p>
+      )}
       {criterion.claims.length === 0 ? (
         <p className="marrow-empty">{labels.noClaimsForCriterion}</p>
       ) : (
