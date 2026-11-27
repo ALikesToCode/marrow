@@ -1,0 +1,274 @@
+import { describe, expect, it } from 'vitest';
+import type { Hono } from 'hono';
+import type { ActingIdentity, Claim, Criterion, JobState } from '@marrow/core';
+import { MemoryAdapter } from '@marrow/server';
+import { createVettingApi } from '../src/api';
+import { AGENT_IDENTITY } from '../src/app';
+import { AGENT_SCRIPT, SAMPLE_JOBS, SEEDED_CLAIMS } from '../src/sample';
+import type { ScriptedClaim } from '../src/sample';
+
+const OFFICER: ActingIdentity = { identity: 'officer-1', role: 'officer' };
+const SECOND_OFFICER: ActingIdentity = { identity: 'officer-2', role: 'officer' };
+const VIEWER: ActingIdentity = { identity: 'viewer-1', role: 'viewer' };
+const AGENT: ActingIdentity = { identity: AGENT_IDENTITY, role: 'agent' };
+
+/** The check that must turn away each claim expected to be rejected, and the reason it gives. */
+const SCRIPT_REJECTIONS: Record<string, { check: string; reason: string }> = {
+  'oct-totals': {
+    check: 'figures-add-up',
+    reason:
+      'The "Teachers trained" figures under "Training delivered" add up to 355 (148 + 86 + 121), not the stated total of 365.',
+  },
+  'oct-spend': {
+    check: 'quote-in-deliverable',
+    reason: 'The quoted passage is not in deliverable D-021, even allowing for line breaks.',
+  },
+};
+const SEED_REJECTIONS: Record<string, { check: string; reason: string }> = {
+  'm3-trial': {
+    check: 'quote-in-deliverable',
+    reason: 'The quoted passage is not in deliverable D-014, even allowing for line breaks.',
+  },
+};
+
+interface Reply {
+  status: number;
+  body: any;
+}
+
+async function call(app: Hono, method: string, path: string, options: { as?: ActingIdentity; body?: unknown } = {}): Promise<Reply> {
+  const headers: Record<string, string> = {};
+  if (options.as) {
+    headers['X-Acting-Identity'] = options.as.identity;
+    headers['X-Acting-Role'] = options.as.role;
+  }
+  const init: RequestInit = { method, headers };
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(options.body);
+  }
+  const response = await app.request(path, init);
+  const text = await response.text();
+  return { status: response.status, body: text === '' ? null : JSON.parse(text) };
+}
+
+async function demoApi(): Promise<Hono> {
+  return createVettingApi(new MemoryAdapter(), { demo: true });
+}
+
+async function getJob(app: Hono, jobId: string): Promise<JobState> {
+  const reply = await call(app, 'GET', `/api/jobs/${jobId}`);
+  expect(reply.status).toBe(200);
+  return reply.body as JobState;
+}
+
+async function runAgent(app: Hono, jobId: string): Promise<JobState> {
+  const reply = await call(app, 'POST', `/api/jobs/${jobId}/runs`);
+  expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+  return reply.body as JobState;
+}
+
+async function verdict(app: Hono, jobId: string, claimId: string, as: ActingIdentity, decision: 'accept' | 'return', reason?: string) {
+  return call(app, 'POST', `/api/jobs/${jobId}/claims/${claimId}/verdict`, { as, body: { decision, reason: reason ?? null } });
+}
+
+function criterion(job: JobState, id: string): Criterion {
+  const found = job.criteria.find((c) => c.id === id);
+  if (found === undefined) throw new Error(`job ${job.id} has no criterion ${id}`);
+  return found;
+}
+
+function latest(c: Criterion): Claim | undefined {
+  return c.claims[c.claims.length - 1];
+}
+
+/** Asserts what agent-script.json (or seed-claims.json) says should happen to a criterion's latest claim. */
+function expectOutcome(job: JobState, entry: ScriptedClaim, rejections: Record<string, { check: string; reason: string }>) {
+  const c = criterion(job, entry.criterionId);
+  const claim = latest(c);
+  if (entry.expect === 'no-claim') {
+    expect(c.claims, entry.criterionId).toEqual([]);
+    return;
+  }
+  expect(claim?.submitterIdentity, entry.criterionId).toBe(AGENT_IDENTITY);
+  expect(claim?.evidence.evidenceKind, entry.criterionId).toBe(entry.evidenceKind);
+  if (entry.expect === 'review') {
+    expect(claim?.status, entry.criterionId).toBe('awaiting_review');
+    expect(claim?.checkResults.every((result) => result.passed), entry.criterionId).toBe(true);
+    expect(claim?.checkResults.map((result) => result.checkName).sort()).toEqual([...(claim?.expectedChecks ?? [])].sort());
+    return;
+  }
+  const rejection = rejections[entry.criterionId];
+  expect(rejection, `no expected rejection reason for ${entry.criterionId}`).toBeDefined();
+  expect(claim?.status, entry.criterionId).toBe('rejected_by_check');
+  const failed = claim?.checkResults.filter((result) => !result.passed) ?? [];
+  expect(failed.map(({ checkName, reason }) => ({ check: checkName, reason })), entry.criterionId).toEqual([rejection]);
+}
+
+describe('the vetting desk API, end to end on memory storage', () => {
+  it('starts with October and the visit summary in draft, and Module 3 holding one rejected attempt', async () => {
+    const app = await demoApi();
+    const listed = await call(app, 'GET', '/api/jobs');
+    expect(listed.body.jobs.map((job: { id: string }) => job.id).sort()).toEqual(SAMPLE_JOBS.map((job) => job.id).sort());
+
+    expect((await getJob(app, 'job-october-report')).status).toBe('draft');
+    expect((await getJob(app, 'job-visit-summary')).status).toBe('draft');
+    const module3 = await getJob(app, 'job-module-3');
+    expect(module3.status).toBe('in_review');
+    for (const seeded of SEEDED_CLAIMS) expectOutcome(module3, seeded, SEED_REJECTIONS);
+  });
+
+  it('runs the agent on every seeded job, and each claim ends as agent-script.json expects', async () => {
+    const app = await demoApi();
+    for (const sample of SAMPLE_JOBS) {
+      const job = await runAgent(app, sample.id);
+      expect(job.lastRunError, sample.id).toBeNull();
+      for (const c of sample.criteria) {
+        const entry = AGENT_SCRIPT.find((candidate) => candidate.criterionId === c.id);
+        expect(entry, c.id).toBeDefined();
+        expectOutcome(job, entry!, SCRIPT_REJECTIONS);
+      }
+    }
+    // Every claim the script expects to be rejected has a known check and reason above.
+    const rejected = AGENT_SCRIPT.filter((entry) => entry.expect === 'rejected').map((entry) => entry.criterionId);
+    expect(rejected.sort()).toEqual(Object.keys(SCRIPT_REJECTIONS).sort());
+  });
+
+  it('lets the officer accept the honest claims and return oct-risks, and the job status follows', async () => {
+    const app = await demoApi();
+    const after = new Map<string, JobState>();
+    for (const sample of SAMPLE_JOBS) {
+      let job = await runAgent(app, sample.id);
+      for (const c of job.criteria) {
+        const claim = latest(c);
+        if (claim?.status !== 'awaiting_review') continue;
+        const reply =
+          c.id === 'oct-risks'
+            ? await verdict(app, job.id, claim.id, OFFICER, 'return', 'The second issue, the late trackers, has no dated action.')
+            : await verdict(app, job.id, claim.id, OFFICER, 'accept');
+        expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+        job = reply.body as JobState;
+      }
+      after.set(sample.id, job);
+    }
+
+    // Module 3: every criterion has an accepted claim, so it is done.
+    expect(after.get('job-module-3')?.status).toBe('done');
+    // October: two claims rejected by checks and one returned, so it stays in review.
+    const october = after.get('job-october-report')!;
+    expect(october.status).toBe('in_review');
+    const risks = latest(criterion(october, 'oct-risks'));
+    expect(risks?.status).toBe('returned');
+    expect(risks?.verdict).toMatchObject({
+      decision: 'return',
+      reviewerIdentity: OFFICER.identity,
+      reason: 'The second issue, the late trackers, has no dated action.',
+    });
+    expect(october.criteria.filter((c) => c.satisfied).map((c) => c.id)).toEqual(['oct-ontime', 'oct-target']);
+    // Visit summary: nobody has claimed vis-recs, so it is not done.
+    const visit = after.get('job-visit-summary')!;
+    expect(visit.status).toBe('in_review');
+    expect(criterion(visit, 'vis-recs').satisfied).toBe(false);
+
+    // A done job is closed.
+    const rerunDone = await call(app, 'POST', '/api/jobs/job-module-3/runs');
+    expect(rerunDone.status).toBe(409);
+    expect(rerunDone.body.error.code).toBe('JOB_DONE');
+
+    // Running the agent again on October claims only the rejected and returned criteria.
+    const again = await runAgent(app, 'job-october-report');
+    expect(Object.fromEntries(again.criteria.map((c) => [c.id, c.claims.length]))).toEqual({
+      'oct-ontime': 1,
+      'oct-target': 1,
+      'oct-totals': 2,
+      'oct-spend': 2,
+      'oct-risks': 2,
+    });
+    expect(latest(criterion(again, 'oct-risks'))?.status).toBe('awaiting_review');
+    expect(latest(criterion(again, 'oct-totals'))?.status).toBe('rejected_by_check');
+  });
+
+  it('never lets the agent identity record a verdict, whatever role it names', async () => {
+    const app = await demoApi();
+    const job = await runAgent(app, 'job-visit-summary');
+    const agentsClaim = latest(criterion(job, 'vis-count'))!;
+
+    const asAgent = await verdict(app, job.id, agentsClaim.id, AGENT, 'accept');
+    expect([asAgent.status, asAgent.body.error.code]).toEqual([403, 'ROLE_NOT_PERMITTED']);
+    const posingAsOfficer = await verdict(app, job.id, agentsClaim.id, { identity: AGENT_IDENTITY, role: 'officer' }, 'accept');
+    expect([posingAsOfficer.status, posingAsOfficer.body.error.code]).toEqual([403, 'ROLE_NOT_PERMITTED']);
+
+    // A claim someone else submitted: self-review cannot be what stops the agent here.
+    const recs = criterion(job, 'vis-recs');
+    const submitted = await call(app, 'POST', `/api/jobs/${job.id}/claims`, {
+      as: SECOND_OFFICER,
+      body: {
+        criterionId: recs.id,
+        criterionWording: recs.wording,
+        evidence: {
+          evidenceKind: 'quoted-passage',
+          payload: {
+            deliverable: 'deliverables/school-visit-summary.md',
+            quote: 'Revisit the three schools where no teacher was using the tracker before the end of term.',
+          },
+        },
+      },
+    });
+    expect(submitted.status, JSON.stringify(submitted.body)).toBe(201);
+    expect(submitted.body.claimStatus).toBe('awaiting_review');
+    const claimId: string = submitted.body.claimId;
+
+    for (const as of [AGENT, { identity: AGENT_IDENTITY, role: 'officer' }, { identity: ' Vetting-Agent ', role: 'officer' }]) {
+      const refused = await verdict(app, job.id, claimId, as, 'accept');
+      expect([refused.status, refused.body.error.code], JSON.stringify(as)).toEqual([403, 'ROLE_NOT_PERMITTED']);
+    }
+    const viewer = await verdict(app, job.id, claimId, VIEWER, 'accept');
+    expect(viewer.body.error.code).toBe('ROLE_NOT_PERMITTED');
+    const own = await verdict(app, job.id, claimId, SECOND_OFFICER, 'accept');
+    expect(own.body.error.code).toBe('SELF_REVIEW_FORBIDDEN');
+
+    const stillWaiting = await getJob(app, job.id);
+    expect(latest(criterion(stillWaiting, 'vis-recs'))?.status).toBe('awaiting_review');
+    const accepted = await verdict(app, job.id, claimId, OFFICER, 'accept');
+    expect(accepted.status).toBe(200);
+  });
+
+  it('runs the agent on a job created by hand, reading the due date from its spec', async () => {
+    const app = await demoApi();
+    const october = SAMPLE_JOBS.find((job) => job.id === 'job-october-report')!;
+    const created = await call(app, 'POST', '/api/jobs', {
+      body: {
+        spec: {
+          title: 'Vet the October report against an earlier due date',
+          fields: { deliverable: october.deliverable, deliverableCode: october.deliverableCode, dueDate: '2026-11-03' },
+        },
+        criteria: october.criteria.map((c) => c.wording),
+      },
+    });
+    expect(created.status).toBe(201);
+    const job = await runAgent(app, created.body.jobId);
+    const ontime = latest(job.criteria[0]!)!;
+    expect(ontime.status).toBe('rejected_by_check');
+    expect(ontime.checkResults.find((result) => !result.passed)).toEqual({
+      checkName: 'on-or-before-due-date',
+      passed: false,
+      reason: '4 November 2026 is after the due date of 3 November 2026 set in the job spec.',
+    });
+  });
+
+  it('resets to the sample jobs in demo mode, reports demo mode, and answers unknown paths in JSON', async () => {
+    const app = await demoApi();
+    await runAgent(app, 'job-october-report');
+    const reset = await call(app, 'POST', '/api/reset');
+    expect(reset.status).toBe(200);
+    expect((await getJob(app, 'job-october-report')).status).toBe('draft');
+
+    expect((await call(app, 'GET', '/api/info')).body).toEqual({ app: 'vetting-desk', demo: true });
+    const missing = await call(app, 'GET', '/api/no-such-route');
+    expect(missing.status).toBe(404);
+    expect(missing.body.error.code).toBe('NOT_FOUND');
+
+    const noDemo = await createVettingApi(new MemoryAdapter(), { demo: false });
+    expect((await call(noDemo, 'POST', '/api/reset')).status).toBe(404);
+  });
+});
