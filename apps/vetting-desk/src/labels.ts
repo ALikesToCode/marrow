@@ -22,6 +22,9 @@ export const OFFICER_WORDING: Readonly<Record<string, string>> = {
   lastRunErrorLabel: 'The last agent run stopped:',
   startRunButton: 'Run the agent',
   startingRun: 'The agent is reading the deliverable…',
+  replaceRunHint:
+    'If the agent seems stuck, you can run it again in its place. The server allows that only once the run has gone on longer than its time limit; until then it refuses and says what the limit is.',
+  replaceRunButton: 'Run the agent again',
 
   returnReasonHint: 'Say what is missing or wrong, so the claim can be fixed and made again.',
   verdictLegend: 'Your decision',
