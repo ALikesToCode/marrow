@@ -58,12 +58,13 @@ const client = createApiClient({ baseUrl: '/api', getActingAs: actingAs.get });
 
 ## Theming
 
-`styles.css` is plain CSS. Every colour, font and size it uses is a custom property, so an app
-gives the screens its own look by setting them on `:root` and never needs a selector into the
-`marrow-*` classes. The defaults sit in `:where(:root)`, so any app rule wins. Newer tokens fall
-back to older ones (`--marrow-link` to `--marrow-accent`, `--marrow-card-bg` to `--marrow-bg`), so
-an app that sets only the older ones still gets a consistent look. The vetting desk and the
-done-checker each set their own in `src/web/styles.css`.
+`styles.css` is plain CSS. Its colours, its fonts, the base, title and label sizes, the radius, the
+gap and the screen width are custom properties, so an app gives the screens its own look by setting
+them on `:root`. Neither app's stylesheet selects a `marrow-*` class. The defaults sit in
+`:where(:root)`, so any app rule wins. Newer tokens fall back to older ones, such as `--marrow-link`
+to `--marrow-accent` and `--marrow-card-bg` to `--marrow-bg`, so an app that sets only the older
+ones still gets a consistent look. The vetting desk and the done-checker each set their own in
+`src/web/styles.css`.
 
 | Group | Custom properties |
 | --- | --- |
