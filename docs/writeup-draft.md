@@ -31,7 +31,8 @@ The rules of proof live in the skeleton's core, so both apps get them:
 - Passing every check puts a claim in the review queue. Only a person accepts it.
 - Each criterion carries a rule, set by the person who writes it. The rule names the evidence kind
   the criterion takes and where its checks look. A claim of any other kind is refused before any
-  check runs.
+  check runs. An app can declare the params each kind's rule takes, and a rule that does not match
+  them is refused when the job is created.
 - Only a person in a reviewing role writes or changes the criteria.
 - Rewording a criterion retires every claim made for it, for good.
 - The record is append-only, apart from a reset that exists only in demo mode.
@@ -43,8 +44,8 @@ Two apps run on the skeleton.
 training module, a monthly report and a school visit summary. The officer gives each checklist
 item a rule, and a scripted agent claims each item with a quoted passage, a column of figures or a
 date. The checks read the deliverable itself. They reject a quote that is not in the section the
-rule names. They reject figures that are not the named column, or that do not add up to the stated
-total, and a date later than the due date.
+rule names, or that holds table markup. They reject figures that are not the named column, or that
+do not add up to the stated total, and a date later than the due date.
 
 Run the agent on the October report and the checks reject two claims. The district figures add up
 to 355, not the 365 in the report's Total row, and a quoted sentence about spending is not in the
@@ -57,16 +58,25 @@ developer picks what proves it: tests pass, build passes or files changed. A cod
 through the `marrow-done` CLI or an MCP server. The MCP server has four tools, to list tasks, get a
 task, submit a claim and get the status. It has no verdict tool.
 
-The checks ignore what the agent says it ran. They clone the agent's committed work into a fresh
-folder, run the task's own commands there, and read the diff from a base commit pinned when the
-task was written. In the sample, the agent reports exit code 0 for the tests. The check runs them,
-gets exit code 1 and shows the failing assertion. A file list offered as proof that the tests pass
-is refused before any check runs. A fix the agent has not committed does not count.
+The checks ignore what the agent says it ran. Every claim names a full commit hash, which the CLI
+and the MCP server fill in from the repository's HEAD unless the agent names another commit. The
+checks clone that commit into a fresh folder, run the task's own commands there, and read the diff
+from a base commit pinned when the task was written. In the sample, the agent reports exit code 0
+for the tests. The check runs them, gets exit code 1 and shows the failing assertion. A file list
+offered as proof that the tests pass is refused before any check runs. A fix the agent has not
+committed does not count. Every live claim of a task must be about the same commit. A claim is
+live while its checks run, while it waits for review and once a developer accepts it. To move to a
+new commit, the developer returns the claims about the old one. A claim on a commit that holds a
+symlink pointing outside the clone is rejected, so the tests cannot read a file that was never
+committed.
 
 Both apps run with no API key and at no cost, because each ships a scripted demo agent. Each starts
 with seeded sample jobs, and in demo mode a reset puts them back. All the sample data is invented.
 In the vetting desk that means the programme, districts, organisations, people and figures. In the
 done-checker it means the small library and its three tasks.
+
+The two apps share the skeleton's screens, and each gives them its own look through CSS custom
+properties. A job page opens with a summary of where each criterion stands.
 
 Both apps also have a Cloudflare Workers build configured. Neither is deployed yet. Workers cannot
 start processes, so the done-checker's Workers build replays results recorded by running the local
@@ -123,7 +133,9 @@ was still there when the rest was built. Tasks 14 to 32, the server and the scre
 outside Kiro on Kiro's design and task list, and their task boxes are ticked. Both apps were built
 outside Kiro on the finished skeleton, and neither has a Kiro spec of its own. A code review of the
 skeleton and both apps, also outside Kiro, found the holes listed under Challenges. Each one was
-reproduced before it was fixed.
+reproduced before it was fixed. A second review outside Kiro found four more gaps, described under
+Challenges, and each was fixed with regression tests. A design pass gave the two apps distinct
+themes on the shared screens.
 
 TODO(kiro): if a Kiro hook or an MCP registration for the done-checker is added under `.kiro/`,
 describe it here: what triggers it, what it runs, and what happened when Kiro used it.
@@ -178,6 +190,30 @@ The same review found more:
 Every write now needs the acting-identity header, which blocks cross-site posts. The done-checker
 runs its checks on a fresh clone of the committed work, against a base pinned to a commit hash.
 
+**A second review.** It confirmed that 15 of those findings were closed and that the sixteenth, a
+stuck run, was closed in the API only. A job left running now offers a new run on its page, and
+the server allows it only after its time limit for a run. The review also found four new gaps:
+
+- *Claims on different commits.* Each done-checker check cloned whatever HEAD was when it ran, so an
+  agent could prove "the tests pass" on a commit that weakened the tests, then prove "the change
+  touches the right files" on another commit that still failed them. Every claim now names a full
+  commit hash, and a claim is rejected when its commit differs from that of any other live claim on
+  the task.
+- *Committed symlinks.* Git commits a symlink as the path it points to, so a file committed as a
+  symlink into the agent's scratch folder let the tests run on code that was never committed. A
+  claim is now rejected when its commit holds a symlink whose target is an absolute path, climbs
+  out of the repository with `..`, directly or through other symlinks, or loops.
+- *Runs writing after a reset.* An agent run started before a demo reset kept storing its claims on
+  the fresh sample jobs, and a run replaced as stale kept writing after the newer run. Before each
+  write, a run now checks that it is still the job's current run. If a reset or a newer run has
+  replaced it, the run stores nothing more and answers `RUN_SUPERSEDED`.
+- *Unvalidated rule params.* A vetting desk rule with `Section` for `section` was stored, and its
+  quote check then took a quote from any section. A figure-sum rule with no column was accepted
+  and failed every claim on it. An app can now declare the params each evidence kind's rule takes.
+  The vetting desk does, and the server refuses a rule that does not match them when a job is
+  created and when the sample jobs load. The done-checker's rules take no params, and its server
+  refuses a rule that gives any.
+
 These later rules came from work outside Kiro, and the Kiro spec does not include them.
 
 ## Accomplishments that we're proud of
@@ -186,10 +222,11 @@ These later rules came from work outside Kiro, and the Kiro spec does not includ
   text. The other checks code changes by running commands and reading git. Each app's whole
   definition is in its `src/app.ts`.
 - The rules of proof sit in a core with no runtime dependencies, under fast-check properties. The
-  workspace has 688 tests, and all of them pass.
+  workspace has 750 tests, and all of them pass.
 - The done-checker does not trust the agent's repository. Its tests reproduce each trick that hid
   an edit from the earlier checks: moving the base tag, `assume-unchanged`, `.git/info/exclude`,
-  edits in an ignored `node_modules/`, renames, `git replace` and a `core.fsmonitor` hook.
+  edits in an ignored `node_modules/`, renames, `git replace`, a `core.fsmonitor` hook, claims
+  proven on different commits and a committed symlink out of the clone.
 - An agent can work through the MCP server or the CLI. Neither offers a verdict, and the API
   refuses one from the agent whatever role it sends.
 - Both apps run with no API key and no cost. Each app's sample jobs include a false claim that a
@@ -215,7 +252,8 @@ These later rules came from work outside Kiro, and the Kiro spec does not includ
   runs `marrow-done status` when Kiro reports a task complete. Then move this item into "How we
   built it".
 - Write Kiro specs for both apps, and bring the later rules into the skeleton spec: criterion
-  rules, who may write the contract, the acting-identity header and recovery from a stuck run.
+  rules and their declared params, who may write the contract, the acting-identity header,
+  recovery from a stuck run and stopping a run that has been replaced.
 - Close the two items the bugfix session left open: the fix's entry in `tasks.md`, and whether the
   same count-instead-of-name mistake appears anywhere else.
 - Deploy both apps to Cloudflare Workers. TODO(url)
