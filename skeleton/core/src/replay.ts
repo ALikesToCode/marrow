@@ -18,6 +18,8 @@ import type {
 } from './events';
 import { ok, err } from './result';
 import type { Result } from './result';
+import { isBlank } from './text';
+import { normaliseVerdictReason } from './verdict-reason';
 
 export const EMPTY_STATE: JobState = {
   id: '',
@@ -289,8 +291,8 @@ function applyCheckResult(
 /**
  * Applies a verdict under the same guards recordVerdict uses, so a log can never hold a verdict
  * that the command would have refused: the job is not done, the claim exists and is awaiting
- * review, a reviewer is named, and the self-review flag says truly whether the reviewer is the
- * submitter. The gate policy itself (roles, whether self-review is allowed) belongs to the app
+ * review, a reviewer is named (not only spaces and format characters), the reason keeps the
+ * reason rules, and the self-review flag says truly whether the reviewer is the submitter. The gate policy itself (roles, whether self-review is allowed) belongs to the app
  * and is not in the log, so it is enforced by the command only.
  */
 function applyVerdict(
@@ -317,8 +319,12 @@ function applyVerdict(
     });
   }
   const reviewer = event.verdict.reviewerIdentity;
-  if (typeof reviewer !== 'string' || reviewer.trim() === '') {
+  if (typeof reviewer !== 'string' || isBlank(reviewer)) {
     return err({ code: 'IDENTITY_MISSING', message: `the verdict on claim ${claim.id} names no reviewer` });
+  }
+  const reason = normaliseVerdictReason(event.verdict.decision, event.verdict.reason);
+  if (!reason.ok) {
+    return err({ code: reason.error.code, message: `the verdict on claim ${claim.id} breaks the reason rules: ${reason.error.message}` });
   }
   if (event.verdict.selfReviewed !== (reviewer === claim.submitterIdentity)) {
     return err({

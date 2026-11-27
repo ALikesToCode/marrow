@@ -26,6 +26,8 @@ import type { Result } from './result';
 import { isRetired } from './replay';
 import { criterionNeedsClaim } from './agent-runner';
 import { checkContractAuthor, isAgentIdentity } from './acting-rules';
+import { isBlank } from './text';
+import { normaliseVerdictReason } from './verdict-reason';
 
 /**
  * Produce the event that creates a new job, written by `author`.
@@ -493,13 +495,15 @@ export function changeCriterion(
  * 2. Claim exists (CLAIM_NOT_FOUND)
  * 3. Claim has no verdict yet: accepted or returned (CLAIM_ALREADY_DECIDED)
  * 4. Claim status is 'awaiting_review'; submitted, rejected by a check or retired (CLAIM_NOT_AWAITING_REVIEW)
- * 5. actingIdentity.identity is non-empty (IDENTITY_MISSING)
- * 5a. actingIdentity.identity is not the app's agent identity, compared trimmed and
- *     case-insensitively, whatever the role (AGENT_IDENTITY_NOT_PERMITTED)
+ * 5. actingIdentity.identity shows something: not empty, nor only spaces and format characters
+ *    such as the zero-width space (IDENTITY_MISSING)
+ * 5a. actingIdentity.identity is not the app's agent identity, compared as `sameIdentity`
+ *     compares, whatever the role (AGENT_IDENTITY_NOT_PERMITTED)
  * 6. actingIdentity.role is in appDef.gatePolicy.allowedRoles (ROLE_NOT_PERMITTED)
  * 7. Self-review forbidden when allowSelfReview is false (SELF_REVIEW_FORBIDDEN)
- * 8. Reason length rules, after trimming: return requires 1–1000 chars; accept allows null or ≤ 1000 chars
- *    (VERDICT_REASON_INVALID). The reason is recorded trimmed; a blank accept reason is recorded as null.
+ * 8. Reason length rules, once the spaces and format characters at either end are trimmed: return
+ *    requires 1–1000 chars; accept allows null or ≤ 1000 chars (VERDICT_REASON_INVALID). The reason
+ *    is recorded trimmed; a blank accept reason is recorded as null (see `normaliseVerdictReason`).
  */
 export function recordVerdict(
   state: JobState,
@@ -554,8 +558,8 @@ export function recordVerdict(
     });
   }
 
-  // 5. Identity must be non-empty
-  if (actingIdentity.identity.trim() === '') {
+  // 5. Identity must show something: spaces and format characters only are no identity
+  if (isBlank(actingIdentity.identity)) {
     return err({
       code: 'IDENTITY_MISSING',
       message: 'reviewer identity must not be empty',
@@ -589,26 +593,11 @@ export function recordVerdict(
     });
   }
 
-  // 8. Reason validation, on the reason without its surrounding spaces: a reason of spaces only
-  //    is no reason.
-  const trimmed = reason === null ? null : reason.trim();
-  if (decision === 'return') {
-    if (trimmed === null || trimmed.length < 1 || trimmed.length > 1000) {
-      return err({
-        code: 'VERDICT_REASON_INVALID',
-        message: 'a reason between 1 and 1000 characters is required when returning a claim',
-      });
-    }
-  } else {
-    // accept
-    if (trimmed !== null && trimmed.length > 1000) {
-      return err({
-        code: 'VERDICT_REASON_INVALID',
-        message: 'reason must be 1000 characters or fewer',
-      });
-    }
-  }
-  const recordedReason = trimmed === '' ? null : trimmed;
+  // 8. Reason validation, on the reason without the spaces and format characters around it: a
+  //    reason of only those is no reason.
+  const checkedReason = normaliseVerdictReason(decision, reason);
+  if (!checkedReason.ok) return checkedReason;
+  const recordedReason = checkedReason.value;
 
   const selfReviewed = actingIdentity.identity === foundClaim.submitterIdentity;
 

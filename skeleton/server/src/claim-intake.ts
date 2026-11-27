@@ -1,4 +1,4 @@
-import { checkContractAuthor, err, ok } from '@marrow/core';
+import { checkContractAuthor, err, isBlank, ok } from '@marrow/core';
 import type { ActingIdentity, AppDefinition, AppError, ClaimInput, ClaimStatus, Id, JobState, Result } from '@marrow/core';
 import { buildClaimBatch, findClaim } from './claim-batch';
 import { appendToJob, loadJob, withConflictRetry } from './job-store';
@@ -6,9 +6,12 @@ import type { ServerDeps } from './job-store';
 
 export const MAX_IDENTITY_LENGTH = 256;
 
-/** The acting identity recorded on claims and verdicts must be 1 to 256 characters. */
+/**
+ * The acting identity recorded on claims and verdicts must be 1 to 256 characters, and show
+ * something: spaces and format characters such as the zero-width space are no identity.
+ */
 export function checkActingIdentity(acting: ActingIdentity): AppError | null {
-  if (acting.identity.trim() === '') {
+  if (isBlank(acting.identity)) {
     return { code: 'IDENTITY_MISSING', message: 'no acting identity was given' };
   }
   if (acting.identity.length > MAX_IDENTITY_LENGTH) {

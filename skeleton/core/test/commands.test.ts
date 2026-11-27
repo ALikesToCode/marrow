@@ -336,8 +336,11 @@ describe('who may write or change the done contract', () => {
     const cases: Array<[{ identity: string; role: string }, string]> = [
       [{ identity: '', role: 'reviewer' }, 'IDENTITY_MISSING'],
       [{ identity: '   ', role: 'reviewer' }, 'IDENTITY_MISSING'],
+      [{ identity: '\u200b', role: 'reviewer' }, 'IDENTITY_MISSING'],
+      [{ identity: ' \u2060\ufeff ', role: 'reviewer' }, 'IDENTITY_MISSING'],
       [{ identity: 'agent@test', role: 'reviewer' }, 'AGENT_IDENTITY_NOT_PERMITTED'],
       [{ identity: ' Agent@Test ', role: 'reviewer' }, 'AGENT_IDENTITY_NOT_PERMITTED'],
+      [{ identity: '\u200bagent@test\u200e', role: 'reviewer' }, 'AGENT_IDENTITY_NOT_PERMITTED'],
       [{ identity: 'agent@test', role: 'agent' }, 'AGENT_IDENTITY_NOT_PERMITTED'],
       [{ identity: 'viewer@test', role: 'viewer' }, 'ROLE_NOT_PERMITTED'],
       [{ identity: 'writer@test', role: '' }, 'ROLE_NOT_PERMITTED'],
@@ -1091,6 +1094,36 @@ describe('recordVerdict reasons', () => {
     for (const reason of [' ', '   ', '\t\n ']) {
       const result = recordVerdict(state, makeAppDef(), claimId, reviewer, 'return', reason, 'evt-v', EVEN_LATER);
       expect(!result.ok && result.error.code).toBe('VERDICT_REASON_INVALID');
+    }
+  });
+
+  // Zero-width space, word joiner, byte-order mark, left-to-right mark, zero-width joiner: format
+  // characters (\p{Cf}) that show nothing on screen.
+  const INVISIBLE = ['\u200b', ' \u200b ', '\u2060\ufeff', '\u200e', '\t\u200d\n'];
+
+  it('refuses a return whose reason is only format characters and spaces', () => {
+    const { state, claimId } = makeAwaitingReviewState();
+    for (const reason of INVISIBLE) {
+      const result = recordVerdict(state, makeAppDef(), claimId, reviewer, 'return', reason, 'evt-v', EVEN_LATER);
+      expect(!result.ok && result.error.code, JSON.stringify(reason)).toBe('VERDICT_REASON_INVALID');
+    }
+  });
+
+  it('stores a reason without surrounding format characters, and an invisible accept reason as none', () => {
+    const { state, claimId } = makeAwaitingReviewState();
+    const returned = recordVerdict(state, makeAppDef(), claimId, reviewer, 'return', '\u200b Quote the final report. \ufeff', 'evt-v', EVEN_LATER);
+    expect(returned.ok && returned.value[0].verdict.reason).toBe('Quote the final report.');
+    for (const reason of INVISIBLE) {
+      const accepted = recordVerdict(state, makeAppDef(), claimId, reviewer, 'accept', reason, 'evt-v', EVEN_LATER);
+      expect(accepted.ok && accepted.value[0].verdict.reason, JSON.stringify(reason)).toBeNull();
+    }
+  });
+
+  it('refuses a reviewer identity of format characters only → IDENTITY_MISSING', () => {
+    const { state, claimId } = makeAwaitingReviewState();
+    for (const identity of INVISIBLE) {
+      const result = recordVerdict(state, makeAppDef(), claimId, { identity, role: 'reviewer' }, 'accept', null, 'evt-v', EVEN_LATER);
+      expect(!result.ok && result.error.code, JSON.stringify(identity)).toBe('IDENTITY_MISSING');
     }
   });
 

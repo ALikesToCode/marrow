@@ -146,7 +146,9 @@ describe('createApp start-up', () => {
   });
 
   it('fails to start without an agent identity', async () => {
-    await expect(createApp(new MemoryAdapter(), stubApp({ agentIdentity: ' ' }), identity)).rejects.toBeInstanceOf(StartupError);
+    for (const agentIdentity of [' ', '\u200b', ' \ufeff ']) {
+      await expect(createApp(new MemoryAdapter(), stubApp({ agentIdentity }), identity), JSON.stringify(agentIdentity)).rejects.toBeInstanceOf(StartupError);
+    }
   });
 
   it('fails to start when no seed claim fails a check, and says what is missing', async () => {
