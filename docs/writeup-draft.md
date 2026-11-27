@@ -87,7 +87,7 @@ done-checker on the sample tasks. Its screens say so.
 
 This is a solo entry, started on 23 November 2026.
 
-**Steering first.** Before the first Kiro session I wrote three steering files by hand, each marked
+**Steering first.** Before the first Kiro session I wrote three steering files outside Kiro, each marked
 `inclusion: always`. `product.md` states the problem, the position, the rules of proof and the two
 apps. `tech.md` sets the stack and the rules for the core: no runtime dependencies, pure functions
 over plain data, time and ids passed in, and errors returned as typed results. `structure.md` sets

@@ -185,7 +185,7 @@ and it refuses new tasks. Each app's README gives the steps to create the databa
 
 The full record, session by session, is in [`docs/kiro-usage-log.md`](docs/kiro-usage-log.md).
 
-- The three steering files, `product.md`, `tech.md` and `structure.md`, were written by hand before
+- The three steering files, `product.md`, `tech.md` and `structure.md`, were written outside Kiro before
   the first Kiro session. Each is marked `inclusion: always`.
 - Kiro CLI, in spec mode, wrote the skeleton spec in `.kiro/specs/skeleton/`: requirements with EARS
   acceptance criteria, a design with correctness properties for property-based tests, and a task

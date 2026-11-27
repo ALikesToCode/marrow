@@ -6,9 +6,9 @@ Kiro produced, what was changed afterwards and why.
 ## 23 Nov 2026
 
 - Installed Kiro CLI 3.5.0.
-- Wrote the three steering files (`product.md`, `tech.md`, `structure.md`) by hand before any Kiro
+- Wrote the three steering files (`product.md`, `tech.md`, `structure.md`) outside Kiro before any Kiro
   session, so that every spec starts from the same rules of proof and package boundaries.
-- Repository layout, licence and workspace config were created by hand. No application code exists
+- Repository layout, licence and workspace config were created outside Kiro. No application code exists
   yet; it will come from Kiro spec sessions.
 - Session 1, Kiro CLI 3.5.0, V3 engine, spec mode, headless (`kiro-cli chat --v3 --no-interactive
   --mode spec`), tools limited to file read and write. Prompt: create the `skeleton` spec, requirements
@@ -48,7 +48,7 @@ Kiro produced, what was changed afterwards and why.
 ## 25 Nov 2026
 
 - No Kiro session: the account is still at its monthly limit (`MONTHLY_REQUEST_COUNT`) and the
-  hackathon credits have not been redeemed. Edited `product.md` by hand to state the position
+  hackathon credits have not been redeemed. Edited `product.md` outside Kiro to state the position
   (a guard on agent work, with the person setting the contract and holding the gate).
 
 ## 26 Nov 2026
@@ -71,7 +71,7 @@ Kiro produced, what was changed afterwards and why.
   duplicate expected checks; a new property generates duplicates and unexpected names. Tests went
   from 65 to 81, all passing. The session ended at the account's monthly limit before Kiro added the
   task entry to `tasks.md` or reported on point 7 (the same mistake elsewhere), so both are open.
-  Kiro had switched the spec's type to "bugfix" in `.config.kiro`; that one line was restored by hand.
+  Kiro had switched the spec's type to "bugfix" in `.config.kiro`; that one line was restored outside Kiro.
 
 ## 27 Nov 2026
 
