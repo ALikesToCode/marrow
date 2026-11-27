@@ -1,11 +1,11 @@
 import type { Check } from '@marrow/core';
-import { collapseSpaces, describeRegion, findQuotes, findSection, regionOf, sectionTitles, wordsIn } from '../document';
+import { collapseSpaces, describeRegion, findQuotes, findSection, hasTableMarkup, regionOf, sectionTitles, wordsIn } from '../document';
 import { fail, jobDeliverable, pass, specField, textField } from './evidence';
 import { quoteRule } from './rule';
 
 /**
  * The fewest words a quote may have, counting only words with letters in them. A two-word quote is
- * found almost anywhere and proves nothing, and table markup such as "| --- | --- |" is no text.
+ * found almost anywhere and proves nothing, and figures such as "148 86 121" are no text.
  */
 export const MIN_QUOTE_WORDS = 3;
 
@@ -27,8 +27,10 @@ export const citesJobDeliverable: Check = {
 };
 
 /**
- * The quoted passage appears in the deliverable the job spec names, within one section: not across
- * a heading. When the item's rule names a section, the passage must be in that one.
+ * The quoted passage is text, not a table row: it has no table markup ("|"). Figures in a table are
+ * for a figure-sum item, whose checks read the column. The passage appears in the deliverable the
+ * job spec names, within one section: not across a heading. When the item's rule names a section,
+ * the passage must be in that one.
  */
 export const quoteInDeliverable: Check = {
   name: 'quote-in-deliverable',
@@ -39,6 +41,13 @@ export const quoteInDeliverable: Check = {
     const { code, text } = deliverable.value;
     const quote = textField(evidence, 'quote');
     if (quote === null) return fail(name, 'The evidence has no quoted passage.');
+    if (hasTableMarkup(quote)) {
+      return fail(
+        name,
+        `The quote "${collapseSpaces(quote)}" has table markup in it ("|"), so it is part of a table, not a passage of text. ` +
+          'Quote a sentence from the text. Figures in a table are proved by an item with a figure-sum rule, whose checks read the column and add it up.',
+      );
+    }
     const words = wordsIn(quote).length;
     if (words < MIN_QUOTE_WORDS) {
       return fail(

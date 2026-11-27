@@ -156,7 +156,8 @@ describe('the vetting desk API, end to end on memory storage', () => {
     const app = await demoApi();
     const risks = criterion(await getJob(app, 'job-october-report'), 'oct-risks');
     const tries: Array<[string, RegExp]> = [
-      ['--- | ---', /is too short to show anything: it has 0 words with letters in it/],
+      ['--- | ---', /has table markup in it \("\|"\), so it is part of a table, not a passage of text/],
+      ['| District | Sessions held | Teachers trained |', /has table markup in it .*an item with a figure-sum rule/],
       ['by 31 October and 241 passed. ## Issues and risks - Road closures in Brackenholt', /runs across a heading/],
       ['Training continued in three districts during October.', /is under "Summary" in deliverable D-021, not under "Issues and risks"/],
     ];

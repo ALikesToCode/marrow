@@ -7,8 +7,8 @@ The officer who writes a checklist gives each item a rule: the kind of evidence 
 in the deliverable the checks look. Every claim on an item with no rule is turned away. An agent
 reads each deliverable and claims each item with the kind of evidence its rule names; the server
 refuses any other kind. The server then checks every
-claim against the deliverable itself. It turns a claim away when the quote is not in the
-deliverable or not in the section the rule names, when the agent's figures are not the column the
+claim against the deliverable itself. It turns a claim away when the quote is a table row, or is
+not in the deliverable or not in the section the rule names, when the agent's figures are not the column the
 rule names or that column does not add up to the total the deliverable states, or when the date the
 rule points to is after the due date. The checks can only turn a claim away; they never accept one.
 The officer reads each claim that is left and accepts it or returns it with a reason. A
@@ -122,7 +122,7 @@ wording and its rule:
 
 | Evidence kind | Checks, in order |
 | --- | --- |
-| `quoted-passage` | the item has a rule for this kind; cites the job's deliverable; the quote has at least three words with letters in them, is in the deliverable within one section, not across a heading, and is in the section the rule names if it names one |
+| `quoted-passage` | the item has a rule for this kind; cites the job's deliverable; the quote has no table markup (`\|`), since a table row is not a passage and a table's figures are for a `figure-sum` item; it has at least three words with letters in them, is in the deliverable within one section, not across a heading, and is in the section the rule names if it names one |
 | `figure-sum` | the item has a rule for this kind; cites the job's deliverable; the section the rule names exists; the agent's figures are exactly the column the rule names; the agent's total is the one the deliverable gives where the rule says (a table row, or the first figure after some words); the deliverable's own column adds up to that total |
 | `date-not-after` | the item has a rule for this kind; cites the job's deliverable; the agent's date is the one the deliverable writes straight after the label the rule names; that date, read from the deliverable, is on or before the due date in the job spec |
 

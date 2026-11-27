@@ -93,9 +93,9 @@ export function VettingDeskApp() {
               away. An agent reads the deliverable and claims each item with the kind of evidence its rule names.
             </p>
             <p>
-              Checks read the deliverable itself and turn away a claim whose quote is not in the section the rule
-              names, whose figures are not the column the rule names or do not add up to the stated total, or whose
-              date, read after the label the rule names, is after the due date.
+              Checks read the deliverable itself and turn away a claim whose quote is a table row or is not in the
+              section the rule names, whose figures are not the column the rule names or do not add up to the stated
+              total, or whose date, read after the label the rule names, is after the due date.
             </p>
             <p>
               You decide every claim that is left: accept it, or return it with a reason. A deliverable is signed off
