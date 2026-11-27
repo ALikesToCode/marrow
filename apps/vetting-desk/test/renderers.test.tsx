@@ -18,7 +18,7 @@ describe('evidence renderers', () => {
       payload: { deliverable: OCTOBER, quote: 'They are rescheduled for 18 and 19 November.' },
     });
     expect(html).toContain('<mark class="vd-mark">They are rescheduled for 18 and 19 November.</mark>');
-    expect(html).toContain('under “Issues and risks”');
+    expect(html).toContain('under &quot;Issues and risks&quot;');
   });
 
   it('keeps the line break of a quote that spans two lines', () => {
@@ -37,7 +37,7 @@ describe('evidence renderers', () => {
       evidenceKind: 'quoted-passage',
       payload: { deliverable: OCTOBER, quote: 'Expenditure in October was 92 per cent of the approved monthly budget.' },
     });
-    expect(html).toContain('<strong>Not found.</strong> This passage does not appear anywhere in “Monthly Progress Report: October 2026”.');
+    expect(html).toContain('<strong>Not found.</strong> This passage does not appear anywhere in &quot;Monthly Progress Report: October 2026&quot;.');
     expect(html).not.toContain('<mark');
   });
 

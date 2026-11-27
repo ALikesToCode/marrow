@@ -62,7 +62,7 @@ function FigureSum({ evidence }: { evidence: Evidence }) {
     <div className="vd-evidence">
       <table className="vd-figures">
         <caption>
-          Figures the agent read from {sectionName === null ? 'the deliverable' : `“${sectionName}”`}
+          Figures the agent read from {sectionName === null ? 'the deliverable' : `"${sectionName}"`}
           {column ? `, ${column.name} column` : ''}
         </caption>
         <thead>
@@ -143,7 +143,7 @@ function InDeliverable({ deliverable, quote }: { deliverable: string | null; quo
     return (
       <>
         <p className="vd-notice vd-notice--missing">
-          <strong>Not found.</strong> This passage does not appear anywhere in “{title}”.
+          <strong>Not found.</strong> This passage does not appear anywhere in "{title}".
         </p>
         <WholeDeliverable title={title} text={text} />
       </>
@@ -155,11 +155,11 @@ function InDeliverable({ deliverable, quote }: { deliverable: string | null; quo
   return (
     <figure className="vd-excerpt">
       <figcaption>
-        <strong>Found</strong> in “{title}”{section ? `, under “${section.title}”` : ''}. The quoted passage is
+        <strong>Found</strong> in "{title}"{section ? `, under "${section.title}"` : ''}. The quoted passage is
         highlighted.
       </figcaption>
       <Highlighted
-        label={`Excerpt from “${title}”`}
+        label={`Excerpt from "${title}"`}
         text={text}
         from={from}
         to={to}
@@ -173,7 +173,7 @@ function InDeliverable({ deliverable, quote }: { deliverable: string | null; quo
 
 function WholeDeliverable(props: { title: string; text: string; mark?: { start: number; end: number } }) {
   const { title, text, mark } = props;
-  const label = `Whole text of “${title}”`;
+  const label = `Whole text of "${title}"`;
   return (
     <details className="vd-whole">
       <summary>Show the whole deliverable</summary>
