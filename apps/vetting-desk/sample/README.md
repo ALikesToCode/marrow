@@ -14,5 +14,8 @@ and every number are made up for the demo. No real programme document or persona
 `agent-script.json` marks each claim with what should happen to it (`expect`), so the tests can
 check that the false claims are rejected and the honest ones reach the review queue.
 
+The agent's claims never carry the due date or the deliverable text. The checks read both from the
+job spec the officer set, and the deliverable text that is bundled with the app.
+
 The deliverables are hard-wrapped, so a quote can span a line break. A quote matches when it appears
 in the document after runs of whitespace are collapsed to one space.
