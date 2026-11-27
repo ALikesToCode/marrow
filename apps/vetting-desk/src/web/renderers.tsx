@@ -145,7 +145,7 @@ function InDeliverable({ deliverable, quote }: { deliverable: string | null; quo
         <p className="vd-notice vd-notice--missing">
           <strong>Not found.</strong> This passage does not appear anywhere in “{title}”.
         </p>
-        <WholeDeliverable text={text} />
+        <WholeDeliverable title={title} text={text} />
       </>
     );
   }
@@ -158,32 +158,50 @@ function InDeliverable({ deliverable, quote }: { deliverable: string | null; quo
         <strong>Found</strong> in “{title}”{section ? `, under “${section.title}”` : ''}. The quoted passage is
         highlighted.
       </figcaption>
-      <Highlighted text={text} from={from} to={to} start={span.start} end={span.end} />
-      <WholeDeliverable text={text} mark={span} />
+      <Highlighted
+        label={`Excerpt from “${title}”`}
+        text={text}
+        from={from}
+        to={to}
+        start={span.start}
+        end={span.end}
+      />
+      <WholeDeliverable title={title} text={text} mark={span} />
     </figure>
   );
 }
 
-function WholeDeliverable({ text, mark }: { text: string; mark?: { start: number; end: number } }) {
+function WholeDeliverable(props: { title: string; text: string; mark?: { start: number; end: number } }) {
+  const { title, text, mark } = props;
+  const label = `Whole text of “${title}”`;
   return (
     <details className="vd-whole">
       <summary>Show the whole deliverable</summary>
       {mark ? (
-        <Highlighted text={text} from={0} to={text.length} start={mark.start} end={mark.end} />
+        <Highlighted label={label} text={text} from={0} to={text.length} start={mark.start} end={mark.end} />
       ) : (
-        <div className="vd-doc">{text}</div>
+        <ScrollingText label={label}>{text}</ScrollingText>
       )}
     </details>
   );
 }
 
-function Highlighted(props: { text: string; from: number; to: number; start: number; end: number }): ReactNode {
-  const { text, from, to, start, end } = props;
+function Highlighted(props: { label: string; text: string; from: number; to: number; start: number; end: number }): ReactNode {
+  const { label, text, from, to, start, end } = props;
   return (
-    <div className="vd-doc">
+    <ScrollingText label={label}>
       {text.slice(from, start)}
       <mark className="vd-mark">{text.slice(start, end)}</mark>
       {text.slice(end, to)}
+    </ScrollingText>
+  );
+}
+
+/** Deliverable text in a panel that scrolls. Focusable and named, so it can be scrolled from the keyboard. */
+function ScrollingText({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="vd-doc" role="region" aria-label={label} tabIndex={0}>
+      {children}
     </div>
   );
 }
