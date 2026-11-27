@@ -351,14 +351,16 @@ body {
 }
 
 .dc-banner--problem {
-  max-width: var(--dc-max);
-  margin: 0.5rem auto;
   border-color: var(--marrow-danger);
   background: var(--marrow-danger-bg);
 }
 
+/* Outside the task list's intro, the problem banner lines up with the page column. */
 .dc-header > .dc-banner--problem {
-  margin-inline: 1rem;
+  box-sizing: border-box;
+  width: calc(100% - 2rem);
+  max-width: var(--dc-max);
+  margin: 0.25rem auto 0.75rem;
 }
 
 .dc-main {
