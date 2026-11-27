@@ -30,6 +30,22 @@ function textParam(params: RuleParams, name: string): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 }
 
+/** Where a quoted-passage item's quote must come from, as the officer set it. */
+export interface QuoteRule {
+  /** The section the quote must be in, or null for any one section. */
+  section: string | null;
+}
+
+export function quoteRule(criterion: Readonly<Criterion>): Lookup<QuoteRule> {
+  const params = ruleParams(criterion, 'quoted-passage');
+  if (!params.ok) return params;
+  const section = textParam(params.value, 'section');
+  if (section === null && Object.hasOwn(params.value, 'section')) {
+    return { ok: false, reason: 'This item\'s rule gives a "section" param that is not a section heading. Give the heading, or leave the param out.' };
+  }
+  return { ok: true, value: { section } };
+}
+
 /** Where a figure-sum item's figures and their stated total are, as the officer set it. */
 export interface SumRule {
   /** The section that holds the table. */
@@ -89,6 +105,7 @@ export function dateRule(criterion: Readonly<Criterion>): Lookup<DateRule> {
 
 /** What each evidence kind needs from its rule's params, beyond the kind itself. */
 const READERS: Readonly<Record<string, (criterion: Readonly<Criterion>) => Lookup<unknown>>> = {
+  'quoted-passage': quoteRule,
   'figure-sum': sumRule,
   'date-not-after': dateRule,
 };

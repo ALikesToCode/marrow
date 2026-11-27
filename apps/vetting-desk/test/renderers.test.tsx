@@ -32,6 +32,15 @@ describe('evidence renderers', () => {
     expect(html).toContain('<mark class="vd-mark">complete for all five pupils\nand each pupil is placed in a group</mark>');
   });
 
+  it('says when the passage runs across a heading, as the quote check does', () => {
+    const html = render({
+      evidenceKind: 'quoted-passage',
+      payload: { deliverable: OCTOBER, quote: '241 passed. ## Issues and risks - Road closures in Brackenholt' },
+    });
+    expect(html).toContain('<strong>Not from one section.</strong> This passage runs across a heading');
+    expect(html).not.toContain('<mark');
+  });
+
   it('says plainly when the quoted passage is not in the deliverable', () => {
     const html = render({
       evidenceKind: 'quoted-passage',

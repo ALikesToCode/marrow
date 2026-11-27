@@ -10,15 +10,15 @@
       "createdBy": "officer-1",
       "criteria": [
         { "id": "m3-objectives", "wording": "The module states at least three learning objectives that a teacher can be observed doing.",
-          "rule": { "evidenceKind": "quoted-passage", "params": {} } },
+          "rule": { "evidenceKind": "quoted-passage", "params": { "section": "Learning objectives" } } },
         { "id": "m3-duration", "wording": "The session plan adds up to 180 minutes.",
           "rule": { "evidenceKind": "figure-sum", "params": { "section": "Session plan", "column": "Minutes", "totalPhrase": "The module runs for" } } },
         { "id": "m3-assessment", "wording": "The module includes an assessment task with a stated pass condition.",
-          "rule": { "evidenceKind": "quoted-passage", "params": {} } },
+          "rule": { "evidenceKind": "quoted-passage", "params": { "section": "Assessment task" } } },
         { "id": "m3-languages", "wording": "Materials are provided in English and Hindi.",
-          "rule": { "evidenceKind": "quoted-passage", "params": {} } },
+          "rule": { "evidenceKind": "quoted-passage", "params": { "section": "Accessibility and language" } } },
         { "id": "m3-trial", "wording": "The module was trialled with at least 30 teachers and the report says what changed as a result.",
-          "rule": { "evidenceKind": "quoted-passage", "params": {} } }
+          "rule": { "evidenceKind": "quoted-passage", "params": { "section": "Field trial" } } }
       ]
     },
     {
@@ -34,11 +34,11 @@
         { "id": "oct-totals", "wording": "The district figures add up to the stated total of teachers trained.",
           "rule": { "evidenceKind": "figure-sum", "params": { "section": "Training delivered", "column": "Teachers trained", "totalRow": "Total" } } },
         { "id": "oct-target", "wording": "The report compares teachers trained with the monthly target.",
-          "rule": { "evidenceKind": "quoted-passage", "params": {} } },
+          "rule": { "evidenceKind": "quoted-passage", "params": { "section": "Training delivered" } } },
         { "id": "oct-spend", "wording": "The report includes a section on expenditure against budget.",
-          "rule": { "evidenceKind": "quoted-passage", "params": {} } },
+          "rule": { "evidenceKind": "quoted-passage", "params": { "section": "Expenditure against budget" } } },
         { "id": "oct-risks", "wording": "Each issue listed has a dated action.",
-          "rule": { "evidenceKind": "quoted-passage", "params": {} } }
+          "rule": { "evidenceKind": "quoted-passage", "params": { "section": "Issues and risks" } } }
       ]
     },
     {
@@ -50,11 +50,11 @@
       "createdBy": "officer-1",
       "criteria": [
         { "id": "vis-count", "wording": "The summary covers at least 10 school visits.",
-          "rule": { "evidenceKind": "quoted-passage", "params": {} } },
+          "rule": { "evidenceKind": "quoted-passage", "params": { "section": "Visits made" } } },
         { "id": "vis-method", "wording": "The summary says how schools were chosen.",
-          "rule": { "evidenceKind": "quoted-passage", "params": {} } },
+          "rule": { "evidenceKind": "quoted-passage", "params": { "section": "Method" } } },
         { "id": "vis-recs", "wording": "The recommendations follow from what was observed.",
-          "rule": { "evidenceKind": "quoted-passage", "params": {} } }
+          "rule": { "evidenceKind": "quoted-passage", "params": { "section": "Recommendations" } } }
       ]
     }
   ]

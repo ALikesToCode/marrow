@@ -61,6 +61,23 @@ describe('criterion-has-rule', () => {
   });
 });
 
+describe('quoted-passage rules', () => {
+  it('rejects a section param that is not a section heading', async () => {
+    const criterion = sampleCriterion(OCTOBER, 'oct-target', { evidenceKind: 'quoted-passage', params: { section: 42 } });
+    const result = await run(criterionHasRule, quoted('A total of 365 teachers were trained'), snapshotFor(OCTOBER), criterion);
+    expect(result).toMatchObject({ passed: false });
+    expect(result.reason).toMatch(/gives a "section" param that is not a section heading/);
+  });
+
+  it('takes a quote from any one section when the rule names none', async () => {
+    const criterion = sampleCriterion(OCTOBER, 'oct-target', { evidenceKind: 'quoted-passage', params: {} });
+    const rule = await run(criterionHasRule, quoted('A total of 365 teachers were trained'), snapshotFor(OCTOBER), criterion);
+    const quote = await run(quoteInDeliverable, quoted('Training continued in three districts during October.'), snapshotFor(OCTOBER), criterion);
+    expect([rule.passed, quote.passed]).toEqual([true, true]);
+    expect(quote.reason).toBe('Found in deliverable D-021, under "Summary".');
+  });
+});
+
 describe('cites-job-deliverable', () => {
   it('passes when the evidence cites the deliverable in the job spec', async () => {
     const result = await run(citesJobDeliverable, quoted('anything'), snapshotFor(OCTOBER));
@@ -127,6 +144,66 @@ describe('quote-in-deliverable', () => {
     const short = await run(quoteInDeliverable, quoted('teachers  trained'), snapshotFor(OCTOBER));
     expect(short).toMatchObject({ passed: false });
     expect(short.reason).toMatch(/too short/);
+  });
+
+  it('counts only words with letters, so table markup and figures are not a quote', async () => {
+    for (const quote of ['--- | ---', '| --- | --- | --- |', '| 6 | 148 |', '| Total | 15 | 365 |', '4 November 2026']) {
+      const result = await run(quoteInDeliverable, quoted(quote), snapshotFor(OCTOBER));
+      expect([quote, result.passed]).toEqual([quote, false]);
+      expect(result.reason, quote).toMatch(/is too short to show anything: it has [01] words? with letters in it, and a quote needs at least 3/);
+    }
+  });
+
+  it('rejects a quote that runs across a heading, even when every word is in the deliverable', async () => {
+    for (const quote of [
+      '241 passed. ## Issues and risks - Road closures in Brackenholt cancelled two sessions.',
+      '## Field trial The module was trialled with 42 teachers',
+    ]) {
+      const snapshot = quote.includes('Field trial') ? snapshotFor(MODULE) : snapshotFor(OCTOBER);
+      const result = await run(quoteInDeliverable, quoted(quote, quote.includes('Field trial') ? MODULE_FILE : OCTOBER_FILE), snapshot);
+      expect(result.reason, quote).toMatch(/^The quoted passage runs across a heading in deliverable D-0\d\d, so it is not from one section/);
+    }
+  });
+
+  it('names the opening lines when the quote is above the first section', async () => {
+    const result = await run(quoteInDeliverable, quoted('Northfell Teacher Development Programme'), snapshotFor(OCTOBER));
+    expect(result).toMatchObject({ passed: true, reason: 'Found in deliverable D-021, in its opening lines, before the first section.' });
+  });
+
+  it('passes a quote in the section the rule names, and names it', async () => {
+    const result = await run(
+      quoteInDeliverable,
+      quoted('The module was trialled with 42 teachers from 6 schools in Aldermere district', MODULE_FILE),
+      snapshotFor(MODULE),
+      sampleCriterion(MODULE, 'm3-trial'),
+    );
+    expect(result).toMatchObject({
+      passed: true,
+      reason: 'Found in deliverable D-014, under "Field trial", the section this item\'s rule names.',
+    });
+    // "the oral check" is first in the session plan, but also in the assessment task.
+    const later = await run(
+      quoteInDeliverable,
+      quoted('the oral check', MODULE_FILE),
+      snapshotFor(MODULE),
+      sampleCriterion(MODULE, 'm3-assessment'),
+    );
+    expect(later.reason).toBe('Found in deliverable D-014, under "Assessment task", the section this item\'s rule names.');
+  });
+
+  it('rejects a real quote from another section than the rule names', async () => {
+    const summary = quoted('Attendance was lower in Brackenholt because of road closures in the second week.');
+    const target = await run(quoteInDeliverable, summary, snapshotFor(OCTOBER), sampleCriterion(OCTOBER, 'oct-target'));
+    expect(target).toMatchObject({
+      passed: false,
+      reason:
+        'The quoted passage is under "Summary" in deliverable D-021, not under "Training delivered", ' +
+        'the section this item\'s rule takes its quote from.',
+    });
+    // The report has no expenditure section, so no quote can prove that it has one.
+    const spend = await run(quoteInDeliverable, summary, snapshotFor(OCTOBER), sampleCriterion(OCTOBER, 'oct-spend'));
+    expect(spend.passed).toBe(false);
+    expect(spend.reason).toMatch(/which has no section headed "Expenditure against budget", the section this item's rule takes its quote from/);
   });
 
   it('rejects when the job names a deliverable that is not on file', async () => {

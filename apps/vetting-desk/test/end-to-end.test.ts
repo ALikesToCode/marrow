@@ -152,6 +152,30 @@ describe('the vetting desk API, end to end on memory storage', () => {
     expect(criterion(await getJob(app, 'job-october-report'), 'oct-totals').claims).toEqual([]);
   });
 
+  it('turns away table markup, a quote across a heading, and a quote from another section', async () => {
+    const app = await demoApi();
+    const risks = criterion(await getJob(app, 'job-october-report'), 'oct-risks');
+    const tries: Array<[string, RegExp]> = [
+      ['--- | ---', /is too short to show anything: it has 0 words with letters in it/],
+      ['by 31 October and 241 passed. ## Issues and risks - Road closures in Brackenholt', /runs across a heading/],
+      ['Training continued in three districts during October.', /is under "Summary" in deliverable D-021, not under "Issues and risks"/],
+    ];
+    for (const [quote, reason] of tries) {
+      const submitted = await call(app, 'POST', '/api/jobs/job-october-report/claims', {
+        as: AGENT,
+        body: {
+          criterionId: risks.id,
+          criterionWording: risks.wording,
+          evidence: { evidenceKind: 'quoted-passage', payload: { deliverable: 'deliverables/monthly-report-october.md', quote } },
+        },
+      });
+      expect([quote, submitted.status, submitted.body.claimStatus]).toEqual([quote, 201, 'rejected_by_check']);
+      const failed = latest(criterion(await getJob(app, 'job-october-report'), 'oct-risks'))!.checkResults.filter((r) => !r.passed);
+      expect(failed.map((result) => result.checkName), quote).toEqual(['quote-in-deliverable']);
+      expect(failed[0]?.reason, quote).toMatch(reason);
+    }
+  });
+
   it('turns away figures from a column other than the one the rule names', async () => {
     const app = await demoApi();
     const totals = criterion(await getJob(app, 'job-october-report'), 'oct-totals');

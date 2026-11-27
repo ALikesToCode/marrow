@@ -17,6 +17,15 @@ export function collapseSpaces(value: string): string {
 }
 
 /**
+ * The words in a passage: runs of letters, such as "teachers" or "don't". Table markup ("| --- |"),
+ * figures and dots are not words, so they do not make a short quote look long. "Five-minute" is
+ * two words.
+ */
+export function wordsIn(passage: string): string[] {
+  return passage.match(/\p{L}+(?:['’]\p{L}+)*/gu) ?? [];
+}
+
+/**
  * Where a quote first appears in the text. The deliverables are hard-wrapped, so the quote matches
  * when it appears after runs of whitespace in both are collapsed to one space. The span is in the
  * original text. Returns null when the quote is blank or not in the text.
@@ -106,15 +115,35 @@ export function sectionTitles(text: string): string[] {
     .map((section) => section.title);
 }
 
-/** The smallest section, below the document title, that contains the offset. */
-export function sectionAt(text: string, offset: number): Section | undefined {
-  let found: Section | undefined;
-  for (const section of sectionsOf(text)) {
-    if (section.level > 1 && section.start <= offset && offset < section.end) {
-      if (found === undefined || section.level > found.level) found = section;
-    }
-  }
-  return found;
+/** The part of a deliverable between one heading line and the next. */
+export interface Region {
+  /** The heading above the region, or null for the opening lines: the title and what follows it. */
+  section: Section | null;
+  /** Offset just after the heading line above, or 0 for the opening lines. */
+  start: number;
+  /** Offset where the next heading line starts, or the end of the text. */
+  end: number;
+}
+
+/**
+ * The region that holds the whole span, or null when the span runs into or across a heading line,
+ * so that it is not text from one section.
+ */
+export function regionOf(text: string, span: Span): Region | null {
+  const headings = sectionsOf(text);
+  if (headings.some((heading) => heading.start < span.end && span.start < heading.bodyStart)) return null;
+  const above = headings.filter((heading) => heading.bodyStart <= span.start).at(-1);
+  const next = headings.find((heading) => heading.start > span.start);
+  return {
+    section: above !== undefined && above.level > 1 ? above : null,
+    start: above?.bodyStart ?? 0,
+    end: next?.start ?? text.length,
+  };
+}
+
+/** Where a region is, for messages: 'under "Field trial"' or 'in its opening lines'. */
+export function describeRegion(region: Region): string {
+  return region.section === null ? 'in its opening lines, before the first section' : `under "${region.section.title}"`;
 }
 
 export interface TableColumn {

@@ -10,14 +10,24 @@ import {
   longDate,
   matchingColumn,
   numericColumns,
-  sectionAt,
+  regionOf,
   sectionTitles,
   tablesIn,
+  wordsIn,
 } from '../src/document';
 import { deliverableText } from '../src/sample';
 
 const report = deliverableText('deliverables/monthly-report-october.md') ?? '';
 const moduleText = deliverableText('deliverables/module-3-classroom-assessment.md') ?? '';
+
+describe('wordsIn', () => {
+  it('counts runs of letters, not markup, figures or dots', () => {
+    expect(wordsIn('| --- | --- |')).toEqual([]);
+    expect(wordsIn('| Total | 15 | 365 |')).toEqual(['Total']);
+    expect(wordsIn("A five-minute check, don't skip it.")).toEqual(['A', 'five', 'minute', 'check', "don't", 'skip', 'it']);
+    expect(wordsIn('Lehrkräfte geschult')).toEqual(['Lehrkräfte', 'geschult']);
+  });
+});
 
 describe('findQuote', () => {
   it('finds a quote that spans a line break and returns the span in the original text', () => {
@@ -56,12 +66,20 @@ describe('sections', () => {
     ]);
   });
 
-  it('finds a section by name, ignoring case, and the section around an offset', () => {
+  it('finds a section by name, ignoring case', () => {
     const section = findSection(report, 'training DELIVERED');
     expect(section?.title).toBe('Training delivered');
-    const quote = findQuote(report, 'Printed trackers reached Corrowick four days late.');
-    expect(sectionAt(report, quote!.start)?.title).toBe('Issues and risks');
     expect(findSection(report, 'Expenditure against budget')).toBeUndefined();
+  });
+
+  it('places a span between two headings, or nowhere when it touches a heading line', () => {
+    const late = regionOf(report, findQuote(report, 'Printed trackers reached Corrowick four days late.')!);
+    expect(late?.section?.title).toBe('Issues and risks');
+    expect(report.slice(late!.start, late!.end).trim().startsWith('- Road closures')).toBe(true);
+    expect(regionOf(report, findQuote(report, 'Submitted 4 November 2026')!)?.section).toBeNull();
+    expect(regionOf(report, findQuote(report, '241 passed. ## Issues and risks')!)).toBeNull();
+    expect(regionOf(report, findQuote(report, '## Summary Training continued')!)).toBeNull();
+    expect(regionOf(report, findQuote(report, '# Monthly Progress Report')!)).toBeNull();
   });
 });
 

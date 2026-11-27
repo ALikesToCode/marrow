@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { Evidence, EvidenceRenderers } from '@marrow/ui';
-import { documentTitle, findColumnWithFigures, findQuote, longDate, sectionAt, sectionsOf } from '../document';
+import { describeRegion, documentTitle, findColumnWithFigures, findQuote, findQuotes, longDate, regionOf } from '../document';
 import { deliverableText } from '../sample';
 
 /**
@@ -146,31 +146,42 @@ function InDeliverable(props: { deliverable: string | null; quote: string | null
     return <p className="vd-notice">The deliverable this evidence cites is not on file, so it cannot be shown here.</p>;
   }
   const title = documentTitle(text) ?? deliverable ?? 'the deliverable';
-  const span = quote === null ? null : findQuote(text, quote);
-  if (span === null) {
+  const matches = quote === null ? [] : findQuotes(text, quote);
+  // The same reading as the quote check: the first place the passage sits within one section.
+  const placed = matches.flatMap((span) => {
+    const region = regionOf(text, span);
+    return region === null ? [] : [{ span, region }];
+  })[0];
+  if (placed === undefined) {
     return (
       <>
         <p className="vd-notice vd-notice--missing">
-          <strong>Not found.</strong> This {what} does not appear anywhere in "{title}".
+          {matches.length === 0 ? (
+            <>
+              <strong>Not found.</strong> This {what} does not appear anywhere in "{title}".
+            </>
+          ) : (
+            <>
+              <strong>Not from one section.</strong> This {what} runs across a heading in "{title}".
+            </>
+          )}
         </p>
         <WholeDeliverable title={title} text={text} />
       </>
     );
   }
-  const section = sectionAt(text, span.start);
-  const from = section?.start ?? 0;
-  const to = section?.end ?? firstSectionStart(text);
+  const { span, region } = placed;
   return (
     <figure className="vd-excerpt">
       <figcaption>
-        <strong>Found</strong> in "{title}"{section ? `, under "${section.title}"` : ''}.{' '}
+        <strong>Found</strong> in "{title}", {describeRegion(region)}.{' '}
         {what === 'date' ? 'The date is highlighted.' : 'The quoted passage is highlighted.'}
       </figcaption>
       <Highlighted
         label={`Excerpt from "${title}"`}
         text={text}
-        from={from}
-        to={to}
+        from={region.section?.start ?? 0}
+        to={region.end}
         start={span.start}
         end={span.end}
       />
@@ -212,9 +223,4 @@ function ScrollingText({ label, children }: { label: string; children: ReactNode
       {children}
     </div>
   );
-}
-
-/** Where the first section below the title starts: the end of the document's opening lines. */
-function firstSectionStart(text: string): number {
-  return sectionsOf(text).find((section) => section.level > 1)?.start ?? text.length;
 }
