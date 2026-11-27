@@ -85,6 +85,15 @@ Kiro produced, what was changed afterwards and why.
   client against the real server confirmed the contract: an agent's own verdict and a return without
   a reason are refused, a false quote is rejected by a check, and rewording a criterion retires its
   claims.
-- Gaps in core found while building the server, left for the next core change: `recordVerdict` and
-  `completeRun` do not refuse a done job (the server refuses it), evidence kinds are looked up with
-  `in`, and the scripted runner re-submits criteria that are already accepted.
+- Gaps in core found while building the server: `recordVerdict` and `completeRun` did not refuse a
+  done job, evidence kinds were looked up with `in`, and the scripted runner re-submitted criteria that
+  were already accepted. Fixed outside Kiro the same day, test first, with three new properties
+  (core 81 to 110 tests).
+- Both apps were built outside Kiro on 27 Nov, on the finished skeleton and without a Kiro spec of
+  their own. The vetting desk: quote, section, figure-sum and date checks on bundled invented
+  deliverables, its own scripted agent, a local Node server and a Workers entry, 52 tests. The
+  done-checker: checks that re-run the task's own test and build commands and read the git diff, a
+  recorded executor for the hosted demo (results recorded by really running the local executor on the
+  invented sample project), the `marrow-done` CLI and an MCP server with no verdict tool, 74 tests.
+  `wrangler deploy --dry-run` and a local `wrangler dev` run pass for both; nothing is deployed.
+  Whole workspace: 494 tests pass.
