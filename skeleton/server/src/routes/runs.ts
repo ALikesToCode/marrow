@@ -17,8 +17,9 @@ import { parseClaimInput } from '../request-validation';
  * 4. Append agent-run-completed, with the error text when the run failed.
  *
  * A runner that returns an error, throws, returns no claims, or returns a claim the server refuses
- * still ends with agent-run-completed, so the job never stays running. Claims already stored stay
- * stored: the record is append-only.
+ * still ends with agent-run-completed. Storing the completion is retried; if it still cannot be
+ * stored, or the process dies mid-run, a new run may replace this one once it has been running for
+ * longer than `staleRunAfterMs`. Claims already stored stay stored: the record is append-only.
  */
 export function registerRunRoutes(app: Hono<ServerEnv>, deps: ServerDeps): void {
   app.post('/jobs/:jobId/runs', async (c) => {
@@ -37,7 +38,7 @@ export async function runAgent(deps: ServerDeps, jobId: Id): Promise<RunOutcome>
   const started = await withConflictRetry(async (): Promise<Result<JobState, AppError>> => {
     const loaded = await loadJob(deps.storage, jobId);
     if (!loaded.ok) return loaded;
-    const command = startRun(loaded.value.state, deps.newId(), deps.now());
+    const command = startRun(loaded.value.state, deps.newId(), deps.now(), { staleRunAfterMs: deps.staleRunAfterMs });
     if (!command.ok) return command;
     const appended = await deps.storage.appendBatch(jobId, command.value, loaded.value.seq);
     if (!appended.ok) return appended;
@@ -64,17 +65,21 @@ export async function runAgent(deps: ServerDeps, jobId: Id): Promise<RunOutcome>
     }
   }
 
+  // A run left running blocks the job until it is stale, so a failed store of the completion is
+  // tried again, as a conflict is.
   const completed = await withConflictRetry(async (): Promise<Result<JobState, AppError>> => {
     const loaded = await loadJob(deps.storage, jobId);
     if (!loaded.ok) return loaded;
     // Done is terminal: if reviewers finished the job during the run, record nothing more.
     if (loaded.value.state.status === 'done') return ok(loaded.value.state);
+    // A newer run replaced this one as stale; its completion is not this run's to record.
+    if (loaded.value.state.runStartedAt !== started.value.runStartedAt) return ok(loaded.value.state);
     const command = completeRun(loaded.value.state, failure?.message ?? null, deps.newId(), deps.now());
     if (!command.ok) return command;
     const appended = await deps.storage.appendBatch(jobId, command.value, loaded.value.seq);
     if (!appended.ok) return appended;
     return applyEvent(loaded.value.state, command.value[0]);
-  });
+  }, ['CONFLICT', 'STORAGE_ERROR']);
   if (!completed.ok) {
     const message = `the run could not be recorded as finished: ${completed.error.message}`;
     return { kind: 'finished', state: latest, error: { code: completed.error.code, message } };

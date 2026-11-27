@@ -278,3 +278,113 @@ describe('POST /jobs/:jobId/runs', () => {
     expect(stored.at(-1)).toBe('verdict-recorded');
   });
 });
+
+describe('a run that stays running', () => {
+  const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  /** Storage whose appends of agent-run-completed fail `times` times with STORAGE_ERROR. */
+  function failingCompletion(times: number): MemoryAdapter {
+    const storage = new MemoryAdapter();
+    const append = storage.appendBatch.bind(storage);
+    let left = times;
+    storage.appendBatch = async (jobId, events, expectedSeq) => {
+      if (left > 0 && events.some((event) => event.kind === 'agent-run-completed')) {
+        left -= 1;
+        return { ok: false, error: { code: 'STORAGE_ERROR', message: 'database is locked' } };
+      }
+      return append(jobId, events, expectedSeq);
+    };
+    return storage;
+  }
+
+  it('retries the completion when storing it fails, so the run still ends', async () => {
+    const storage = failingCompletion(2);
+    const { app } = await makeServer({ storage });
+    const job = await newJob(app);
+    const reply = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    expect(reply.status).toBe(200);
+    expect(reply.body.status).toBe('in_review');
+    expect((await kinds(storage, job.id)).at(-1)).toBe('agent-run-completed');
+  });
+
+  it('refuses a new run while the stuck one is younger than staleRunAfterMs, and allows one after', async () => {
+    const storage = failingCompletion(Number.POSITIVE_INFINITY);
+    const { app } = await makeServer({ storage, appDef: stubApp({ agentRunner: { run: async () => ok([]) } }) });
+    const job = await newJob(app);
+    const stuck = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    expect([stuck.status, stuck.body.error.code]).toEqual([500, 'STORAGE_ERROR']);
+    expect((await call(app, 'GET', `/jobs/${job.id}`)).body.status).toBe('running');
+
+    // The default limit is ten minutes.
+    const refused = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    expect([refused.status, refused.body.error.code]).toEqual([409, 'RUN_IN_PROGRESS']);
+    expect(refused.body.error.message).toContain('10 minutes');
+
+    // A second server on the same storage with a short limit lets a new run replace it.
+    const shared = await makeServer({ storage, staleRunAfterMs: 5 });
+    await pause(20);
+    const replaced = await call(shared.app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    expect(replaced.body.error?.code).not.toBe('RUN_IN_PROGRESS');
+    const events = await storage.readEvents(job.id);
+    const starts = events.ok ? events.value.filter((event) => event.kind === 'agent-run-started') : [];
+    expect(starts).toHaveLength(2);
+    expect(starts[1]).toMatchObject({ replacesRunStartedAt: stuck.body.jobState.runStartedAt });
+  });
+
+  it('does not let a replaced run that finishes late complete the run that replaced it', async () => {
+    let calls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => (markStarted = resolve));
+    const agentRunner: AgentRunner = {
+      run: async (snapshot) => {
+        calls += 1;
+        if (calls === 1) {
+          markStarted();
+          await gate;
+        }
+        return ok(snapshot.criteria.filter((c) => c.claims.length === 0).map((c) => ({ criterionId: c.id, criterionWording: c.wording, evidence: goodEvidence() })));
+      },
+    };
+    const { app, storage } = await makeServer({ appDef: stubApp({ agentRunner }), staleRunAfterMs: 5 });
+    const job = await newJob(app, [WORDING_1]);
+    const first = call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    await started;
+    await pause(20);
+    const second = await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    expect(second.status).toBe(200);
+    release();
+    await first;
+    const stored = await kinds(storage, job.id);
+    expect(stored.filter((kind) => kind === 'agent-run-completed')).toHaveLength(1);
+    expect(stored.at(-1)).toBe('agent-run-completed');
+    const state = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    expect(state.status).toBe('in_review');
+  });
+
+  it('shows no error from the last run while a new run is going', async () => {
+    let fail = true;
+    const gated = gatedRunner();
+    const agentRunner: AgentRunner = {
+      run: async (snapshot) => (fail ? err({ code: 'AGENT_RUN_ERROR', message: 'the runner broke' }) : gated.runner.run(snapshot)),
+    };
+    const { app } = await makeServer({ appDef: stubApp({ agentRunner }) });
+    const job = await newJob(app);
+    await call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    expect((await call(app, 'GET', `/jobs/${job.id}`)).body.lastRunError).toContain('the runner broke');
+    fail = false;
+    const run = call(app, 'POST', `/jobs/${job.id}/runs`, { as: REVIEWER });
+    await gated.started;
+    const during = (await call(app, 'GET', `/jobs/${job.id}`)).body;
+    expect([during.status, during.lastRunError]).toEqual(['running', null]);
+    gated.release();
+    await run;
+  });
+});
+
+describe('createApp staleRunAfterMs', () => {
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY])('refuses %s as the limit', async (staleRunAfterMs) => {
+    await expect(makeServer({ staleRunAfterMs })).rejects.toThrow(/staleRunAfterMs/);
+  });
+});

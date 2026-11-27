@@ -16,6 +16,8 @@ export interface ServerDeps {
   appDef: AppDefinition;
   newId: () => Id;
   now: () => IsoTimestamp;
+  /** How long a run may stay running before a new run may replace it. */
+  staleRunAfterMs: number;
 }
 
 /** Hono environment: the identity middleware stores the acting identity on each request. */
@@ -43,14 +45,15 @@ export const MAX_WRITE_ATTEMPTS = 4;
 
 /**
  * Runs a whole read, derive, command and append cycle, and runs it again from the start when the
- * append reports CONFLICT (another request wrote to the job first). After the last attempt the
- * CONFLICT is returned to the caller.
+ * append reports CONFLICT (another request wrote to the job first), or another code in `retryOn`.
+ * After the last attempt the error is returned to the caller.
  */
 export async function withConflictRetry<T>(
   attempt: () => Promise<Result<T, AppError>>,
+  retryOn: readonly AppError['code'][] = ['CONFLICT'],
 ): Promise<Result<T, AppError>> {
   let result = await attempt();
-  for (let tries = 1; tries < MAX_WRITE_ATTEMPTS && !result.ok && result.error.code === 'CONFLICT'; tries++) {
+  for (let tries = 1; tries < MAX_WRITE_ATTEMPTS && !result.ok && retryOn.includes(result.error.code); tries++) {
     result = await attempt();
   }
   if (!result.ok && result.error.code === 'CONFLICT') {

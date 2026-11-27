@@ -19,7 +19,15 @@ import { validateSeedAtStartup } from './validate-seed';
 export interface CreateAppOptions {
   /** Registers POST /reset. Without it, that path does not exist and returns 404. */
   demo?: boolean;
+  /**
+   * How long a run may stay running before a new run may replace it, in milliseconds. A run whose
+   * process died, or whose completion could not be stored, would otherwise block the job for good.
+   * Defaults to 10 minutes; set it above the longest run the app's agent takes.
+   */
+  staleRunAfterMs?: number;
 }
+
+export const DEFAULT_STALE_RUN_AFTER_MS = 10 * 60 * 1000;
 
 /** Methods that change nothing, so they need no cross-site defence. */
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -57,6 +65,14 @@ export async function createApp(
     throw new StartupError({ code: 'IDENTITY_MISSING', message: 'the app definition has no agentIdentity' });
   }
 
+  const staleRunAfterMs = opts.staleRunAfterMs ?? DEFAULT_STALE_RUN_AFTER_MS;
+  if (typeof staleRunAfterMs !== 'number' || !Number.isFinite(staleRunAfterMs) || staleRunAfterMs <= 0) {
+    throw new StartupError({
+      code: 'APP_DEFINITION_INVALID',
+      message: `the staleRunAfterMs option must be a positive number of milliseconds, not ${String(staleRunAfterMs)}`,
+    });
+  }
+
   const seedJobs = await validateSeedAtStartup(appDef);
   if (!seedJobs.ok) throw new StartupError(seedJobs.error);
 
@@ -70,7 +86,7 @@ export async function createApp(
   const seeded = await appendSeedJobs(storage, seedJobs.value);
   if (!seeded.ok) throw new StartupError(seeded.error);
 
-  const deps: ServerDeps = { storage, appDef, newId, now: nowIso };
+  const deps: ServerDeps = { storage, appDef, newId, now: nowIso, staleRunAfterMs };
   const app = new Hono<ServerEnv>();
 
   // Cross-site request defence. A page on another site can make a browser send a form or a simple

@@ -45,11 +45,12 @@ export interface TestServer<S extends StorageAdapter> {
 }
 
 export async function makeServer<S extends StorageAdapter = MemoryAdapter>(
-  options: { appDef?: AppDefinition; storage?: S; demo?: boolean } = {},
+  options: { appDef?: AppDefinition; storage?: S; demo?: boolean; staleRunAfterMs?: number } = {},
 ): Promise<TestServer<S>> {
   const storage = (options.storage ?? new MemoryAdapter()) as S;
   const app = await createApp(storage, options.appDef ?? stubApp(), makeHeaderIdentityProvider(), {
     demo: options.demo ?? false,
+    ...(options.staleRunAfterMs !== undefined ? { staleRunAfterMs: options.staleRunAfterMs } : {}),
   });
   return { app, storage };
 }
