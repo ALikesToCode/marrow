@@ -19,8 +19,9 @@ See [`sample/README.md`](sample/README.md).
 
 ## Run it locally
 
-It needs pnpm and Node 22.13 or later, where `node:sqlite` loads without a flag. From the
-repository root:
+It needs pnpm and Node 22.18 or later, the version the repository needs: the done-checker runs
+TypeScript files with plain `node`. This app's local API uses `node:sqlite`, which loads without a
+flag from 22.13. From the repository root:
 
 ```sh
 pnpm install
