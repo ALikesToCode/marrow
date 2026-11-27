@@ -66,7 +66,8 @@ for the tests. The check runs them, gets exit code 1 and shows the failing asser
 offered as proof that the tests pass is refused before any check runs. A fix the agent has not
 committed does not count. Every live claim of a task must be about the same commit. A claim is
 live while its checks run, while it waits for review and once a developer accepts it. To move to a
-new commit, the developer returns the claims about the old one. A claim on a commit that holds a
+new commit, the developer returns the claims about the old one that still wait for review. An
+accepted claim stays until its criterion is reworded. A claim on a commit that holds a
 symlink pointing outside the clone is rejected, so the tests cannot read a file that was never
 committed.
 
@@ -190,8 +191,8 @@ The same review found more:
 Every write now needs the acting-identity header, which blocks cross-site posts. The done-checker
 runs its checks on a fresh clone of the committed work, against a base pinned to a commit hash.
 
-**A second review.** It confirmed that 15 of those findings were closed and that the sixteenth, a
-stuck run, was closed in the API only. A job left running now offers a new run on its page, and
+**A second review.** It confirmed that the first review's findings were closed, except a stuck run,
+which was closed in the API only. A job left running now offers a new run on its page, and
 the server allows it only after its time limit for a run. The review also found four new gaps:
 
 - *Claims on different commits.* Each done-checker check cloned whatever HEAD was when it ran, so an
