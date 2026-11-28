@@ -5,7 +5,7 @@ writing. Kiro's part follows `docs/kiro-usage-log.md`.
 
 - Try it: TODO(url). Neither app is deployed yet.
 - Video: TODO(url)
-- Code: TODO(url)
+- Code: https://github.com/ALikesToCode/marrow
 
 ## Inspiration
 
