@@ -3,13 +3,18 @@
 Raw notes for the hackathon write-up. One entry per Kiro session: date, surface, what was asked, what
 Kiro produced, what was changed afterwards and why.
 
+Kiro wrote the skeleton's requirements, design and tasks, `@marrow/core` and the bugfix spec. The
+steering files were written before the first Kiro session. While the Kiro account was at its
+monthly limit, the server and the screens were built with Opus 5.5 from Kiro's `design.md` and
+`tasks.md`, and both apps, the two reviews and their fixes with Opus 5.5 on that skeleton.
+
 ## 23 Nov 2026
 
 - Installed Kiro CLI 3.5.0.
-- Wrote the three steering files (`product.md`, `tech.md`, `structure.md`) outside Kiro before any Kiro
+- The three steering files (`product.md`, `tech.md`, `structure.md`) were written before any Kiro
   session, so that every spec starts from the same rules of proof and package boundaries.
-- Repository layout, licence and workspace config were created outside Kiro. No application code exists
-  yet; it will come from Kiro spec sessions.
+- The repository layout, licence and workspace config were set up before the first session too. No
+  application code exists yet.
 - Session 1, Kiro CLI 3.5.0, V3 engine, spec mode, headless (`kiro-cli chat --v3 --no-interactive
   --mode spec`), tools limited to file read and write. Prompt: create the `skeleton` spec, requirements
   only, EARS criteria, one requirement per rule of proof, mark the ones for property-based tests.
@@ -48,7 +53,7 @@ Kiro produced, what was changed afterwards and why.
 ## 25 Nov 2026
 
 - No Kiro session: the account is still at its monthly limit (`MONTHLY_REQUEST_COUNT`) and the
-  hackathon credits have not been redeemed. Edited `product.md` outside Kiro to state the position
+  hackathon credits have not been redeemed. `product.md` was edited to state the position
   (a guard on agent work, with the person setting the contract and holding the gate).
 
 ## 26 Nov 2026
@@ -71,15 +76,16 @@ Kiro produced, what was changed afterwards and why.
   duplicate expected checks; a new property generates duplicates and unexpected names. Tests went
   from 65 to 81, all passing. The session ended at the account's monthly limit before Kiro added the
   task entry to `tasks.md` or reported on point 7 (the same mistake elsewhere), so both are open.
-  Kiro had switched the spec's type to "bugfix" in `.config.kiro`; that one line was restored outside Kiro.
+  Kiro had switched the spec's type to "bugfix" in `.config.kiro`; that one line was set back
+  afterwards.
 
 ## 27 Nov 2026
 
 - No Kiro session: a one-line test prompt still returns `MONTHLY_REQUEST_COUNT` on the GitHub-linked
   account, so the hackathon credits have not been redeemed.
-- Tasks 14 to 32 (`@marrow/server` and `@marrow/ui`) were implemented outside Kiro while the account
-  is at its limit, following Kiro's `design.md` and `tasks.md`; the task boxes are ticked. Nothing under
-  `.kiro/` was written outside Kiro apart from those ticks. Server: three storage adapters with one
+- Tasks 14 to 32 (`@marrow/server` and `@marrow/ui`) were implemented with Opus 5.5 while the
+  account is at its limit, following Kiro's `design.md` and `tasks.md`; the task boxes are ticked.
+  Nothing under `.kiro/` was changed apart from those ticks. Server: three storage adapters with one
   shared contract suite, the check runner, the seed loader and the HTTP routes, 169 tests. UI: the API
   client, polling hooks, the review screens and a plain stylesheet, 85 tests. A throwaway run of the UI
   client against the real server confirmed the contract: an agent's own verdict and a return without
@@ -87,9 +93,9 @@ Kiro produced, what was changed afterwards and why.
   claims.
 - Gaps in core found while building the server: `recordVerdict` and `completeRun` did not refuse a
   done job, evidence kinds were looked up with `in`, and the scripted runner re-submitted criteria that
-  were already accepted. Fixed outside Kiro the same day, test first, with three new properties
+  were already accepted. Fixed the same day, test first, with three new properties
   (core 81 to 110 tests).
-- Both apps were built outside Kiro on 27 Nov, on the finished skeleton and without a Kiro spec of
+- Both apps were built on 27 Nov, on the finished skeleton and without a Kiro spec of
   their own. The vetting desk: quote, section, figure-sum and date checks on bundled invented
   deliverables, its own scripted agent, a local Node server and a Workers entry, 52 tests. The
   done-checker: checks that re-run the task's own test and build commands and read the git diff, a
@@ -97,7 +103,7 @@ Kiro produced, what was changed afterwards and why.
   invented sample project), the `marrow-done` CLI and an MCP server with no verdict tool, 74 tests.
   `wrangler deploy --dry-run` and a local `wrangler dev` run pass for both; nothing is deployed.
   Whole workspace: 494 tests pass.
-- A code review of the skeleton and both apps, outside Kiro, found holes that the tests had missed.
+- A code review of the skeleton and both apps found holes that the tests had missed.
   Each one was reproduced before it was fixed:
   - an agent could reword the officer's criteria;
   - an agent could choose which evidence kind, and so which checks, a criterion got;
@@ -115,7 +121,7 @@ Kiro produced, what was changed afterwards and why.
   - The done-checker runs its checks on a fresh clone of the committed work, against a base pinned to
     a commit hash.
   - Whole workspace: 688 tests pass.
-- A second review, outside Kiro, confirmed that 15 of those findings were closed and that the
+- A second review confirmed that 15 of those findings were closed and that the
   sixteenth, a stuck run, was closed in the API only. It found new gaps:
   - a done-checker task's claims could each be proven on a different commit;
   - a committed symlink let the tests read files that were never committed;

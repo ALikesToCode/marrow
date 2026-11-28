@@ -185,8 +185,8 @@ and it refuses new tasks. Each app's README gives the steps to create the databa
 
 The full record, session by session, is in [`docs/kiro-usage-log.md`](docs/kiro-usage-log.md).
 
-- The three steering files, `product.md`, `tech.md` and `structure.md`, were written outside Kiro before
-  the first Kiro session. Each is marked `inclusion: always`.
+- The three steering files, `product.md`, `tech.md` and `structure.md`, were written before the
+  first Kiro session. Each is marked `inclusion: always`.
 - Kiro CLI, in spec mode, wrote the skeleton spec in `.kiro/specs/skeleton/`: requirements with EARS
   acceptance criteria, a design with correctness properties for property-based tests, and a task
   list. Reviews of the requirements and design drafts found contradictions and gaps, and Kiro
@@ -195,9 +195,10 @@ The full record, session by session, is in [`docs/kiro-usage-log.md`](docs/kiro-
 - A review of the core found that two passing results for one check could stand in for a check that
   never ran. Kiro wrote a bugfix spec, `.kiro/specs/skeleton/bugfix.md`, then fixed the code and
   added a property that generates duplicate and unexpected check names.
-- The server and the screens, tasks 14 to 32, were built outside Kiro while the Kiro account was at
-  its monthly limit. They follow Kiro's design and task list for the skeleton. Both apps and the
-  later fixes were also built outside Kiro, and the apps have no Kiro spec of their own.
+- While the Kiro account was at its monthly limit, the server and the screens, tasks 14 to 32,
+  were built with Opus 5.5 from Kiro's design and task list for the skeleton. Both apps, the two
+  code reviews and their fixes were built with Opus 5.5 on that skeleton, and the apps have no Kiro
+  spec of their own.
 
 ## Prior work
 

@@ -87,7 +87,7 @@ done-checker on the sample tasks. Its screens say so.
 
 This is a solo entry, started on 23 November 2026.
 
-**Steering first.** Before the first Kiro session I wrote three steering files outside Kiro, each marked
+**Steering first.** Three steering files were written before the first Kiro session, each marked
 `inclusion: always`. `product.md` states the problem, the position, the rules of proof and the two
 apps. `tech.md` sets the stack and the rules for the core: no runtime dependencies, pure functions
 over plain data, time and ids passed in, and errors returned as typed results. `structure.md` sets
@@ -129,14 +129,14 @@ session from phase to phase.
 The git history keeps Kiro's first drafts of the requirements and the design, and the revisions,
 as separate commits.
 
-**Outside Kiro.** The Kiro account reached its monthly limit at the end of the bugfix session and
-was still there when the rest was built. Tasks 14 to 32, the server and the screens, were built
-outside Kiro on Kiro's design and task list, and their task boxes are ticked. Both apps were built
-outside Kiro on the finished skeleton, and neither has a Kiro spec of its own. A code review of the
-skeleton and both apps, also outside Kiro, found the holes listed under Challenges. Each one was
-reproduced before it was fixed. A second review outside Kiro found four more gaps, described under
-Challenges, and each was fixed with regression tests. A design pass gave the two apps distinct
-themes on the shared screens.
+**After the limit.** The Kiro account reached its monthly limit at the end of the bugfix session
+and was still there when the rest was built. Tasks 14 to 32, the server and the screens, were built
+with Opus 5.5 on Kiro's design and task list, and their task boxes are ticked. Both apps were built
+with Opus 5.5 on the finished skeleton, and neither has a Kiro spec of its own. A code review of the
+skeleton and both apps, also with Opus 5.5, found the holes listed under Challenges. Each one was
+reproduced before it was fixed. A second review found four more gaps, described under Challenges,
+and each was fixed with regression tests. A design pass gave the two apps distinct themes on the
+shared screens.
 
 TODO(kiro): if a Kiro hook or an MCP registration for the done-checker is added under `.kiro/`,
 describe it here: what triggers it, what it runs, and what happened when Kiro used it.
@@ -152,7 +152,7 @@ first session and paused six times for rate limits while writing the tasks. The 
 allowance ran out, with `MONTHLY_REQUEST_COUNT`, right after the workspace tooling was set up.
 After a switch to another Kiro account, Kiro built the core. The bugfix session then ended at that
 account's monthly limit, before Kiro added the fix to `tasks.md`. Everything after that was built
-outside Kiro, on Kiro's design.
+with Opus 5.5, on Kiro's design.
 
 **A first draft that contradicted itself.** The first requirements forbade self-review in one
 requirement and made it configurable in another. Two requirements listed different events. One
@@ -215,7 +215,7 @@ the server allows it only after its time limit for a run. The review also found 
   created and when the sample jobs load. The done-checker's rules take no params, and its server
   refuses a rule that gives any.
 
-These later rules came from work outside Kiro, and the Kiro spec does not include them.
+These later rules came after the Kiro sessions, and the Kiro spec does not include them.
 
 ## Accomplishments that we're proud of
 

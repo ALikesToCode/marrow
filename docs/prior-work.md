@@ -9,7 +9,7 @@ evidence, checks that can only reject, a human gate) and no code.
 
 Everything in this repository was built during the submission period. `docs/kiro-usage-log.md` records
 which parts Kiro produced (the skeleton's requirements, design and task list, `@marrow/core` and the
-bugfix spec) and which were built outside Kiro while the Kiro account was at its monthly limit (the
+bugfix spec) and which were built with Opus 5.5 while the Kiro account was at its monthly limit (the
 server, the screens, both apps and the later fixes).
 
 Standard development resources used: TypeScript, pnpm, Vitest, fast-check, Hono, React, Vite,
