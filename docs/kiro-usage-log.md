@@ -134,3 +134,10 @@ monthly limit, the server and the screens were built with Opus 5.5 from Kiro's `
   workspace: 750 tests pass. None of this round touched `.kiro/`, so the skeleton's design document
   does not list the error codes added since.
 
+## 29 Nov 2026
+
+- No Kiro session: a one-line test prompt still returns the monthly usage limit, so the hackathon
+  credits have not been redeemed.
+- Vitest was upgraded from 3.2 to 4.1.12 with Opus 5.5, which clears GitHub's security alerts on
+  the test runner. Core's `tsconfig.json` now loads Node's types itself, as Vitest 3's type
+  definitions used to. Whole workspace: 750 tests pass.
