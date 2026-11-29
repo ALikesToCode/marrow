@@ -4,7 +4,8 @@
     "composite": true,
     "rootDir": ".",
     "outDir": "dist",
-    "declarationDir": "dist"
+    "declarationDir": "dist",
+    "types": ["node"]
   },
   "include": ["src", "test"]
 }
