@@ -20,7 +20,7 @@
     "@marrow/core": "workspace:*",
     "@marrow/server": "workspace:*",
     "@marrow/ui": "workspace:*",
-    "hono": "^4.13.20",
+    "hono": "^4.13.26",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
