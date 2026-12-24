@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "description": "A proof-of-done skeleton for AI agent jobs: task spec, agent run, evidence checks and a human review gate.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "packageManager": "pnpm@12.21.0",
   "engines": {
